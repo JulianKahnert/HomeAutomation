@@ -24,6 +24,7 @@ extension Snapshotting where Value == NSView, Format == NSImage {
         SimplySnapshotting.image(precision: precision, perceptualPrecision: perceptualPrecision).pullback { view in
             // The suites run on the main actor and `assertSnapshot` calls the pullback synchronously.
             MainActor.assumeIsolated {
+                SnapshotLanguage.pinEnglish()
                 view.frame = CGRect(origin: .zero, size: size)
                 view.layoutSubtreeIfNeeded()
                 let bitmap = NSBitmapImageRep(
@@ -45,6 +46,19 @@ extension Snapshotting where Value == NSView, Format == NSImage {
                 return image
             }
         }
+    }
+}
+/// Text layout (hyphenation, line breaks) follows the process's preferred languages, which on a
+/// developer Mac are the system's (e.g. German) and on the CI runner English. Pinning English in the
+/// argument domain before the first render makes both lay out the same.
+@MainActor
+private enum SnapshotLanguage {
+    private static var isPinned = false
+
+    static func pinEnglish() {
+        guard !isPinned else { return }
+        isPinned = true
+        UserDefaults.standard.setVolatileDomain(["AppleLanguages": ["en-US"], "AppleLocale": "en_US"], forName: UserDefaults.argumentDomain)
     }
 }
 #endif

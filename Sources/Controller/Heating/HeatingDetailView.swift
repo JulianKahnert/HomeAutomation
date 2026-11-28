@@ -49,6 +49,7 @@ struct HeatingSection<Content: View, Header: View, Footer: View>: View {
 
 struct HeatingRoomDetailView: View {
     @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     let detail: HeatingRoomDetail
     @Binding var range: HeatingRange
     /// The pin (or "+n" group) whose reason is shown.
@@ -142,7 +143,7 @@ struct HeatingRoomDetailView: View {
             ZStack(alignment: .leading) {
                 Text("Now", bundle: .module)
                     .opacity(crosshair == nil ? 1 : 0)
-                Text(shown.map { HeatingFormat.time($0.date, includingDay: includesDay, locale: locale) } ?? "")
+                Text(shown.map { HeatingFormat.time($0.date, includingDay: includesDay, timeZone: timeZone, locale: locale) } ?? "")
                     .opacity(crosshair == nil ? 0 : 1)
             }
             .font(.subheadline.monospacedDigit())
@@ -204,7 +205,7 @@ struct HeatingRoomDetailView: View {
 
     private var lastIstText: String {
         guard let last = detail.lastIst else { return String(localized: "no actual value so far", bundle: .module) }
-        return String(localized: "no actual value since \(HeatingFormat.time(last, includingDay: true, locale: locale))", bundle: .module)
+        return String(localized: "no actual value since \(HeatingFormat.time(last, includingDay: true, timeZone: timeZone, locale: locale))", bundle: .module)
     }
 
     private var sourceSymbol: String {
@@ -258,6 +259,7 @@ private let heatingGrid = Color.secondary.opacity(0.12)
 /// Soft grey actual line, dashed plan line, colour only in the gap between them.
 struct HeatingSollIstChart: View {
     @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
     let samples: [HeatingSample]
     var events: [HeatingEvent] = []
     @Binding var crosshair: Date?
@@ -356,7 +358,7 @@ struct HeatingSollIstChart: View {
                 }
             }
         }
-        .chartXAxis { HeatingTimeAxis.marks(range: range, locale: locale) }
+        .chartXAxis { HeatingTimeAxis.marks(range: range, timeZone: timeZone, locale: locale) }
         .chartPlotStyle { $0.clipped() }
         // Swift Charts' own selection: drag or hover moves the crosshair, a vertical swipe still scrolls the page.
         .chartXSelection(value: $crosshair)
@@ -488,13 +490,13 @@ enum HeatingTimeAxis {
     }
 
     @AxisContentBuilder
-    static func marks(range: HeatingRange, locale: Locale) -> some AxisContent {
+    static func marks(range: HeatingRange, timeZone: TimeZone, locale: Locale) -> some AxisContent {
         let step = stride(for: range)
         AxisMarks(values: .stride(by: step.component, count: step.count)) { value in
             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(heatingGrid)
             AxisValueLabel(centered: range == .week) {
                 if let date = value.as(Date.self) {
-                    Text(range == .week ? HeatingFormat.weekday(date, locale: locale) : HeatingFormat.time(date, includingDay: false, locale: locale))
+                    Text(range == .week ? HeatingFormat.weekday(date, timeZone: timeZone, locale: locale) : HeatingFormat.time(date, includingDay: false, timeZone: timeZone, locale: locale))
                         .font(.caption2.monospacedDigit())
                 }
             }

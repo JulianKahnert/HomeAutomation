@@ -28,16 +28,17 @@ enum HeatingFormat {
     }
 
     /// The time of day, with day and month in front for ranges over a day.
-    static func time(_ date: Date, includingDay: Bool, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent) -> String {
-        let style = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+    /// Views pass their `\.timeZone` environment; without one the calendar's time zone applies.
+    static func time(_ date: Date, includingDay: Bool, calendar: Calendar = .current, timeZone: TimeZone? = nil, locale: Locale = .autoupdatingCurrent) -> String {
+        let style = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: timeZone ?? calendar.timeZone)
         let time = date.formatted(style.hour().minute())
         guard includingDay else { return time }
         return "\(date.formatted(style.day(.twoDigits).month(.twoDigits))) \(time)"
     }
 
     /// The abbreviated weekday for the 7 d axis ("Mo." in German, "Mon" in English).
-    static func weekday(_ date: Date, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent) -> String {
-        let name = date.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.abbreviated))
+    static func weekday(_ date: Date, calendar: Calendar = .current, timeZone: TimeZone? = nil, locale: Locale = .autoupdatingCurrent) -> String {
+        let name = date.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: timeZone ?? calendar.timeZone).weekday(.abbreviated))
         // German abbreviations carry the dot ("Mo."); the system format leaves it out.
         return locale.language.languageCode == .german && !name.hasSuffix(".") ? name + "." : name
     }

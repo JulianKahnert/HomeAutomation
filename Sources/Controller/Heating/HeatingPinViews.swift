@@ -62,6 +62,7 @@ struct HeatingPinCard: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -88,8 +89,8 @@ struct HeatingPinCard: View {
     }
 
     private func header(_ event: HeatingEvent) -> String {
-        var text = "\(event.source.label) · \(HeatingFormat.time(event.start, includingDay: true, locale: locale))"
-        if let end = event.end { text += " – \(HeatingFormat.time(end, includingDay: false, locale: locale))" } else if event.hasDuration { text = String(localized: "\(text) – until now", bundle: .module) }
+        var text = "\(event.source.label) · \(HeatingFormat.time(event.start, includingDay: true, timeZone: timeZone, locale: locale))"
+        if let end = event.end { text += " – \(HeatingFormat.time(end, includingDay: false, timeZone: timeZone, locale: locale))" } else if event.hasDuration { text = String(localized: "\(text) – until now", bundle: .module) }
         return text
     }
 }

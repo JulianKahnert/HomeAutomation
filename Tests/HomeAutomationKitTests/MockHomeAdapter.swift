@@ -183,6 +183,8 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     private(set) var sentLiveActivities: [(contentState: any Encodable & Sendable, activityName: String, options: LiveActivityOptions)] = []
     /// The activity types `deliver` was asked to end.
     private(set) var endedLiveActivities: [String] = []
+    /// The alerts of the Live Activity updates `deliver` was asked to send.
+    var liveActivityAlerts: [LiveActivityOptions.Alert] { sentLiveActivities.compactMap(\.options.alert) }
 
     func deliver(_ delivery: Delivery) async {
         switch delivery {

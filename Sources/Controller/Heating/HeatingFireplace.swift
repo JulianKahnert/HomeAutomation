@@ -12,16 +12,16 @@ import SwiftUI
 import UserNotifications
 
 extension HeatingFormat {
-    /// "Kamin an · Rückfrage in 1 h" while the fireplace burns, "Kamin an · Rückfrage offen" while the server
+    /// "Fireplace on · asks in 1 h" while the fireplace burns, "Fireplace on · question open" while the server
     /// waits for an answer, `nil` while it is off.
     static func fireplaceHint(_ state: FireplaceState, now: Date) -> String? {
         guard state.isOn else { return nil }
-        if state.isAsking { return "Kamin an · Rückfrage offen" }
-        guard let asksAt = state.asksAt else { return "Kamin an" }
+        if state.isAsking { return String(localized: "Fireplace on · question open", bundle: .module) }
+        guard let asksAt = state.asksAt else { return String(localized: "Fireplace on", bundle: .module) }
         let hours = asksAt.timeIntervalSince(now) / 3_600
-        if hours <= 0 { return "Kamin an · Rückfrage gleich" }
-        if hours < 1 { return "Kamin an · Rückfrage in < 1 h" }
-        return "Kamin an · Rückfrage in \(Int(hours.rounded())) h"
+        if hours <= 0 { return String(localized: "Fireplace on · asks soon", bundle: .module) }
+        if hours < 1 { return String(localized: "Fireplace on · asks in < 1 h", bundle: .module) }
+        return String(localized: "Fireplace on · asks in \(Int(hours.rounded())) h", bundle: .module)
     }
 }
 
@@ -32,10 +32,10 @@ struct FireplaceToolbarButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label("Kamin", systemImage: isOn ? "flame.fill" : "flame")
+            Label(String(localized: "Fireplace", bundle: .module), systemImage: isOn ? "flame.fill" : "flame")
                 .foregroundStyle(isOn ? Color.orange : Color.primary)
         }
-        .accessibilityValue(isOn ? "an" : "aus")
+        .accessibilityValue(isOn ? String(localized: "on", bundle: .module) : String(localized: "off", bundle: .module))
     }
 }
 
@@ -61,7 +61,7 @@ enum FireplaceNotification {
     static var category: UNNotificationCategory {
         UNNotificationCategory(
             identifier: Fireplace.notificationCategory,
-            actions: [UNNotificationAction(identifier: Fireplace.switchOnActionId, title: "Heizkörper ausschalten", options: [])],
+            actions: [UNNotificationAction(identifier: Fireplace.switchOnActionId, title: String(localized: "Turn off radiators", bundle: .module), options: [])],
             intentIdentifiers: [],
             options: []
         )
@@ -74,7 +74,7 @@ enum FireplaceNotification {
     }
 }
 
-#Preview("Kamin-Knopf") {
+#Preview("Fireplace button") {
     HStack(spacing: 24) {
         FireplaceToolbarButton(isOn: false) {}
         FireplaceToolbarButton(isOn: true) {}

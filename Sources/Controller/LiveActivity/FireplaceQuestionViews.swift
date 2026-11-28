@@ -27,7 +27,7 @@ public struct FireplaceQuestionLiveActivityView: View {
                 Image(systemName: "flame.fill")
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ist der Kamin noch an?")
+                    Text("Is the fireplace still on?", bundle: .module)
                         .font(.headline)
                     FireplaceQuestionDeadlineText(contentState: contentState, isStale: isStale)
                         .font(.caption)
@@ -48,13 +48,13 @@ public struct FireplaceQuestionButtons: View {
     public var body: some View {
         HStack(spacing: 8) {
             Button(intent: AnswerFireplaceQuestionIntent(stillOn: false)) {
-                Text("Nein, aus")
+                Text("No, it's off", bundle: .module)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
 
             Button(intent: AnswerFireplaceQuestionIntent(stillOn: true)) {
-                Text("Ja, noch an")
+                Text("Yes, still on", bundle: .module)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -76,9 +76,9 @@ public struct FireplaceQuestionDeadlineText: View {
 
     public var body: some View {
         if isStale {
-            Text("Wird ausgeschaltet")
+            Text("Turning off", bundle: .module)
         } else {
-            Text("Ohne Antwort aus in \(Text(contentState.endsAt, style: .timer))")
+            Text("Off without an answer in \(Text(contentState.endsAt, style: .timer))", bundle: .module)
                 .monospacedDigit()
         }
     }

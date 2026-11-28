@@ -12,13 +12,16 @@ import SwiftUI
 import UserNotifications
 
 extension HeatingFormat {
-    /// "Fireplace on · ends in 1 h" while the fireplace burns, `nil` while it is off.
+    /// "Fireplace on · asks in 1 h" while the fireplace burns, "Fireplace on · question open" while the server
+    /// waits for an answer, `nil` while it is off.
     static func fireplaceHint(_ state: FireplaceState, now: Date) -> String? {
-        guard state.isOn, let end = state.endsAt else { return nil }
-        let hours = end.timeIntervalSince(now) / 3_600
-        if hours <= 0 { return String(localized: "Fireplace on · ends soon", bundle: .module) }
-        if hours < 1 { return String(localized: "Fireplace on · ends in < 1 h", bundle: .module) }
-        return String(localized: "Fireplace on · ends in \(Int(hours.rounded())) h", bundle: .module)
+        guard state.isOn else { return nil }
+        if state.isAsking { return String(localized: "Fireplace on · question open", bundle: .module) }
+        guard let asksAt = state.asksAt else { return String(localized: "Fireplace on", bundle: .module) }
+        let hours = asksAt.timeIntervalSince(now) / 3_600
+        if hours <= 0 { return String(localized: "Fireplace on · asks soon", bundle: .module) }
+        if hours < 1 { return String(localized: "Fireplace on · asks in < 1 h", bundle: .module) }
+        return String(localized: "Fireplace on · asks in \(Int(hours.rounded())) h", bundle: .module)
     }
 }
 

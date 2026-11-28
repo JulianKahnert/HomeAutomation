@@ -783,35 +783,57 @@
         }
       }
     },
-    "Fireplace on · ends in %lld h": {
+    "Fireplace on": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kamin an · endet in %lld h"
+            "value": "Kamin an"
           }
         }
       }
     },
-    "Fireplace on · ends in < 1 h": {
+    "Fireplace on · asks in %lld h": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kamin an · endet in < 1 h"
+            "value": "Kamin an · Rückfrage in %lld h"
           }
         }
       }
     },
-    "Fireplace on · ends soon": {
+    "Fireplace on · asks in < 1 h": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kamin an · endet gleich"
+            "value": "Kamin an · Rückfrage in < 1 h"
+          }
+        }
+      }
+    },
+    "Fireplace on · asks soon": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamin an · Rückfrage gleich"
+          }
+        }
+      }
+    },
+    "Fireplace on · question open": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kamin an · Rückfrage offen"
           }
         }
       }
@@ -944,6 +966,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unterbrochen"
+          }
+        }
+      }
+    },
+    "Is the fireplace still on?": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ist der Kamin noch an?"
           }
         }
       }
@@ -1311,6 +1344,17 @@
         }
       }
     },
+    "No, it's off": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nein, aus"
+          }
+        }
+      }
+    },
     "Now": {
       "extractionState": "manual",
       "localizations": {
@@ -1329,6 +1373,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OK"
+          }
+        }
+      }
+    },
+    "Off without an answer in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ohne Antwort aus in %@"
           }
         }
       }
@@ -2015,6 +2070,17 @@
         }
       }
     },
+    "Turning off": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird ausgeschaltet"
+          }
+        }
+      }
+    },
     "Unknown trigger": {
       "extractionState": "manual",
       "localizations": {
@@ -2143,6 +2209,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fensterfristen"
+          }
+        }
+      }
+    },
+    "Yes, still on": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja, noch an"
           }
         }
       }

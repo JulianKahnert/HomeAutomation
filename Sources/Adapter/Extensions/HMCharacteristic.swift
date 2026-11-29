@@ -37,7 +37,8 @@ extension HMCharacteristic: @retroactive Comparable {
         return properties.contains(HMCharacteristicPropertySupportsEventNotification)
     }
 
-    func getEntityStorageItem() async -> EntityStorageItem? {
+    /// - Parameter readingFirst: `false` builds the item from the value the characteristic already holds, e.g. the one a notification delivered.
+    func getEntityStorageItem(readingFirst: Bool = true) async -> EntityStorageItem? {
         let timestamp = Date() // since we have no better date when this changed, so we use this date here
 
         guard let entityId else {
@@ -56,12 +57,12 @@ extension HMCharacteristic: @retroactive Comparable {
             maximumValue: metadata?.maximumValue?.doubleValue
         )
         do {
-            try await readValue()
+            if readingFirst { try await readValue() }
             // Taken right after the read: the sibling reads below must not mix a later hue with an earlier saturation.
             let raw = value
             var context = context
             if type == .color {
-                (context.saturation, context.brightness) = try await colorSiblingValues()
+                (context.saturation, context.brightness) = try await colorSiblingValues(reading: readingFirst)
             }
             // The checked init only refuses a value its descriptor rejects, which the mapping tests rule out.
             guard let mapped = HomeKitValueMapping.value(type, raw: raw, context: context),
@@ -101,15 +102,15 @@ extension HMCharacteristic: @retroactive Comparable {
     }
 
     /// The `Saturation` and `Brightness` values of the service, which a colour is made of together with the hue.
-    private func colorSiblingValues() async throws -> (saturation: Any?, brightness: Any?) {
+    private func colorSiblingValues(reading: Bool) async throws -> (saturation: Any?, brightness: Any?) {
         var saturation: Any?
         var brightness: Any?
         for characteristic in service?.characteristics ?? [] {
             if characteristic.characteristicType == HMCharacteristicTypeSaturation {
-                try await characteristic.readValue()
+                if reading { try await characteristic.readValue() }
                 saturation = characteristic.value
             } else if characteristic.characteristicType == HMCharacteristicTypeBrightness {
-                try await characteristic.readValue()
+                if reading { try await characteristic.readValue() }
                 brightness = characteristic.value
             }
         }

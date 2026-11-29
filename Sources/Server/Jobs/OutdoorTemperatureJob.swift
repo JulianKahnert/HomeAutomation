@@ -18,7 +18,7 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
     /// The outdoor temperature as state; the window projection and automations read it from here.
     static let entityId = EntityId.outdoorTemperature
 
-    let location: Location
+    let location: any LocationProviding
     let hours: any WeatherHourStoring
     /// Reports a value of a server-owned entity (`HomeManagable.report`).
     var report: @Sendable (EntityId, Value, Origin) async throws -> Bool = { _, _, _ in true }
@@ -60,6 +60,9 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
     /// Fetches the weather and upserts one row per hour; returns the stored hours.
     @discardableResult
     func recordOnce(now: Date = Date()) async throws -> [WeatherHour] {
+        // Read per run: the weather follows a deploy with a new location; rows are keyed by location, so hours of the
+        // old one are never mixed in.
+        let location = await self.location.currentLocation
         let data = try await fetch(try Self.url(for: location))
         let hours = try Self.parse(data, locationKey: Self.locationKey(for: location), fetchedAt: now)
         try await self.hours.upsert(hours)

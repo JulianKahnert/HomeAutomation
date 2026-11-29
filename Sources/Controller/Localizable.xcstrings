@@ -188,6 +188,17 @@
         }
       }
     },
+    "Configuration incomplete: %lld automations not running": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konfiguration unvollständig: %lld Automationen laufen nicht"
+          }
+        }
+      }
+    },
     "Adapter disconnected": {
       "extractionState": "manual",
       "localizations": {

@@ -34,10 +34,13 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
             }
             // Last success per scheduled job, so a dead source is visible (nil until first success).
             let jobs = await scheduler?.lastSuccesses ?? [:]
+            let configReport = await req.application.homeAutomationConfigService.readReport
             let body = HealthDTO(jobs: jobs.mapValues { $0.formatted(.iso8601) },
                                  loopAgeSeconds: gauge.age(),
                                  laneAgeSeconds: await automationService.laneAges(),
-                                 lastReports: await homeManager.lastReports().mapValues { $0.formatted(.iso8601) })
+                                 lastReports: await homeManager.lastReports().mapValues { $0.formatted(.iso8601) },
+                                 configComplete: configReport.isComplete,
+                                 skippedAutomations: configReport.skippedAutomations.count)
             let response = Response(status: .ok)
             try response.content.encode(body, as: .json)
             return response
@@ -55,4 +58,9 @@ struct HealthDTO: Content {
     /// Per reporting source (`homekit`, `server`, a job name): when it last reported, a replay included (ISO 8601).
     /// A source is missing after a restart until its first report.
     let lastReports: [String: String]
+    /// `false` when the stored config was not read completely (an unreadable automation, a duplicate name, an unreadable file):
+    /// the server then runs without some or all automations and does not write the config back.
+    let configComplete: Bool
+    /// How many automations of the stored config could not be decoded and are not running.
+    let skippedAutomations: Int
 }

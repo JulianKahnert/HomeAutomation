@@ -440,21 +440,16 @@ public final class HomeManager: HomeManagable {
 
     @discardableResult
     public func addEntityHistory(_ item: EntityStorageItem) async -> Bool {
+        // A dropped report says nothing about the device now, so it must not reset a cached command.
+        let isStale = isOlderHomeKitReport(item)
         let changed = record(item) != nil
-        // A freshly observed state can reveal that the device drifted away from what the server last
-        // commanded — e.g. a scene activated outside the server (HomeKit only surfaces scenes as the
-        // per-characteristic changes they produce, which arrive here), or a manual change. Reset any
-        // cached command this state contradicts so the automation engine — which re-evaluates this
-        // same event right after — is allowed to re-issue it. A state that confirms the command (the
-        // command's own echo) is not contradicted, so deduplication is preserved and no command loop
-        // occurs. Done before this returns, so the cache is already reset before the automation runs.
-        //
-        // Invariant this relies on: no `.change`-triggered automation commands its own trigger
-        // entity. Today that holds (MotionAtNight triggers on motion/contact and commands lights,
-        // WindowOpen commands nothing). An automation that violated it would not get its command
-        // re-issued after the drift was healed, because the `changed` gate stops a
-        // value-identical replay from triggering the automation again.
-        await invalidateContradictedCommands(for: item)
+        // A state that contradicts a cached command (a scene or manual change outside the server) resets it, so the
+        // automation that runs next may re-issue it. Done before returning, so the cache is reset before that run.
+        // Relies on no `.change`-triggered automation commanding its own trigger entity: the `changed` gate would
+        // not re-run it after the reset.
+        if !isStale {
+            await invalidateContradictedCommands(for: item)
+        }
         return changed
     }
 
@@ -478,13 +473,8 @@ public final class HomeManager: HomeManagable {
         let reportedAt = now()
         lastReportBySource[item.origin] = reportedAt
 
-        // A late answer from HomeKit (a slow read of a resync) must not overwrite a newer one. Only reports
-        // of the same source are compared: adapter and server have their own clocks. An equal timestamp is no
-        // older. The dropped report is neither change nor replay and leaves the state untouched.
-        if item.origin == .homekit,
-           let current = currentStates[item.entityId],
-           current.origin == .homekit,
-           item.timestamp < current.timestamp {
+        // A late answer (a slow resync read) must not overwrite a newer one; the dropped report is neither change nor replay.
+        if isOlderHomeKitReport(item) {
             log.debug("Dropping older HomeKit report", metadata: ["entityId": "\(item.entityId)"])
             return nil
         }
@@ -508,6 +498,12 @@ public final class HomeManager: HomeManagable {
         // shows as a report through its own timestamp.
         queueLastReportIfDue(of: item.entityId, at: reportedAt)
         return state
+    }
+
+    /// Only reports of the same source compare, as adapter and server have their own clocks; an equal timestamp is no older.
+    private func isOlderHomeKitReport(_ item: EntityStorageItem) -> Bool {
+        guard item.origin == .homekit, let current = currentStates[item.entityId], current.origin == .homekit else { return false }
+        return item.timestamp < current.timestamp
     }
 
     private func queueLastReportIfDue(of entityId: EntityId, at reportedAt: Date) {

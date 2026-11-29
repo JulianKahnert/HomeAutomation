@@ -9,32 +9,49 @@ import Foundation
 import HAModels
 import Logging
 import OpenAPIURLSession
+import Synchronization
 
-public struct ServerClient {
+public final class ServerClient: Sendable {
     private static let logger = Logger(label: "ServerClient")
     private let client: Client
     private let url: URL
     private let session: URLSession
+    private let ownsSession: Bool
+    private let invalidated = Mutex(false)
 
     public init(url: URL, authToken: String? = nil) {
         // Create URLSession with authentication header if token is provided
         let session: URLSession
+        let ownsSession: Bool
         if let authToken = authToken, !authToken.isEmpty {
             let configuration = URLSessionConfiguration.default
             configuration.httpAdditionalHeaders = [
                 "Authorization": "Bearer \(authToken)"
             ]
             session = URLSession(configuration: configuration)
+            ownsSession = true
         } else {
             session = URLSession.shared
+            ownsSession = false
         }
 
         self.url = url
         self.session = session
+        self.ownsSession = ownsSession
         self.client = Client(
             serverURL: url,
             transport: URLSessionTransport(configuration: .init(session: session))
         )
+    }
+
+    /// `true` after `invalidate()`.
+    public var isInvalidated: Bool { invalidated.withLock { $0 } }
+
+    /// Ends the client's own session once its running requests finished; a client without a token uses the shared
+    /// session, which stays.
+    public func invalidate() {
+        invalidated.withLock { $0 = true }
+        if ownsSession { session.finishTasksAndInvalidate() }
     }
 
     public func getAutomations() async throws -> [AutomationInfo] {

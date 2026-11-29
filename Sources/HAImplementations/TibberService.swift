@@ -17,15 +17,27 @@ public actor TibberService: Log {
         public let price: Double
     }
 
-    private let tibber: TibberSwift
+    /// The server's one Tibber service, so every user shares one price cache. `nil` without a `TIBBER_API_KEY`.
+    public static let shared = TibberService()
+
+    private let tibber: TibberSwift?
+    private let fetchToday: @Sendable () async throws -> PriceInfoToday
     private var priceCache: (Date, [TodayPrice])?
 
     public init?() {
         guard let apiKey = ProcessInfo.processInfo.environment["TIBBER_API_KEY"] else {
-            Self.log.critical("Failed to get Tibber API key from environment 'TIBBER_API_KEY'")
+            // Not having a Tibber account is a valid setup: notice, because critical pushes on every start.
+            Self.log.notice("No Tibber API key in environment 'TIBBER_API_KEY', Tibber features are off")
             return nil
         }
-        self.tibber = TibberSwift(apiKey: apiKey)
+        let tibber = TibberSwift(apiKey: apiKey)
+        self.tibber = tibber
+        self.fetchToday = { try await tibber.priceInfoToday() }
+    }
+
+    init(fetchToday: @escaping @Sendable () async throws -> PriceInfoToday) {
+        self.tibber = nil
+        self.fetchToday = fetchToday
     }
 
     public func getPricesToday() async throws -> [TodayPrice] {
@@ -41,7 +53,7 @@ public actor TibberService: Log {
         let start = ContinuousClock.now
         let response: PriceInfoToday
         do {
-            response = try await tibber.priceInfoToday()
+            response = try await fetchToday()
         } catch {
             let duration = start.duration(to: .now)
             log.error("Tibber API call failed after \(duration): \(error)")
@@ -96,7 +108,7 @@ public actor TibberService: Log {
         log.info("Sending Tibber notification: \(title)")
         let start = ContinuousClock.now
         do {
-            _ = try await tibber.sendPushNotification(title: title, message: message)
+            _ = try await tibber?.sendPushNotification(title: title, message: message)
             let duration = start.duration(to: .now)
             log.info("Tibber notification sent in \(duration)")
         } catch {

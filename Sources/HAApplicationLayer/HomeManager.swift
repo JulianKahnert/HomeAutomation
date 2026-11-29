@@ -474,6 +474,17 @@ public final class HomeManager: HomeManagable {
         let reportedAt = now()
         lastReportBySource[item.origin] = reportedAt
 
+        // A late answer from HomeKit (a slow read of a resync) must not overwrite a newer one. Only reports
+        // of the same source are compared: adapter and server have their own clocks. An equal timestamp is no
+        // older. The dropped report is neither change nor replay and leaves the state untouched.
+        if item.origin == .homekit,
+           let current = currentStates[item.entityId],
+           current.origin == .homekit,
+           item.timestamp < current.timestamp {
+            log.debug("Dropping older HomeKit report", metadata: ["entityId": "\(item.entityId)"])
+            return nil
+        }
+
         // Only the values decide whether this is new information. An unknown entity counts as a
         // change so nothing is ever swallowed on the first sighting.
         guard currentStates[item.entityId]?.hasSameValue(as: item) != true else {

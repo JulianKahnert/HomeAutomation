@@ -299,19 +299,11 @@ extension HomeKitAdapter {
 
         /// Reads `characteristics` once each and yields the values onto the entity stream.
         private func yieldReadings(of characteristics: [HMCharacteristic], priority: TaskPriority) async {
-            let items = await withTaskGroup(of: Optional<EntityStorageItem>.self) { group in
-                for characteristic in characteristics {
-                    group.addTask(priority: priority) {
-                        return await characteristic.getEntityStorageItem()
-                    }
-                }
-
-                return await group.reduce(into: [EntityStorageItem]()) { partialResult, item in
-                    partialResult.append(item)
-                }
+            let jobs: [@Sendable () async -> EntityStorageItem?] = characteristics.map { characteristic in
+                { await characteristic.getEntityStorageItem() }
             }
-
-            for item in items.compactMap(\.self) {
+            // Each reading goes on as soon as its read finished, not when the slowest read did.
+            await passOnAsCompleted(jobs, priority: priority) { item in
                 self.entityStreamContinuation.yield(item)
             }
         }
@@ -477,7 +469,8 @@ extension HomeKitAdapter.HomeKitHomeManager: HMAccessoryDelegate {
             ]) { _, new in new })
         }
         Task {
-            let item = await characteristic.getEntityStorageItem()
+            // The notification carries the value: no second read, which a sleepy battery sensor may fail.
+            let item = await characteristic.getEntityStorageItem(readingFirst: false)
             log.info("home:didUpdateValueFor accessory [\(accessory.room?.name ?? "") @ \(characteristic.service?.name ?? "")] changed characteristic [\(characteristic.localizedDescription)]")
             guard let item else { return }
             self.entityStreamContinuation.yield(item)

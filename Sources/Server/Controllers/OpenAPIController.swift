@@ -30,6 +30,14 @@ struct OpenAPIController: APIProtocol {
         min(max(requested ?? defaultValue, 1), maxLimit)
     }
 
+    /// The cursor for the next history page. An item before `startDate` is the `includePrevious` item,
+    /// which only the last page carries, so no page follows it (it would attach the same item again).
+    static func nextHistoryCursor(lastTimestamp: Date?, startDate: Date?) -> Date? {
+        guard let lastTimestamp else { return nil }
+        if let startDate, lastTimestamp < startDate { return nil }
+        return lastTimestamp
+    }
+
     // MARK: - /config/automations
 
     func getAutomations(_ input: Operations.GetAutomations.Input) async throws -> Operations.GetAutomations.Output {
@@ -260,7 +268,7 @@ struct OpenAPIController: APIProtocol {
         }
 
         // Calculate next cursor (timestamp of last item, or nil if no more data)
-        let nextCursor = schemaItems.last?.timestamp
+        let nextCursor = Self.nextHistoryCursor(lastTimestamp: schemaItems.last?.timestamp, startDate: startDate)
 
         let response = Components.Schemas.EntityHistoryResponse(
             items: schemaItems,

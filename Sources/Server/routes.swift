@@ -50,4 +50,3 @@ func routes(_ app: Application) throws {
     let handler = OpenAPIController()
     try handler.registerHandlers(on: transport, middlewares: [ErrorHandlingMiddleware()])
 }
-

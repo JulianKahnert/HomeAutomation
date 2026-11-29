@@ -9,6 +9,8 @@ _Avoid_: event (for a single report), update
 **Replay** (Wiederholung)
 A report whose values equal the entity's current state; only its timestamp differs. A replay is no change, however long ago the last change was: it is not stored and triggers no automation. It still counts as a sign of life for HomeKit and is still checked against the last command, so a command the device did not take can be sent again. The server holds the current state of every entity in memory for as long as the process lives.
 
+An older report is neither: a report with origin `homekit` whose timestamp is older than the timestamp of the entity's current state, when that state also has origin `homekit`, is dropped. It is not stored, triggers no automation and leaves the current state as it is, so a late answer from HomeKit (a slow read of a resync) cannot overwrite a newer one. Reports of different origins are not compared, because adapter and server have their own clocks; an equal timestamp is not older.
+
 **Room** (Raum)
 A place (`PlaceId`) whose radiators are controlled together. Radiators, window contacts and sensors of a room are named explicitly in its configuration. One heating automation owns one room and is the only writer of that room's radiator targets.
 _Avoid_: zone, area

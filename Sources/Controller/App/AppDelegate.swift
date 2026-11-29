@@ -48,6 +48,7 @@ extension AppDelegate: UIApplicationDelegate {
         // no view is created. By starting observation here, we ensure tokens are registered
         // regardless of how the app was launched.
         Self.store.send(.startMonitoringLiveActivities)
+        Self.store.send(.registerForPushesIfAuthorized)
 
         // The push "Kamin an?" brings an action along; the category has to be known before it arrives.
         UNUserNotificationCenter.current().setNotificationCategories([FireplaceNotification.category])

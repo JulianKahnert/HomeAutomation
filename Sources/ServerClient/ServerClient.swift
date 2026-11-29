@@ -75,18 +75,11 @@ public final class ServerClient: Sendable {
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
-    /// How completely the server read its stored config, from `GET /health`; `nil` when the health answer carries none
-    /// (the server is unhealthy or older than this field).
+    /// How completely the server read its stored config, from `GET /health`; `nil` when the answer carries none
+    /// (an older server, or an answer that is not the server's).
     public func getConfigState() async throws -> ConfigState? {
-        struct Health: Decodable {
-            let configComplete: Bool?
-            let skippedAutomations: Int?
-        }
         let (data, response) = try await session.data(from: url.appending(path: "health"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let health = try? JSONDecoder().decode(Health.self, from: data),
-              let isComplete = health.configComplete else { return nil }
-        return ConfigState(isComplete: isComplete, skippedAutomations: health.skippedAutomations ?? 0)
+        return try ConfigState.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
     /// The server's location from `GET /config`, which is not part of the OpenAPI spec because its
@@ -397,4 +390,24 @@ public struct ConfigState: Equatable, Sendable {
     }
 
     public static let complete = ConfigState(isComplete: true, skippedAutomations: 0)
+
+    /// The server adds the fields to its 503 too, so an adapter outage does not hide an incomplete config.
+    /// - Throws: When a healthy answer is not JSON of the shape the server sends.
+    public static func parse(status: Int, data: Data) throws -> ConfigState? {
+        struct Health: Decodable {
+            let configComplete: Bool?
+            let skippedAutomations: Int?
+        }
+        guard status == 200 || status == 503 else { return nil }
+        let health: Health
+        do {
+            health = try JSONDecoder().decode(Health.self, from: data)
+        } catch {
+            // A 503 can come from a proxy in front of the server; only a 200 must be the server's own answer.
+            if status == 200 { throw error }
+            return nil
+        }
+        guard let isComplete = health.configComplete else { return nil }
+        return ConfigState(isComplete: isComplete, skippedAutomations: health.skippedAutomations ?? 0)
+    }
 }

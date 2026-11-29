@@ -113,6 +113,21 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertEqual(health.skippedAutomations, 1)
     }
 
+    func testTheUnhealthyAnswerStillCarriesTheConfigState() async throws {
+        // no adapter hello: the link is not up, so `/health` answers 503
+        var report = ConfigReadReport()
+        report.skippedAutomations = [SkippedAutomation(type: "Broken", name: "Kaputt")]
+        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), readReport: report, persist: { _ in })
+
+        let (status, body) = try await get("/health")
+
+        XCTAssertEqual(status, .serviceUnavailable, String(decoding: body, as: UTF8.self))
+        let health = try JSONDecoder().decode(UnhealthyAnswer.self, from: body)
+        XCTAssertEqual(health.configComplete, false)
+        XCTAssertEqual(health.skippedAutomations, 1)
+        XCTAssertTrue(health.reason.contains("Adapter connection status"))
+    }
+
     func testHistoryCarriesTheStoredLastReportOnTheNewestChangeOnly() async throws {
         let lastReport = changedAt.addingTimeInterval(600)
         let older = EntityStorageItem(entityId: switchId, timestamp: changedAt.addingTimeInterval(-3600), isDeviceOn: false)
@@ -157,6 +172,12 @@ final class LastReportEndpointTests: XCTestCase {
         let lastReports: [String: String]
         let configComplete: Bool
         let skippedAutomations: Int
+    }
+
+    private struct UnhealthyAnswer: Decodable {
+        let reason: String
+        let configComplete: Bool?
+        let skippedAutomations: Int?
     }
 
     private struct History: Decodable {

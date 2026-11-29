@@ -4,6 +4,7 @@ info:
   title: HomeAutomationServer API
   version: 0.0.4
   description: This is the API documentation for the HomeAutomationServer API. It provides endpoints to manage automations, push devices, and window states, etc.
+    `POST /config` (a Vapor route, not generated from this file) deploys a configuration and answers 422 with the duplicated names in the body when two automations share a name, whether or not `skipValidation=true` is set; it also answers 422 when entities are unknown to HomeKit (unless skipped) and 503 when the server core is busy.
 
 servers:
   - url: http://localhost:8080

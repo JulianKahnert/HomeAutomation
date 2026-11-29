@@ -90,7 +90,7 @@ struct OverviewFeature: Sendable {
                 state.lastUpdated = now
                 state.recentRuns = snapshot.runs
                 state.$automations.withLock {
-                    $0 = IdentifiedArrayOf(uniqueElements: snapshot.automations.sorted { $0.name < $1.name })
+                    $0 = IdentifiedArrayOf(snapshot.automations.sorted { $0.name < $1.name }, uniquingIDsWith: { first, _ in first })
                 }
                 return .none
 

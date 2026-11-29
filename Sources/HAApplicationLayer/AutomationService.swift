@@ -51,7 +51,7 @@ public actor AutomationService {
         self.homeManager = homeManager
         self.runs = runs
         self.builtIns = builtIns
-        self.automations = Self.adding(builtIns, to: automations)
+        self.automations = Self.adding(builtIns, to: Self.keepingFirstOfEachName(automations))
         self.repository = repository
     }
 
@@ -89,6 +89,19 @@ public actor AutomationService {
             return automation
         }
         return startSave(location: location)
+    }
+
+    /// Names identify lanes, runs and the journal, so a stored config with duplicates runs only the first of each name.
+    private static func keepingFirstOfEachName(_ automations: [any Automatable]) -> [any Automatable] {
+        let log = Logger(label: "AutomationManager")
+        var seen: Set<String> = []
+        return automations.filter { automation in
+            guard seen.insert(automation.name).inserted else {
+                log.critical("Stored config has several automations of one name, keeping the first", metadata: ["automation": "\(automation.name)"])
+                return false
+            }
+            return true
+        }
     }
 
     private static func adding(_ builtIns: [any Automatable], to automations: [any Automatable]) -> [any Automatable] {

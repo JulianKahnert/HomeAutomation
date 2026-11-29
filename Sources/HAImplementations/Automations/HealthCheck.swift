@@ -10,16 +10,30 @@ import Foundation
 import FoundationNetworking
 #endif
 import HAModels
+#if canImport(Glibc)
+import Glibc
+#endif
 
 public struct HealthCheck: Automatable {
     public var isActive = true
     public let name: String
     public let url: URL
+    /// Not part of the coded form: tests swap it so they do not hit DNS.
+    var resolver: HostResolver = SystemHostResolver.resolve
+
+    private enum CodingKeys: String, CodingKey {
+        case isActive, name, url
+    }
     public var recordsRuns: Bool { false }
 
     public init(_ name: String, url: URL) {
         self.name = name
         self.url = url
+    }
+
+    init(_ name: String, url: URL, resolver: @escaping HostResolver) {
+        self.init(name, url: url)
+        self.resolver = resolver
     }
 
     public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
@@ -34,7 +48,7 @@ public struct HealthCheck: Automatable {
         // The URL comes from the (authenticated) config upload. Without this check the server
         // would act as a request proxy into the container network (`http://db:3306/`,
         // `http://cloudflared:2000/metrics`, cloud metadata endpoints, ...).
-        try Self.validate(url)
+        try await Self.validate(url, resolver: resolver)
         let health = await hm.homeKitHealth()
         guard let request = Self.pingRequest(for: url, health: health) else {
             log.info("Skipping healthcheck ping: \(health)")
@@ -43,7 +57,11 @@ public struct HealthCheck: Automatable {
         if case .degraded(let reason) = health {
             log.warning("Reporting HomeKit as degraded to the healthcheck: \(reason)")
         }
-        let (_, response) = try await URLSession.shared.data(for: request)
+        // Redirects are not followed: a public host could otherwise bounce the request to an
+        // internal address after the validation.
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (_, response) = try await session.data(for: request)
         // Only the status is logged: the response body of an attacker-chosen URL must never
         // end up in the logs.
         let statusCode = (response as? HTTPURLResponse)?.statusCode
@@ -75,6 +93,7 @@ public struct HealthCheck: Automatable {
         case unsupportedScheme(String?)
         case missingHost
         case nonPublicHost(String)
+        case unresolvableHost(String)
 
         public var description: String {
             switch self {
@@ -84,6 +103,8 @@ public struct HealthCheck: Automatable {
                 return "HealthCheck URL has no host"
             case .nonPublicHost(let host):
                 return "HealthCheck URL host '\(host)' is not a public host"
+            case .unresolvableHost(let host):
+                return "HealthCheck URL host '\(host)' could not be resolved"
             }
         }
     }
@@ -105,8 +126,32 @@ public struct HealthCheck: Automatable {
         }
     }
 
+    /// Resolves a host name to numeric address strings.
+    public typealias HostResolver = @Sendable (String) async throws -> [String]
+
+    /// Like ``validate(_:)``, and additionally resolves the host: every resolved address has to be
+    /// public. This refuses host names pointing at private addresses and the spellings of local
+    /// addresses only the resolver understands (`127.1`, `2130706433`, `0x7f.1`, `localhost.`).
+    public static func validate(_ url: URL, resolver: HostResolver) async throws {
+        try validate(url)
+        guard let host = url.host?.lowercased() else { throw URLValidationError.missingHost }
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let addresses: [String]
+        do {
+            addresses = try await resolver(bare)
+        } catch {
+            throw URLValidationError.unresolvableHost(host)
+        }
+        guard !addresses.isEmpty else { throw URLValidationError.unresolvableHost(host) }
+        guard addresses.allSatisfy({ isPublicHost($0) }) else {
+            throw URLValidationError.nonPublicHost(host)
+        }
+    }
+
     static func isPublicHost(_ rawHost: String) -> Bool {
-        let host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        var host = rawHost.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        // A trailing dot makes the name absolute ("localhost.", "db.") but is the same host.
+        while host.hasSuffix(".") { host.removeLast() }
         guard !host.isEmpty else { return false }
 
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".internal") {
@@ -157,5 +202,50 @@ public struct HealthCheck: Automatable {
             return false // link-local fe80::/10
         }
         return true
+    }
+}
+
+/// Refuses every redirect, so the request ends with the 3xx response.
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+/// `getaddrinfo` based resolver (POSIX: Darwin and Linux).
+enum SystemHostResolver {
+    static func resolve(_ host: String) async throws -> [String] {
+        try await Task.detached { try resolveBlocking(host) }.value
+    }
+
+    private struct ResolveError: Error { let code: Int32 }
+
+    private static func resolveBlocking(_ host: String) throws -> [String] {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        #if canImport(Glibc)
+        hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+        #else
+        hints.ai_socktype = SOCK_STREAM
+        #endif
+        var result: UnsafeMutablePointer<addrinfo>?
+        let status = getaddrinfo(host, nil, &hints, &result)
+        guard status == 0, let first = result else { throw ResolveError(code: status) }
+        defer { freeaddrinfo(first) }
+
+        var addresses: [String] = []
+        var current: UnsafeMutablePointer<addrinfo>? = first
+        while let info = current {
+            var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(info.pointee.ai_addr, info.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                addresses.append(String(cString: buffer))
+            }
+            current = info.pointee.ai_next
+        }
+        return addresses
     }
 }

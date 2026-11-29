@@ -13,6 +13,8 @@ public protocol HomeKitAdapterable: Sendable {
     func perform(_ action: HomeManagableAction) async throws
     func trigger(scene sceneName: String) async throws
 
+    func knownEntityIds() async -> Set<EntityId>
+
     func listThermostats() async throws -> [Thermostat]
     func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem]
 
@@ -71,6 +73,16 @@ public final class HomeKitAdapter: HomeKitAdapterable {
         let duration = start.duration(to: .now)
         log.info("getAllEntitiesLive() — returned \(result.count) entities from \(characteristics.count) characteristics in \(duration)")
         return result
+    }
+
+    public func knownEntityIds() async -> Set<EntityId> {
+        let homes = await homeKitHomeManager.getHomes()
+        let ids = homes.flatMap(\.accessories)
+            .flatMap(\.services)
+            .flatMap(\.characteristics)
+            .filter(\.isReadable)
+            .compactMap(\.entityId)
+        return Set(ids)
     }
 
     public func perform(_ action: HomeManagableAction) async throws {
@@ -149,17 +161,22 @@ public final class HomeKitAdapter: HomeKitAdapterable {
                 throw OptionalError.notFound
             }
 
-            // add action if not exists
-            let action = HMCharacteristicWriteAction(characteristic: characteristic, targetValue: action.value)
-            if scene.actions.contains(action) {
-                // action already exists - nothing to do
-            } else if let action = scene.actions.first(where: { $0.characteristic == characteristic }) {
-                // action exists but with a different target
-                try await scene.removeAction(action)
-                try await scene.addAction(action)
-            } else {
-                // no action exists - create a new one
-                try await scene.addAction(action)
+            // keep, replace or add the action, depending on what the scene already holds
+            let newAction = HMCharacteristicWriteAction(characteristic: characteristic, targetValue: action.value)
+            let existing = scene.actions
+                .compactMap { $0 as? HMCharacteristicWriteAction<NSCopying> }
+                .filter { $0.characteristic == characteristic }
+                .compactMap { existingAction -> (id: HMCharacteristicWriteAction<NSCopying>, target: NSNumber)? in
+                    (existingAction.targetValue as? NSNumber).map { (existingAction, $0) }
+                }
+            switch SceneActionDecision.decide(existing: existing, target: action.value) {
+            case .keep:
+                break
+            case .replace(let outdated):
+                try await scene.removeAction(outdated)
+                try await scene.addAction(newAction)
+            case .add:
+                try await scene.addAction(newAction)
             }
             return
         case .setHeating(_, let active):

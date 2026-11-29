@@ -111,8 +111,8 @@ public struct MotionAtNight: Automatable {
             isWindowOpen = false
         }
 
-        let colorTemperatureValue = getNormalizedColorTemperatureValue().scale(to: 0.1...maxTemperature)
-        let brightnessValue = getNormalizedBrightnessValue().scale(to: minBrightness...maxBrightness)
+        let colorTemperatureValue = getNormalizedColorTemperatureValue(location: location).scale(to: 0.1...maxTemperature)
+        let brightnessValue = getNormalizedBrightnessValue(location: location).scale(to: minBrightness...maxBrightness)
 
         if !isWindowOpen {
             log.debug("Adjusting lights")

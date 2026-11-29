@@ -23,18 +23,18 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
         return try await raceTimeout(.seconds(5), timeoutError: { Abort(.gatewayTimeout, reason: "Health check timed out") }, operation: {
             try await sql.raw("SELECT 1").run()
 
+            let configReport = await req.application.homeAutomationConfigService.readReport
             let connectionStatus = system.latestConnectionStatus
             guard connectionStatus == .up else {
-                throw Abort(.serviceUnavailable, reason: "Adapter connection status: \(connectionStatus.rawValue)")
+                return try unhealthy("Adapter connection status: \(connectionStatus.rawValue)", configReport)
             }
 
             // The link can stay up while macOS has cut the adapter off from HomeKit.
             if case .degraded(let reason) = await homeManager.homeKitHealth() {
-                throw Abort(.serviceUnavailable, reason: "HomeKit degraded: \(reason)")
+                return try unhealthy("HomeKit degraded: \(reason)", configReport)
             }
             // Last success per scheduled job, so a dead source is visible (nil until first success).
             let jobs = await scheduler?.lastSuccesses ?? [:]
-            let configReport = await req.application.homeAutomationConfigService.readReport
             let body = HealthDTO(jobs: jobs.mapValues { $0.formatted(.iso8601) },
                                  loopAgeSeconds: gauge.age(),
                                  laneAgeSeconds: await automationService.laneAges(),
@@ -46,6 +46,22 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
             return response
         })
     }
+}
+
+/// The 503 answer in the shape of Vapor's error body, plus the config state: an outage must not hide an incomplete config.
+private func unhealthy(_ reason: String, _ configReport: ConfigReadReport) throws -> Response {
+    let response = Response(status: .serviceUnavailable)
+    try response.content.encode(UnhealthyDTO(reason: reason,
+                                             configComplete: configReport.isComplete,
+                                             skippedAutomations: configReport.skippedAutomations.count), as: .json)
+    return response
+}
+
+private struct UnhealthyDTO: Content {
+    var error = true
+    let reason: String
+    let configComplete: Bool
+    let skippedAutomations: Int
 }
 
 /// Body of `GET /health`: the last success of every scheduled job (ISO 8601) and the ages of the event loop and every lane.

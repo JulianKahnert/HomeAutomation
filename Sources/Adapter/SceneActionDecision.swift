@@ -6,8 +6,6 @@
 import Foundation
 
 /// What an upsert of one entity into a scene has to do with the actions the scene already holds for it.
-///
-/// A pure function of the existing actions and the new target, so all three cases are tested without HomeKit.
 enum SceneActionDecision<ActionID: Equatable>: Equatable {
     /// An action with the same target exists: HomeKit stays untouched.
     case keep

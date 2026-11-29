@@ -26,8 +26,8 @@ public actor TibberService: Log {
 
     public init?() {
         guard let apiKey = ProcessInfo.processInfo.environment["TIBBER_API_KEY"] else {
-            // Not having a Tibber account is a valid setup: notice, because critical pushes on every start.
-            Self.log.notice("No Tibber API key in environment 'TIBBER_API_KEY', Tibber features are off")
+            // Not having a Tibber account is a valid setup, so no critical (it pushes on every start).
+            Self.log.info("No Tibber API key in environment 'TIBBER_API_KEY', Tibber features are off")
             return nil
         }
         let tibber = TibberSwift(apiKey: apiKey)
@@ -105,10 +105,14 @@ public actor TibberService: Log {
     }
 
     public func sendNotification(title: String, message: String) async {
+        guard let tibber else {
+            log.warning("No Tibber client, the notification is not sent")
+            return
+        }
         log.info("Sending Tibber notification: \(title)")
         let start = ContinuousClock.now
         do {
-            _ = try await tibber?.sendPushNotification(title: title, message: message)
+            _ = try await tibber.sendPushNotification(title: title, message: message)
             let duration = start.duration(to: .now)
             log.info("Tibber notification sent in \(duration)")
         } catch {

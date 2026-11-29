@@ -8,12 +8,20 @@
 // swiftlint:disable identifier_name
 
 import Foundation
+import Logging
+
+private let log = Logger(label: "CircadianLight")
 
 public func getNormalizedBrightnessValue(location: Location, sunData: SunData? = nil, current: Double? = nil) -> Float {
     guard let sunData = sunData ?? getSunData(location: location) else { return 0 }
-    let current = current ?? Date().percentageOfDay()
+    let current = current ?? Date().percentageOfDay(in: location.solarTimeZone)
 
     let adjustment = 0.1
+    // A day shorter than the two fades leaves no full-brightness range.
+    guard sunData.sunrise + adjustment <= sunData.sunset - adjustment else {
+        log.warning("The day is too short for the circadian curve, using a medium brightness", metadata: ["sunrise": "\(sunData.sunrise)", "sunset": "\(sunData.sunset)"])
+        return 0.5
+    }
 
     let value: Double
     if (sunData.sunrise + adjustment...sunData.sunset - adjustment).contains(current) {
@@ -31,7 +39,7 @@ public func getNormalizedBrightnessValue(location: Location, sunData: SunData? =
 
 public func getNormalizedColorTemperatureValue(location: Location, sunData: SunData? = nil, current: Double? = nil) -> Float {
     guard let sunData = sunData ?? getSunData(location: location) else { return 0 }
-    let current = current ?? Date().percentageOfDay()
+    let current = current ?? Date().percentageOfDay(in: location.solarTimeZone)
 
     let steepness: Double = 1.3
     let x = steepness * (current - sunData.solarNoon + 0.5 / steepness)
@@ -48,10 +56,18 @@ public func getSunData(location: Location, for date: Date = Date()) -> SunData? 
         return nil
     }
 
-    return SunData(sunrise: sunrise.date.percentageOfDay(),
-                   sunset: sunset.date.percentageOfDay(),
-                   solarNoon: today.solarNoon.date.percentageOfDay(),
-                   solarMidnight: today.solarMidnight.date.percentageOfDay())
+    let timeZone = location.solarTimeZone
+    return SunData(sunrise: sunrise.date.percentageOfDay(in: timeZone),
+                   sunset: sunset.date.percentageOfDay(in: timeZone),
+                   solarNoon: today.solarNoon.date.percentageOfDay(in: timeZone),
+                   solarMidnight: today.solarMidnight.date.percentageOfDay(in: timeZone))
+}
+
+extension Location {
+    /// The sun's day starts and ends at about the same local time everywhere, unlike in the server's time zone.
+    var solarTimeZone: TimeZone {
+        TimeZone(secondsFromGMT: Int((longitude / 15).rounded()) * 3600) ?? .gmt
+    }
 }
 
 /// Data for the sun

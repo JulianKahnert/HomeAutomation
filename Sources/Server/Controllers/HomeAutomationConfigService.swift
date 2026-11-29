@@ -27,6 +27,10 @@ actor HomeAutomationConfigService: Log, AutomationRepository, LocationProviding 
 
     struct WriteRefused: Error {}
 
+    func ensureSavable() async throws {
+        guard readReport.isComplete else { throw CoreCommandError.storedConfigIncomplete }
+    }
+
     init(location: Location, readReport: ConfigReadReport = ConfigReadReport(), persist: @escaping @Sendable (Data) async throws -> Void) {
         self.location = location
         self.readReport = readReport
@@ -54,14 +58,14 @@ actor HomeAutomationConfigService: Log, AutomationRepository, LocationProviding 
         readReport = ConfigReadReport()
     }
 
-    struct Loaded {
+    struct LoadedConfig {
         let service: HomeAutomationConfigService
         let automations: [any Automatable]
         let report: ConfigReadReport
     }
 
     /// - Parameter database: Resolved per query, so saves are not tied to one event loop's pool.
-    static func load(from database: @escaping @Sendable () -> any Database) async -> Loaded {
+    static func load(from database: @escaping @Sendable () -> any Database) async -> LoadedConfig {
         let persist: @Sendable (Data) async throws -> Void = { try await ConfigItem.save(json: $0, on: database()) }
         do {
             if try await ConfigItem.loadJSON(on: database()) == nil, FileManager.default.fileExists(atPath: legacyFileURL.path) {
@@ -70,17 +74,15 @@ actor HomeAutomationConfigService: Log, AutomationRepository, LocationProviding 
             }
             return decode(try await ConfigItem.loadJSON(on: database()), persist: persist, logger: log)
         } catch {
-            log.critical("Failed to load config - falling back to default config: \(error)")
-            return Loaded(service: Self(location: defaultLocation, readReport: .unreadable, persist: persist), automations: [], report: .unreadable)
+            log.critical("Failed to load config - falling back to default config", metadata: ["error": "\(error)"])
+            return LoadedConfig(service: Self(location: defaultLocation, readReport: .unreadable, persist: persist), automations: [], report: .unreadable)
         }
     }
 
-    /// The one place that decodes the stored config and falls back to the default location. One automation that cannot
-    /// be decoded is skipped and logged as critical (with a push), the others run. Duplicate names are logged as
-    /// critical by the `AutomationService`, which keeps the first of each.
-    static func decode(_ json: Data?, persist: @escaping @Sendable (Data) async throws -> Void, logger: Logger) -> Loaded {
+    /// Falls back to the default location. An automation that cannot be decoded is skipped (critical log), the others run.
+    static func decode(_ json: Data?, persist: @escaping @Sendable (Data) async throws -> Void, logger: Logger) -> LoadedConfig {
         guard let json else {
-            return Loaded(service: Self(location: defaultLocation, persist: persist), automations: [], report: ConfigReadReport())
+            return LoadedConfig(service: Self(location: defaultLocation, persist: persist), automations: [], report: ConfigReadReport())
         }
         do {
             let stored = try JSONDecoder().decode(LossyConfig.self, from: json)
@@ -88,11 +90,11 @@ actor HomeAutomationConfigService: Log, AutomationRepository, LocationProviding 
                 let metadata: Logger.Metadata = ["type": "\(skipped.type)", "automation": "\(skipped.name)"]
                 logger.critical("Skipping an automation of the stored config that cannot be decoded", metadata: metadata)
             }
-            return Loaded(service: Self(location: stored.config.location, readReport: stored.report, persist: persist),
+            return LoadedConfig(service: Self(location: stored.config.location, readReport: stored.report, persist: persist),
                           automations: stored.config.automations.map(\.automation), report: stored.report)
         } catch {
-            logger.critical("Failed to decode the stored config - falling back to default config: \(error)")
-            return Loaded(service: Self(location: defaultLocation, readReport: .unreadable, persist: persist), automations: [], report: .unreadable)
+            logger.critical("Failed to decode the stored config - falling back to default config", metadata: ["error": "\(error)"])
+            return LoadedConfig(service: Self(location: defaultLocation, readReport: .unreadable, persist: persist), automations: [], report: .unreadable)
         }
     }
 }

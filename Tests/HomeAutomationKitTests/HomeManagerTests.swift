@@ -316,6 +316,31 @@ struct HomeManagerTests {
         #expect(storage.items.map(\.timestamp) == [Date(timeIntervalSince1970: 1_000_010), Date(timeIntervalSince1970: 1_000_020)])
     }
 
+    @Test("A dropped older report does not reset a cached command it contradicts")
+    func droppedReportKeepsCachedCommands() async {
+        let probe = AdapterProbe()
+        let homeManager = await makeHomeManager(probe: probe)
+        await homeManager.addEntityHistory(report(false, at: 10))
+        await homeManager.perform(.turnOn(switchId))
+
+        await homeManager.addEntityHistory(report(false, at: 5))
+        await homeManager.perform(.turnOn(switchId))
+
+        #expect(await probe.startedPerforms == 1)
+    }
+
+    @Test("A newer report that contradicts a cached command still resets it")
+    func newerContradictingReportResetsCachedCommands() async {
+        let probe = AdapterProbe()
+        let homeManager = await makeHomeManager(probe: probe)
+        await homeManager.perform(.turnOn(switchId))
+
+        await homeManager.addEntityHistory(report(false, at: 5))
+        await homeManager.perform(.turnOn(switchId))
+
+        #expect(await probe.startedPerforms == 2)
+    }
+
     @Test("A report with the timestamp of the current state keeps today's behaviour")
     func equalTimestampKeepsBehaviour() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe())

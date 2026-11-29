@@ -161,7 +161,6 @@ public final class HomeKitAdapter: HomeKitAdapterable {
                 throw OptionalError.notFound
             }
 
-            // keep, replace or add the action, depending on what the scene already holds
             let newAction = HMCharacteristicWriteAction(characteristic: characteristic, targetValue: action.value)
             let existing = scene.actions
                 .compactMap { $0 as? HMCharacteristicWriteAction<NSCopying> }

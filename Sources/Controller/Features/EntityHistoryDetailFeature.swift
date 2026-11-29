@@ -166,7 +166,7 @@ struct EntityHistoryDetailFeature: Sendable {
                     dateRange.end,
                     cursor,
                     1000,
-                    cursor == nil
+                    true
                 )
                 await send(.historyResponse(.success(response)))
                 cursor = response.nextCursor

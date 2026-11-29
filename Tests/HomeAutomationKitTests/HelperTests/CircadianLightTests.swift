@@ -65,11 +65,34 @@ struct CircadianTests {
         let date = try self.date(year: 2023, month: 7, day: 25, hour: 5, minute: 0)
         let current = date.percentageOfDay()
 
-        let oldenburgBrightness = getNormalizedBrightnessValue(location: oldenburg, current: current)
-        let goerlitzBrightness = getNormalizedBrightnessValue(location: goerlitz, current: current)
-        let oldenburgTemperature = getNormalizedColorTemperatureValue(location: oldenburg, current: current)
-        let goerlitzTemperature = getNormalizedColorTemperatureValue(location: goerlitz, current: current)
+        let oldenburgSun = getSunData(location: oldenburg, for: date)
+        let goerlitzSun = getSunData(location: goerlitz, for: date)
+        let oldenburgBrightness = getNormalizedBrightnessValue(location: oldenburg, sunData: oldenburgSun, current: current)
+        let goerlitzBrightness = getNormalizedBrightnessValue(location: goerlitz, sunData: goerlitzSun, current: current)
+        let oldenburgTemperature = getNormalizedColorTemperatureValue(location: oldenburg, sunData: oldenburgSun, current: current)
+        let goerlitzTemperature = getNormalizedColorTemperatureValue(location: goerlitz, sunData: goerlitzSun, current: current)
 
         #expect(oldenburgBrightness != goerlitzBrightness || oldenburgTemperature != goerlitzTemperature)
+    }
+
+    @Test("A location far from the server's time zone still has its sunrise before its sunset")
+    func farEastLocationHasASaneDay() throws {
+        let tokyo = Location(latitude: 35.68, longitude: 139.69)
+        let date = try self.date(year: 2023, month: 7, day: 25, hour: 12, minute: 0)
+
+        let sunData = try #require(getSunData(location: tokyo, for: date))
+        let brightness = getNormalizedBrightnessValue(location: tokyo, sunData: sunData, current: sunData.solarNoon)
+
+        #expect(sunData.sunrise < sunData.sunset)
+        #expect(brightness == 1)
+    }
+
+    @Test("A day too short for the fade does not trap and gives a value in range")
+    func shortDayDoesNotTrap() {
+        let sunData = SunData(sunrise: 0.45, sunset: 0.55, solarNoon: 0.5, solarMidnight: 0.0)
+
+        let brightness = getNormalizedBrightnessValue(location: oldenburg, sunData: sunData, current: 0.5)
+
+        #expect((0...1).contains(brightness))
     }
 }

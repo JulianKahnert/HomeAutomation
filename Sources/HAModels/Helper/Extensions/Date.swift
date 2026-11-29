@@ -9,8 +9,9 @@
 import Foundation
 
 public extension Date {
-    func percentageOfDay() -> Double {
-        let calendar = Calendar.current
+    func percentageOfDay(in timeZone: TimeZone = .current) -> Double {
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
         let components = calendar.dateComponents([.hour, .minute, .second], from: self)
         let totalSeconds = Double(components.hour! * 3600 + components.minute! * 60 + components.second!)
         return totalSeconds / 86400

@@ -133,6 +133,41 @@ final class WriteEventFlowTests: XCTestCase {
         XCTAssertEqual(names, ["DatabaseCleanup"])
     }
 
+    // MARK: - duplicate names
+
+    private func twinBody() throws -> String {
+        let dto = ConfigDTO(location: Location(latitude: 1, longitude: 2),
+                            automations: [AnyAutomation.create(from: DatabaseCleanup()), AnyAutomation.create(from: DatabaseCleanup())])
+        return try XCTUnwrap(String(data: JSONEncoder().encode(dto), encoding: .utf8))
+    }
+
+    func testDeployWithDuplicateNamesAnswers422WithTheNames() async throws {
+        startLoop()
+        let body = try twinBody()
+        var status: HTTPStatus = .ok
+        var text = ""
+        let token = token
+        let prepare: @Sendable (inout XCTHTTPRequest) throws -> Void = { req in
+            req.headers.add(name: .authorization, value: "Bearer \(token)")
+            req.headers.contentType = .json
+            req.body = ByteBuffer(string: body)
+        }
+        try await app.test(.POST, "/config", beforeRequest: prepare, afterResponse: { res async in
+            status = res.status
+            text = res.body.string
+        })
+        XCTAssertEqual(status, .unprocessableEntity)
+        XCTAssertTrue(text.contains("DatabaseCleanup"), text)
+        let names = await automationService.automations.map(\.name)
+        XCTAssertEqual(names, ["probe"])
+    }
+
+    func testDeployWithDuplicateNamesAnswers422AlsoWhenValidationIsSkipped() async throws {
+        startLoop()
+        let status = try await send(.POST, "/config?skipValidation=true", json: try twinBody())
+        XCTAssertEqual(status, .unprocessableEntity)
+    }
+
     // MARK: - the timeout
 
     func testABlockedLoopAnswers503AndTheCommandIsHandledLater() async throws {

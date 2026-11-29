@@ -40,6 +40,25 @@ struct AutomationsFeatureTests {
         #expect(state.sections.map(\.title) == ["Motion", "Schedule"])
     }
 
+    @Test("duplicate automation names from the server keep the first and do not crash")
+    func duplicateNamesKeepTheFirst() async {
+        let first = AutomationInfo(name: "Twin", isActive: true, isRunning: false, type: "Turn")
+        let second = AutomationInfo(name: "Twin", isActive: false, isRunning: true, type: "Turn")
+        let store = TestStore(initialState: AutomationsFeature.State()) {
+            AutomationsFeature()
+        } withDependencies: {
+            $0.serverClient.getAutomations = { [first, second] }
+        }
+
+        await store.send(.refresh) {
+            $0.isLoading = true
+        }
+        await store.receive(\.automationsResponse.success) {
+            $0.isLoading = false
+            $0.$automations.withLock { $0 = [first] }
+        }
+    }
+
     @Test("toggle is applied optimistically and rolled back on failure")
     func toggleRollsBack() async {
         let store = TestStore(initialState: AutomationsFeature.State()) {

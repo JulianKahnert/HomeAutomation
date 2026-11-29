@@ -47,6 +47,28 @@ struct OverviewFeatureTests {
         }
     }
 
+    @Test("duplicate automation names from the server keep the first and do not crash")
+    func duplicateNamesKeepTheFirst() async {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let first = AutomationInfo(name: "Twin", isActive: true, isRunning: false)
+        let second = AutomationInfo(name: "Twin", isActive: false, isRunning: true)
+        let store = TestStore(initialState: OverviewFeature.State()) {
+            OverviewFeature()
+        } withDependencies: {
+            $0.date.now = now
+            $0.serverClient.isHealthy = { true }
+            $0.serverClient.getAutomations = { [first, second] }
+            $0.serverClient.getRecentRuns = { _, _ in [] }
+        }
+
+        await store.send(.refresh)
+        await store.receive(\.refreshResponse.success) {
+            $0.isHealthy = true
+            $0.lastUpdated = now
+            $0.$automations.withLock { $0 = [first] }
+        }
+    }
+
     @Test("stopping an automation refreshes the overview")
     func stopRefreshes() async {
         let now = Date(timeIntervalSince1970: 100_000)

@@ -106,7 +106,7 @@ struct AutomationsFeature: Sendable {
             case let .automationsResponse(.success(automations)):
                 state.isLoading = false
                 let sortedAutomations = automations.sorted { $0.name < $1.name }
-                state.$automations.withLock { $0 = IdentifiedArrayOf(uniqueElements: sortedAutomations) }
+                state.$automations.withLock { $0 = IdentifiedArrayOf(sortedAutomations, uniquingIDsWith: { first, _ in first }) }
                 return .none
 
             case let .automationsResponse(.failure(error)):

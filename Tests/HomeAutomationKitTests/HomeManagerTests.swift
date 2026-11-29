@@ -288,6 +288,55 @@ struct HomeManagerTests {
         #expect(await homeManager.lastReports().keys.contains("app"))
     }
 
+    // MARK: - older reports
+
+    private func report(_ isOn: Bool, at offset: TimeInterval, origin: Origin = .homekit) -> EntityStorageItem {
+        var item = EntityStorageItem(entityId: switchId, timestamp: Date(timeIntervalSince1970: 1_000_000 + offset), isDeviceOn: isOn)
+        item.origin = origin
+        return item
+    }
+
+    @Test("An older HomeKit report, with another value or the same, is dropped: no change, no state, nothing stored")
+    func olderHomeKitReportIsDropped() async throws {
+        let storage = MockStorageRepository()
+        let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
+
+        #expect(await homeManager.addEntityHistory(report(true, at: 10)))
+        #expect(await homeManager.addEntityHistory(report(false, at: 5)) == false)
+        #expect(await homeManager.addEntityHistory(report(true, at: 4)) == false)
+
+        let state = try await homeManager.getCurrentEntity(with: switchId)
+        #expect(state.isDeviceOn == true)
+        #expect(state.timestamp == Date(timeIntervalSince1970: 1_000_000 + 10))
+        // a later change proves the queue ran past the dropped reports
+        #expect(await homeManager.addEntityHistory(report(false, at: 20)))
+        await eventually("both changes are stored") { storage.items.count == 2 }
+        #expect(storage.items.map(\.timestamp) == [Date(timeIntervalSince1970: 1_000_010), Date(timeIntervalSince1970: 1_000_020)])
+    }
+
+    @Test("A report with the timestamp of the current state keeps today's behaviour")
+    func equalTimestampKeepsBehaviour() async throws {
+        let homeManager = await makeHomeManager(probe: AdapterProbe())
+
+        #expect(await homeManager.addEntityHistory(report(true, at: 10)))
+        #expect(await homeManager.addEntityHistory(report(false, at: 10)))
+        #expect(try await homeManager.getCurrentEntity(with: switchId).isDeviceOn == false)
+        #expect(await homeManager.addEntityHistory(report(false, at: 10)) == false)
+    }
+
+    @Test("Reports of different origins are not compared by timestamp")
+    func differentOriginsAreNotCompared() async throws {
+        let homeManager = await makeHomeManager(probe: AdapterProbe())
+
+        // an older report of another origin than the current state still applies
+        #expect(await homeManager.addEntityHistory(report(true, at: 10)))
+        #expect(await homeManager.addEntityHistory(report(false, at: 5, origin: .server)))
+        #expect(try await homeManager.getCurrentEntity(with: switchId).isDeviceOn == false)
+        // and an older HomeKit report applies over a state of another origin
+        #expect(await homeManager.addEntityHistory(report(true, at: 1)))
+        #expect(try await homeManager.getCurrentEntity(with: switchId).isDeviceOn == true)
+    }
+
     @Test("A server-owned state survives a restart and is stored once")
     func reportSurvivesARestart() async throws {
         let storage = RecordingStorageRepository()

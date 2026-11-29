@@ -21,6 +21,7 @@ struct ConfigDbRepository: ConfigReading {
         guard let data = try await ConfigItem.loadJSON(on: database()) else {
             return ConfigDTO(location: HomeAutomationConfigService.defaultLocation, automations: [])
         }
-        return try JSONDecoder().decode(ConfigDTO.self, from: data)
+        // The automations that can be read; the service that loads the config at startup logs the others.
+        return try JSONDecoder().decode(LossyConfig.self, from: data).config
     }
 }

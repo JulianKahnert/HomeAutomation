@@ -173,6 +173,9 @@ paths:
         "200":
           description: The device was registered for push notifications.
 
+        "400":
+          description: A token of type "liveActivityUpdate" came without an activityType.
+
         "500":
           description: Some internal server error.
 

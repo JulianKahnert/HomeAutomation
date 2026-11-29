@@ -48,6 +48,32 @@ struct EntityHistoryDetailFeatureTests {
         }
     }
 
+    @Test("every page asks for the value before the range")
+    func everyPageAsksForPrevious() async {
+        let first = EntityHistoryItem(timestamp: Date(timeIntervalSince1970: 10), valueKind: "temperatureSensor", value: .number(21))
+        let previous = EntityHistoryItem(timestamp: Date(timeIntervalSince1970: 1), valueKind: "temperatureSensor", value: .number(19))
+        let asked = LockIsolated<[Bool]>([])
+        let store = TestStore(initialState: EntityHistoryDetailFeature.State(entity: entity)) {
+            EntityHistoryDetailFeature()
+        } withDependencies: { [now] in
+            $0.date.now = now
+            $0.serverClient.getEntityHistory = { _, _, _, cursor, _, includePrevious in
+                asked.withValue { $0.append(includePrevious) }
+                if cursor == nil {
+                    return EntityHistoryResponse(items: [first], nextCursor: first.timestamp)
+                }
+                return EntityHistoryResponse(items: [previous], nextCursor: nil)
+            }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.refresh)
+        await store.skipReceivedActions()
+
+        #expect(asked.value == [true, true])
+        #expect(store.state.historyItems == [first, previous])
+    }
+
     @Test("a reload keeps the shown items until the first page replaces them")
     func reloadKeepsItems() async {
         let old = EntityHistoryItem(timestamp: Date(timeIntervalSince1970: 1), valueKind: "temperatureSensor", value: .number(19))

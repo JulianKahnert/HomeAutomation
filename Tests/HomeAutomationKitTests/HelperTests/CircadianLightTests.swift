@@ -10,6 +10,8 @@ import Foundation
 import Testing
 
 struct CircadianTests {
+    private let oldenburg = Location(latitude: 53.14194, longitude: 8.21292)
+    private let goerlitz = Location(latitude: 51.15, longitude: 14.99)
 
     /// Helper function to create a specific date
     private func date(year: Int, month: Int, day: Int, hour: Int, minute: Int) throws -> Date {
@@ -27,8 +29,8 @@ struct CircadianTests {
     func testCircadianPercentage_Daytime() throws {
         let date = try self.date(year: 2023, month: 7, day: 25, hour: 12, minute: 0) // Solar noon
 
-        let sunData = getSunData(for: date)
-        let percentage = getNormalizedBrightnessValue(sunData: sunData, current: date.percentageOfDay())
+        let sunData = getSunData(location: oldenburg, for: date)
+        let percentage = getNormalizedBrightnessValue(location: oldenburg, sunData: sunData, current: date.percentageOfDay())
 
         #expect(percentage > 0)
         #expect(percentage <= 1)
@@ -41,8 +43,8 @@ struct CircadianTests {
 
         let date = try self.date(year: 2023, month: 7, day: 25, hour: 2, minute: 0) // During night
 
-        let sunData = getSunData(for: date)
-        let percentage = getNormalizedBrightnessValue(sunData: sunData, current: date.percentageOfDay())
+        let sunData = getSunData(location: oldenburg, for: date)
+        let percentage = getNormalizedBrightnessValue(location: oldenburg, sunData: sunData, current: date.percentageOfDay())
 
         #expect(percentage > 0.1)
         #expect(percentage < 0.3)
@@ -52,9 +54,22 @@ struct CircadianTests {
     func testCircadianPercentage_NoSunriseSunset() throws {
         let date = try self.date(year: 2023, month: 7, day: 25, hour: 12, minute: 0)
 
-        let sunData = getSunData(for: date)
-        let percentage = getNormalizedBrightnessValue(sunData: sunData, current: date.percentageOfDay())
+        let sunData = getSunData(location: oldenburg, for: date)
+        let percentage = getNormalizedBrightnessValue(location: oldenburg, sunData: sunData, current: date.percentageOfDay())
 
         #expect(percentage == 1)
+    }
+
+    @Test("Two locations with different sun times give different values at the same instant")
+    func testCircadianValuesDifferByLocation() throws {
+        let date = try self.date(year: 2023, month: 7, day: 25, hour: 5, minute: 0)
+        let current = date.percentageOfDay()
+
+        let oldenburgBrightness = getNormalizedBrightnessValue(location: oldenburg, current: current)
+        let goerlitzBrightness = getNormalizedBrightnessValue(location: goerlitz, current: current)
+        let oldenburgTemperature = getNormalizedColorTemperatureValue(location: oldenburg, current: current)
+        let goerlitzTemperature = getNormalizedColorTemperatureValue(location: goerlitz, current: current)
+
+        #expect(oldenburgBrightness != goerlitzBrightness || oldenburgTemperature != goerlitzTemperature)
     }
 }

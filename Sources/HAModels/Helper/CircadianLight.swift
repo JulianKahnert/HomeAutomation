@@ -9,8 +9,8 @@
 
 import Foundation
 
-public func getNormalizedBrightnessValue(sunData: SunData? = nil, current: Double? = nil) -> Float {
-    guard let sunData = sunData ?? getSunData() else { return 0 }
+public func getNormalizedBrightnessValue(location: Location, sunData: SunData? = nil, current: Double? = nil) -> Float {
+    guard let sunData = sunData ?? getSunData(location: location) else { return 0 }
     let current = current ?? Date().percentageOfDay()
 
     let adjustment = 0.1
@@ -29,8 +29,8 @@ public func getNormalizedBrightnessValue(sunData: SunData? = nil, current: Doubl
     return Float(value)
 }
 
-public func getNormalizedColorTemperatureValue(sunData: SunData? = nil, current: Double? = nil) -> Float {
-    guard let sunData = sunData ?? getSunData() else { return 0 }
+public func getNormalizedColorTemperatureValue(location: Location, sunData: SunData? = nil, current: Double? = nil) -> Float {
+    guard let sunData = sunData ?? getSunData(location: location) else { return 0 }
     let current = current ?? Date().percentageOfDay()
 
     let steepness: Double = 1.3
@@ -40,8 +40,8 @@ public func getNormalizedColorTemperatureValue(sunData: SunData? = nil, current:
     return Float(value)
 }
 
-public func getSunData(for date: Date = Date()) -> SunData? {
-    guard let today = Sun.schedule(latitude: 53.14194, longitude: 8.21292, date: date),
+public func getSunData(location: Location, for date: Date = Date()) -> SunData? {
+    guard let today = Sun.schedule(latitude: location.latitude, longitude: location.longitude, date: date),
           let sunrise = today.sunrise,
           let sunset = today.sunset else {
         assertionFailure("Could not get the sun data.")

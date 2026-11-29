@@ -20,7 +20,7 @@ public final class HomeManager: HomeManagable {
     private let journal: Journal
 
     private let getAdapter: () async -> (any EntityAdapterable)?
-    private let location: Location
+    private let location: any LocationProviding
     private let storageRepo: StorageRepository
     private let deliveries: DeliveryQueue
     private let storageUpkeep: (any StorageUpkeep)?
@@ -90,7 +90,7 @@ public final class HomeManager: HomeManagable {
     public init(getAdapter: @escaping () async -> (any EntityAdapterable)?,
                 storageRepo: StorageRepository,
                 notificationSender: NotificationSender,
-                location: Location,
+                location: any LocationProviding,
                 journal: Journal = Journal(store: InMemoryJournalStore()),
                 commandCache: CommandCache = CommandCache(),
                 storageUpkeep: (any StorageUpkeep)? = nil,
@@ -560,8 +560,8 @@ public final class HomeManager: HomeManagable {
         try await storageRepo.add(item)
     }
 
-    public func getLocation() -> Location {
-        return location
+    public func getLocation() async -> Location {
+        return await location.currentLocation
     }
 
     private func remember(reading item: EntityStorageItem) {

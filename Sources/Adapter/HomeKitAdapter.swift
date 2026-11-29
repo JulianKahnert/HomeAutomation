@@ -13,6 +13,8 @@ public protocol HomeKitAdapterable: Sendable {
     func perform(_ action: HomeManagableAction) async throws
     func trigger(scene sceneName: String) async throws
 
+    func knownEntityIds() async -> Set<EntityId>
+
     func listThermostats() async throws -> [Thermostat]
     func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem]
 
@@ -71,6 +73,16 @@ public final class HomeKitAdapter: HomeKitAdapterable {
         let duration = start.duration(to: .now)
         log.info("getAllEntitiesLive() — returned \(result.count) entities from \(characteristics.count) characteristics in \(duration)")
         return result
+    }
+
+    public func knownEntityIds() async -> Set<EntityId> {
+        let homes = await homeKitHomeManager.getHomes()
+        let ids = homes.flatMap(\.accessories)
+            .flatMap(\.services)
+            .flatMap(\.characteristics)
+            .filter(\.isReadable)
+            .compactMap(\.entityId)
+        return Set(ids)
     }
 
     public func perform(_ action: HomeManagableAction) async throws {

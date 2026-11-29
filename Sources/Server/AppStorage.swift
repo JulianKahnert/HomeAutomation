@@ -133,8 +133,8 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
                  // else to check the adapter need not be online either.
                  let homeKitEntityIds = entityIds.filter { !$0.isServerOwned }
                  guard !homeKitEntityIds.isEmpty else { return [] }
-                 let found = try await homeManager.getAllEntitiesLive()
-                 return homeKitEntityIds.subtracting(found.map(\.entityId))
+                 // The known entities, not their values: a sleeping battery device is known but cannot be read.
+                 return homeKitEntityIds.subtracting(try await homeManager.knownEntityIds())
              })
          }
          set {

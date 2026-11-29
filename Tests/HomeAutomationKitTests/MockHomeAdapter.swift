@@ -148,6 +148,8 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
         }
     }
 
+    func knownEntityIds() async throws -> Set<EntityId> { Set(storageItems.map(\.entityId)) }
+
     func listThermostats() async throws -> [Thermostat] { [] }
 
     func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] { [] }

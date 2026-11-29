@@ -117,6 +117,8 @@ private distributed actor FakeEntityAdapter: EntityAdapterable {
         []
     }
 
+    distributed func knownEntityIds() async throws -> Set<EntityId> { [] }
+
     distributed func perform(_ action: HomeManagableAction) async throws {
         try await probe.perform(action)
     }

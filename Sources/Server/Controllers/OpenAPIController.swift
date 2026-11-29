@@ -149,8 +149,7 @@ struct OpenAPIController: APIProtocol {
 
         case .liveActivityUpdate:
             guard let activityType = token.activityType else {
-                request.logger.error("Token of type liveActivityUpdate must contain activityType")
-                return .internalServerError
+                throw Abort(.badRequest, reason: "Token of type liveActivityUpdate must contain activityType")
             }
 
             // upsert: update existing token or create new one

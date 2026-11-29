@@ -17,6 +17,12 @@ struct PushNotificationDependency: Sendable {
     /// Request authorization for push notifications
     var requestAuthorization: @Sendable () async throws -> Void
 
+    /// Whether the user already granted the notification permission (provisional counts); never asks.
+    var isAuthorized: @Sendable () async -> Bool = { false }
+
+    /// Ask iOS for a device token; it arrives in the AppDelegate.
+    var registerForRemoteNotifications: @Sendable () async -> Void
+
     /// Clear all delivered notifications
     var clearDeliveredNotifications: @Sendable () async -> Void
 }
@@ -29,6 +35,8 @@ extension PushNotificationDependency: TestDependencyKey {
 
     static let previewValue = Self(
         requestAuthorization: { },
+        isAuthorized: { false },
+        registerForRemoteNotifications: { },
         clearDeliveredNotifications: { }
     )
 }
@@ -44,6 +52,13 @@ extension PushNotificationDependency: DependencyKey {
                 try await UNUserNotificationCenter.current().requestAuthorization(options: [.provisional])
                 await UIApplication.shared.registerForRemoteNotifications()
             },
+            isAuthorized: {
+                let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                return status == .authorized || status == .provisional || status == .ephemeral
+            },
+            registerForRemoteNotifications: {
+                await UIApplication.shared.registerForRemoteNotifications()
+            },
             clearDeliveredNotifications: {
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             }
@@ -54,6 +69,8 @@ extension PushNotificationDependency: DependencyKey {
 extension PushNotificationDependency: DependencyKey {
     static let liveValue = Self(
         requestAuthorization: { },
+        isAuthorized: { false },
+        registerForRemoteNotifications: { },
         clearDeliveredNotifications: { }
     )
 }

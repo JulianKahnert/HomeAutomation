@@ -14,7 +14,7 @@ import Logging
 import Shared
 
 /// Holds the location and stores the configuration; the automations themselves live in the `AutomationService`.
-actor HomeAutomationConfigService: Log, AutomationRepository {
+actor HomeAutomationConfigService: Log, AutomationRepository, LocationProviding {
     static let defaultLocation = Location(latitude: 53.14194, longitude: 8.21292)
     // TODO: remove the one-time import one release after the config moved into the database
     private static let legacyFileURL = URL(fileURLWithPath: "/tmp/HomeAutomation-config.json")
@@ -22,6 +22,7 @@ actor HomeAutomationConfigService: Log, AutomationRepository {
     private(set) var location: Location
     /// What reading the stored config found; `/health` shows it.
     private(set) var readReport: ConfigReadReport
+    var currentLocation: Location { location }
     private let persist: @Sendable (Data) async throws -> Void
 
     struct WriteRefused: Error {}
@@ -84,7 +85,8 @@ actor HomeAutomationConfigService: Log, AutomationRepository {
         do {
             let stored = try JSONDecoder().decode(LossyConfig.self, from: json)
             for skipped in stored.report.skippedAutomations {
-                logger.critical("Skipping an automation of the stored config that cannot be decoded", metadata: ["type": "\(skipped.type)", "automation": "\(skipped.name)"])
+                let metadata: Logger.Metadata = ["type": "\(skipped.type)", "automation": "\(skipped.name)"]
+                logger.critical("Skipping an automation of the stored config that cannot be decoded", metadata: metadata)
             }
             return Loaded(service: Self(location: stored.config.location, readReport: stored.report, persist: persist),
                           automations: stored.config.automations.map(\.automation), report: stored.report)

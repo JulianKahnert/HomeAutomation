@@ -252,7 +252,7 @@ public func configure(_ app: Application) async throws {
     await CriticalLogNotifier.shared.configure(notificationSender: notificationSender)
 
     let journal = Journal(store: app.journalRepository)
-    let location = await app.homeAutomationConfigService.location
+    let location = app.homeAutomationConfigService
     let weatherHours = WeatherHourDbRepository(database: { app.db })
     let homeManager = await HomeManager(getAdapter: {
         actorSystem.isConnected ? adapterProxy : nil

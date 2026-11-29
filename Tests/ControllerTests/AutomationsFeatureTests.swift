@@ -40,6 +40,25 @@ struct AutomationsFeatureTests {
         #expect(state.sections.map(\.title) == ["Motion", "Schedule"])
     }
 
+    @Test("duplicate automation names from the server keep the first and do not crash")
+    func duplicateNamesKeepTheFirst() async {
+        let first = AutomationInfo(name: "Twin", isActive: true, isRunning: false, type: "Turn")
+        let second = AutomationInfo(name: "Twin", isActive: false, isRunning: true, type: "Turn")
+        let store = TestStore(initialState: AutomationsFeature.State()) {
+            AutomationsFeature()
+        } withDependencies: {
+            $0.serverClient.getAutomations = { [first, second] }
+        }
+
+        await store.send(.refresh) {
+            $0.isLoading = true
+        }
+        await store.receive(\.automationsResponse.success) {
+            $0.isLoading = false
+            $0.$automations.withLock { $0 = [first] }
+        }
+    }
+
     @Test("toggle is applied optimistically and rolled back on failure")
     func toggleRollsBack() async {
         let store = TestStore(initialState: AutomationsFeature.State()) {
@@ -62,6 +81,32 @@ struct AutomationsFeatureTests {
                 }
             } message: {
                 TextState("Failed to change Evening: \(ActivateError().localizedDescription)")
+            }
+        }
+    }
+
+    @Test("a server with an incomplete stored config refuses the change; the switch flips back and the alert says why")
+    func incompleteConfigFlipsBackAndShowsReason() async {
+        let store = TestStore(initialState: AutomationsFeature.State()) {
+            AutomationsFeature()
+        } withDependencies: {
+            $0.serverClient.deactivate = { _ in throw ServerClientError.configIncomplete }
+        }
+        store.state.$automations.withLock { $0 = automations }
+
+        await store.send(.setActive(name: "Evening", false)) {
+            $0.$automations.withLock { $0[id: "Evening"]?.isActive = false }
+        }
+        await store.receive(\.setActiveResponse) {
+            $0.$automations.withLock { $0[id: "Evening"]?.isActive = true }
+            $0.alert = AlertState {
+                TextState("Error")
+            } actions: {
+                ButtonState(action: .dismissError) {
+                    TextState("OK")
+                }
+            } message: {
+                TextState("Failed to change Evening: \(ServerClientError.configIncomplete.localizedDescription)")
             }
         }
     }

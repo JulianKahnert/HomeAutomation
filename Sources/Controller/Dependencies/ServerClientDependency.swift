@@ -31,6 +31,9 @@ struct ServerClientDependency: Sendable {
     /// `true` when the server reaches its adapter
     var isHealthy: @Sendable () async throws -> Bool
 
+    /// How completely the server read its stored config; `nil` when unknown
+    var configState: @Sendable () async throws -> ConfigState?
+
     /// Runs of one automation, newest first
     var getRuns: @Sendable (_ automation: String, _ startDate: Date?, _ endDate: Date?, _ limit: Int?) async throws -> [AutomationRun]
 
@@ -93,6 +96,7 @@ extension ServerClientDependency: TestDependencyKey {
         deactivate: { _ in },
         stop: { _ in },
         isHealthy: { true },
+        configState: { .complete },
         getRuns: { name, _, _, _ in previewRuns.filter { $0.automationName == name } },
         getRecentRuns: { _, _ in previewRuns },
         getWindowContentState: {
@@ -206,10 +210,13 @@ extension ServerClientDependency: TestDependencyKey {
 
 extension ServerClientDependency: DependencyKey {
 
+    private static let cache = ServerClientCache()
+
+    /// The one client of the app; built anew only when the server address or the token changed.
     static var client: ServerClient {
         @Shared(.serverURL) var serverURL
         @Shared(.authToken) var authToken
-        return ServerClient(url: serverURL, authToken: authToken)
+        return cache.client(url: serverURL, authToken: authToken)
     }
 
     /// Live implementation will be provided when Xcode project is integrated
@@ -229,6 +236,9 @@ extension ServerClientDependency: DependencyKey {
         },
         isHealthy: {
             try await client.isHealthy()
+        },
+        configState: {
+            try await client.getConfigState()
         },
         getRuns: { name, startDate, endDate, limit in
             try await client.getRuns(automation: name, startDate: startDate, endDate: endDate, limit: limit)

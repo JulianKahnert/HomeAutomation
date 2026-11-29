@@ -86,6 +86,12 @@ final class FireplaceEndpointTests: XCTestCase {
         XCTAssertEqual(status, .unauthorized)
     }
 
+    func testUpdateTokenWithoutActivityTypeAnswersBadRequest() async throws {
+        let body = #"{"deviceName":"phone","tokenString":"abc","tokenType":"liveActivityUpdate"}"#
+        let (status, _) = try await request(.POST, "/pushdevices", token: token, body: body)
+        XCTAssertEqual(status, .badRequest)
+    }
+
     func testThePutRouteIsGone() async throws {
         let (status, _) = try await request(.PUT, token: token, body: #"{"isOn":true}"#)
         XCTAssertEqual(status, .notFound)

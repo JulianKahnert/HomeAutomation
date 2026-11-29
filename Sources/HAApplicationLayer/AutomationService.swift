@@ -10,8 +10,9 @@ import HAModels
 import Logging
 import Shared
 
+private let log = Logger(label: "AutomationManager")
+
 public actor AutomationService {
-    private let log = Logger(label: "AutomationManager")
     private let homeManager: HomeManagable
     private let runs: AutomationRunRepository
     private let repository: any AutomationRepository
@@ -51,7 +52,7 @@ public actor AutomationService {
         self.homeManager = homeManager
         self.runs = runs
         self.builtIns = builtIns
-        self.automations = Self.adding(builtIns, to: automations)
+        self.automations = Self.adding(builtIns, to: Self.keepingFirstOfEachName(automations))
         self.repository = repository
     }
 
@@ -91,6 +92,15 @@ public actor AutomationService {
         return startSave(location: location)
     }
 
+    /// Names identify lanes, runs and the journal, so a stored config with duplicates runs only the first of each name.
+    private static func keepingFirstOfEachName(_ automations: [any Automatable]) -> [any Automatable] {
+        for name in automations.duplicates(of: \.name) {
+            log.critical("Stored config has several automations of one name, keeping the first", metadata: ["automation": "\(name)"])
+        }
+        var seen: Set<String> = []
+        return automations.filter { seen.insert($0.name).inserted }
+    }
+
     private static func adding(_ builtIns: [any Automatable], to automations: [any Automatable]) -> [any Automatable] {
         automations + builtIns.filter { builtIn in !automations.contains { $0.name == builtIn.name } }
     }
@@ -100,8 +110,13 @@ public actor AutomationService {
     }
 
     /// Like ``setAutomationActive(with:to:)``, but returns as soon as the state is set in memory; the returned task ends
-    /// with the save.
-    public func startSettingActive(with name: String, to value: Bool) -> Task<Void, any Error> {
+    /// with the save. Throws before changing anything when the repository would refuse the save.
+    public func startSettingActive(with name: String, to value: Bool) async throws -> Task<Void, any Error> {
+        try await repository.ensureSavable()
+        return setActiveInMemory(with: name, to: value)
+    }
+
+    private func setActiveInMemory(with name: String, to value: Bool) -> Task<Void, any Error> {
         automations = automations.map { automation in
             var automation = automation
             if automation.name == name {
@@ -187,11 +202,11 @@ public actor AutomationService {
             }
 
             if automation.lanePolicy == .skipWhileRunning, self.isRunning(automation.name) {
-                self.log.info("Automation is still running, not starting it again", metadata: ["automation": "\(automation.name)"])
+                log.info("Automation is still running, not starting it again", metadata: ["automation": "\(automation.name)"])
                 return
             }
 
-            self.log.info("Running automation", metadata: ["automation": "\(automation.name)"])
+            log.info("Running automation", metadata: ["automation": "\(automation.name)"])
             let runId = automation.recordsRuns ? UUID() : nil
             let token = UUID()
             let task = Task {
@@ -209,7 +224,7 @@ public actor AutomationService {
                     let stopped = await self.hasStopRequest(token)
                     await self.finish(await recording.value, outcome: stopped ? .stopped : .superseded)
                 } catch {
-                    self.log.error("Automation failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
+                    log.error("Automation failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
                     await self.finish(await recording.value, outcome: .failed, error: String(describing: error))
                 }
                 await self.ended(token: token, name: automation.name)
@@ -219,7 +234,7 @@ public actor AutomationService {
                 await task.value
             }
         } catch {
-            self.log.error("Automation shouldTrigger failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
+            log.error("Automation shouldTrigger failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
         }
     }
 

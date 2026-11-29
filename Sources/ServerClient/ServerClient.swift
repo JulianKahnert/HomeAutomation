@@ -9,32 +9,50 @@ import Foundation
 import HAModels
 import Logging
 import OpenAPIURLSession
+import Synchronization
 
-public struct ServerClient {
+public final class ServerClient: Sendable {
     private static let logger = Logger(label: "ServerClient")
     private let client: Client
     private let url: URL
     private let session: URLSession
+    private let ownsSession: Bool
+    // A Mutex because `invalidate()` may run on any thread while requests are in flight.
+    private let invalidated = Mutex(false)
 
     public init(url: URL, authToken: String? = nil) {
         // Create URLSession with authentication header if token is provided
         let session: URLSession
+        let ownsSession: Bool
         if let authToken = authToken, !authToken.isEmpty {
             let configuration = URLSessionConfiguration.default
             configuration.httpAdditionalHeaders = [
                 "Authorization": "Bearer \(authToken)"
             ]
             session = URLSession(configuration: configuration)
+            ownsSession = true
         } else {
             session = URLSession.shared
+            ownsSession = false
         }
 
         self.url = url
         self.session = session
+        self.ownsSession = ownsSession
         self.client = Client(
             serverURL: url,
             transport: URLSessionTransport(configuration: .init(session: session))
         )
+    }
+
+    /// `true` after `invalidate()`.
+    public var isInvalidated: Bool { invalidated.withLock { $0 } }
+
+    /// Ends the client's own session once its running requests finished; a client without a token uses the shared
+    /// session, which stays.
+    public func invalidate() {
+        invalidated.withLock { $0 = true }
+        if ownsSession { session.finishTasksAndInvalidate() }
     }
 
     public func getAutomations() async throws -> [AutomationInfo] {
@@ -56,6 +74,13 @@ public struct ServerClient {
     public func isHealthy() async throws -> Bool {
         let (_, response) = try await session.data(from: url.appending(path: "health"))
         return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    /// How completely the server read its stored config, from `GET /health`; `nil` when the answer carries none
+    /// (an older server, or an answer that is not the server's).
+    public func getConfigState() async throws -> ConfigState? {
+        let (data, response) = try await session.data(from: url.appending(path: "health"))
+        return try ConfigState.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
     /// The server's location from `GET /config`, which is not part of the OpenAPI spec because its
@@ -82,6 +107,7 @@ public struct ServerClient {
         let response = try await client.activateAutomation(path: .init(name: name))
         switch response {
         case .ok: return
+        case .conflict: throw ServerClientError.configIncomplete
         case .serviceUnavailable: throw ServerClientError.busy
         case .undocumented(let status, _): throw ServerClientError(undocumentedStatus: status)
         }
@@ -91,6 +117,7 @@ public struct ServerClient {
         let response = try await client.deactivateAutomation(path: .init(name: name))
         switch response {
         case .ok: return
+        case .conflict: throw ServerClientError.configIncomplete
         case .serviceUnavailable: throw ServerClientError.busy
         case .undocumented(let status, _): throw ServerClientError(undocumentedStatus: status)
         }
@@ -350,5 +377,38 @@ extension Value {
         case .case2(let number): self = .number(number)
         case .case3(let text): self = .text(text)
         }
+    }
+}
+
+/// Whether the server read its stored config completely; an incomplete read means it runs without some automations.
+public struct ConfigState: Equatable, Sendable {
+    public let isComplete: Bool
+    public let skippedAutomations: Int
+
+    public init(isComplete: Bool, skippedAutomations: Int) {
+        self.isComplete = isComplete
+        self.skippedAutomations = skippedAutomations
+    }
+
+    public static let complete = ConfigState(isComplete: true, skippedAutomations: 0)
+
+    /// The server adds the fields to its 503 too, so an adapter outage does not hide an incomplete config.
+    /// - Throws: When a healthy answer is not JSON of the shape the server sends.
+    public static func parse(status: Int, data: Data) throws -> ConfigState? {
+        struct Health: Decodable {
+            let configComplete: Bool?
+            let skippedAutomations: Int?
+        }
+        guard status == 200 || status == 503 else { return nil }
+        let health: Health
+        do {
+            health = try JSONDecoder().decode(Health.self, from: data)
+        } catch {
+            // A 503 can come from a proxy in front of the server; only a 200 must be the server's own answer.
+            if status == 200 { throw error }
+            return nil
+        }
+        guard let isComplete = health.configComplete else { return nil }
+        return ConfigState(isComplete: isComplete, skippedAutomations: health.skippedAutomations ?? 0)
     }
 }

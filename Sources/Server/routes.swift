@@ -30,6 +30,10 @@ func routes(_ app: Application) throws {
         let configDTO = try req.content.decode(ConfigDTO.self)
         let skipValidation = req.query["skipValidation"] == "true"
 
+        // Names are the identity of lanes, runs and the journal: refused before anything else, skipped validation or not.
+        let duplicates = configDTO.automations.duplicates(of: \.automation.name)
+        guard duplicates.isEmpty else { throw CoreCommandError.duplicateNames(duplicates) }
+
         // The command port validates the entities (unless skipped) and deploys in its turn in the event loop; its
         // errors answer as `CoreCommandError` says (422 unknown entities, 503 busy).
         try await req.application.commandPort.deploy(configDTO.automations.map(\.automation), location: configDTO.location, skipValidation: skipValidation)

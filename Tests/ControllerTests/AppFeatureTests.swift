@@ -33,6 +33,7 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.date.now = opened
             $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
             $0.serverClient.getAutomations = { [AutomationInfo(name: "Night Light", isActive: true, isRunning: false)] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
@@ -43,6 +44,8 @@ struct AppFeatureTests {
             $0.liveActivity.pushToStartTokenUpdates = { _ in }
             $0.liveActivity.pushTokenUpdates = { _ in }
             $0.pushNotification.clearDeliveredNotifications = { }
+            $0.pushNotification.isAuthorized = { true }
+            $0.pushNotification.registerForRemoteNotifications = { }
         }
         // Four children refresh at once, so the order of their answers is not fixed; each child tests its own
         // refresh. This test pins that activation reaches all of them.
@@ -83,5 +86,72 @@ struct AppFeatureTests {
         await store.send(.scenePhaseChanged(old: .active, new: .inactive))
 
         // No refresh actions should be dispatched
+    }
+
+    @Test("registerForPushesIfAuthorized registers when the permission is granted")
+    @MainActor
+    func registersWhenAuthorized() async {
+        let registered = LockIsolated(0)
+        let store = TestStore(initialState: AppFeature.State()) {
+            AppFeature()
+        } withDependencies: {
+            $0.pushNotification.isAuthorized = { true }
+            $0.pushNotification.registerForRemoteNotifications = { registered.withValue { $0 += 1 } }
+        }
+
+        await store.send(.registerForPushesIfAuthorized)
+        await store.finish()
+
+        #expect(registered.value == 1)
+    }
+
+    @Test("registerForPushesIfAuthorized neither registers nor asks without permission")
+    @MainActor
+    func doesNotRegisterWithoutPermission() async {
+        let registered = LockIsolated(0)
+        let store = TestStore(initialState: AppFeature.State()) {
+            AppFeature()
+        } withDependencies: {
+            $0.pushNotification.isAuthorized = { false }
+            $0.pushNotification.registerForRemoteNotifications = { registered.withValue { $0 += 1 } }
+            // requestAuthorization stays unimplemented: a call would report an issue
+        }
+
+        await store.send(.registerForPushesIfAuthorized)
+        await store.finish()
+
+        #expect(registered.value == 0)
+    }
+
+    @Test("returning to the foreground registers for pushes when permitted")
+    @MainActor
+    func foregroundRegisters() async {
+        let registered = LockIsolated(0)
+        let store = TestStore(initialState: AppFeature.State()) {
+            AppFeature()
+        } withDependencies: {
+            $0.pushNotification.isAuthorized = { true }
+            $0.pushNotification.registerForRemoteNotifications = { registered.withValue { $0 += 1 } }
+            $0.date.now = Date(timeIntervalSince1970: 0)
+            $0.liveActivity.stopActivity = { }
+            $0.pushNotification.clearDeliveredNotifications = { }
+            $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
+            $0.serverClient.getAutomations = { [] }
+            $0.serverClient.getRecentRuns = { _, _ in [] }
+            $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
+            $0.serverClient.getFireplace = { .off }
+            $0.serverClient.getWindowContentState = { WindowContentState(windows: [], openCount: 0, overdueCount: 0) }
+            $0.liveActivity.hasActiveActivities = { false }
+            $0.liveActivity.startActivity = { _ in }
+            $0.liveActivity.pushToStartTokenUpdates = { _ in }
+            $0.liveActivity.pushTokenUpdates = { _ in }
+        }
+        store.exhaustivity = .off
+
+        await store.send(.scenePhaseChanged(old: .background, new: .active))
+        await store.finish()
+
+        #expect(registered.value == 1)
     }
 }

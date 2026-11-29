@@ -11,7 +11,7 @@
    HomeKit API                            MySQL + APNS
 ```
 
-- **Server** — Vapor app (runs as Docker container, Swift 6.2, Ubuntu Noble, jemalloc). HTTP API (OpenAPI), MySQL persistence, database migrations, scheduled jobs, APNS push notifications, automations engine. Configured via [HomeAutomation-config-template](https://github.com/JulianKahnert/HomeAutomation-config-template).
+- **Server** — Vapor app (runs as Docker container, Swift 6.4 on Ubuntu Noble to build, Ubuntu Resolute to run, jemalloc). HTTP API (OpenAPI), MySQL persistence, database migrations, scheduled jobs, APNS push notifications, automations engine. Configured via [HomeAutomation-config-template](https://github.com/JulianKahnert/HomeAutomation-config-template).
 - **Adapter** (FlowKit Adapter) — Bridges HomeKit entities to the Server via the in-repo `StarActorSystem` (distributed actors over an authenticated WebSocket, `/adapter/v1` on port 8080; see ADR-001 in the knowledge base, `wissen/entscheidungen/`). No business logic; reads HomeKit characteristics and forwards state.
 - **Controller** (FlowKit Controller) — iOS app using TCA (The Composable Architecture). Activates/deactivates automations, shows switched devices, entity state history charts, window Live Activities. Communicates with Server via generated OpenAPI client.
 
@@ -174,7 +174,7 @@ AUTH_TOKEN=your-secure-token-here
 
 ### Other
 
-- `Dockerfile` — Multi-stage Docker build (Swift 6.2, Ubuntu Noble, jemalloc)
+- `Dockerfile` — Multi-stage Docker build (Swift 6.4 on Ubuntu Noble to build, Ubuntu Resolute to run, jemalloc)
 - `openapi.yaml` — OpenAPI spec; both `Server` and `ServerClient` use `swift-openapi-generator`
 
 ## Model layers

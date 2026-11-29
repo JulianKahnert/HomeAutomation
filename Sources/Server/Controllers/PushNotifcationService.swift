@@ -9,6 +9,7 @@
 import Fluent
 import Foundation
 import HAModels
+import Shared
 import VaporAPNS
 
 actor PushNotifcationService: NotificationSender {
@@ -18,11 +19,63 @@ actor PushNotifcationService: NotificationSender {
     let database: @Sendable () -> any Database
     let apnsClient: any APNSClientProtocol & Sendable
     let notificationTopic: String
+    /// The deadline of every single request to Apple, well below the delivery queue's 30 seconds for a whole send.
+    let requestTimeout: Duration
 
-    init(database: @escaping @Sendable () -> any Database, apnsClient: any APNSClientProtocol & Sendable, notificationTopic: String) {
+    static let defaultRequestTimeout: Duration = .seconds(10)
+
+    init(database: @escaping @Sendable () -> any Database,
+         apnsClient: any APNSClientProtocol & Sendable,
+         notificationTopic: String,
+         requestTimeout: Duration = PushNotifcationService.defaultRequestTimeout) {
         self.database = database
         self.apnsClient = apnsClient
         self.notificationTopic = notificationTopic
+        self.requestTimeout = requestTimeout
+    }
+
+    private struct RequestTimeout: Error, LocalizedError {
+        var errorDescription: String? { "The request to Apple took too long" }
+    }
+
+    /// Runs one request to Apple against its own deadline; a request that ignores cancellation cannot hold the loop back.
+    private func withDeadline<T: Sendable>(_ operation: @escaping @Sendable (any APNSClientProtocol & Sendable) async throws -> T) async throws -> T {
+        let client = apnsClient
+        return try await raceTimeout(requestTimeout, timeoutError: { RequestTimeout() }, operation: { try await operation(client) })
+    }
+
+    /// A send that failed for a reason other than cancellation: a token Apple rejected for good is deleted, any other
+    /// failure is temporary and keeps it.
+    private func handleSendFailure(_ error: any Error, of deviceToken: DeviceToken, context: String) async {
+        let metadata: Logger.Metadata = ["context": "\(context)", "device": "\(deviceToken.deviceName)",
+                                         "tokenType": "\(deviceToken.tokenType)", "error": "\(error.localizedDescription)"]
+        if Self.isPermanentRejection(error) {
+            Self.logger.warning("Apple rejected the push token, deleting it", metadata: metadata)
+            await deleteToken(deviceToken.tokenString, context: context, deviceName: deviceToken.deviceName)
+        } else {
+            Self.logger.warning("Failed to send the push, keeping the token", metadata: metadata)
+        }
+    }
+
+    /// Whether Apple rejected the device token for good: the token is of no use any more.
+    /// Every other failure (network, timeout, 429, 5xx, provider token) is temporary.
+    private static func isPermanentRejection(_ error: any Error) -> Bool {
+        guard let reason = (error as? APNSError)?.reason?.reason else { return false }
+        return ["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken"].contains(reason)
+    }
+
+    private func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || Task.isCancelled
+    }
+
+    private func deleteToken(_ tokenString: String, context: String, deviceName: String) async {
+        do {
+            try await DeviceToken.query(on: database())
+                .filter(\.$tokenString == tokenString)
+                .delete()
+        } catch {
+            Self.logger.error("Failed to delete device token", metadata: ["context": "\(context)", "device": "\(deviceName)", "error": "\(error)"])
+        }
     }
 
     func sendNotification(title: String, message: String, id: String, category: String?) async throws {
@@ -54,18 +107,14 @@ actor PushNotifcationService: NotificationSender {
 
         for deviceToken in deviceTokens {
             do {
-                try await apnsClient.sendAlertNotification(notification, deviceToken: deviceToken.tokenString)
-            } catch {
-                Self.logger.warning(
-                    "Failed to send push notification to \(deviceToken.deviceName) [\(deviceToken.tokenType)]: \(error.localizedDescription)"
-                )
-                do {
-                    try await DeviceToken.query(on: database())
-                        .filter(\.$tokenString == deviceToken.tokenString)
-                        .delete()
-                } catch {
-                    Self.logger.error("[sendAlert] Failed to delete invalid device token for \(deviceToken.deviceName): \(error)")
+                let notification = notification
+                try await withDeadline { client in
+                    try await client.sendAlertNotification(notification, deviceToken: deviceToken.tokenString)
                 }
+            } catch {
+                // A cancelled send says nothing about the token and ends the loop: the next sends would only fail too.
+                if isCancellation(error) { throw CancellationError() }
+                await handleSendFailure(error, of: deviceToken, context: "sendAlert")
             }
         }
     }
@@ -131,7 +180,9 @@ actor PushNotifcationService: NotificationSender {
 
                         // if an update token was found, we assume a live activity was found, so we use this token
                         usedToken = updateToken
-                        let response = try await apnsClient.sendLiveActivityNotification(notification, deviceToken: updateToken.tokenString)
+                        let response = try await withDeadline { client in
+                            try await client.sendLiveActivityNotification(notification, deviceToken: updateToken.tokenString)
+                        }
                         Self.logger.debug("Received send live activity response: \(response)")
 
                     } else if let startToken = tokens.first(where: {
@@ -161,7 +212,9 @@ actor PushNotifcationService: NotificationSender {
 
                         // start a new live activity
                         usedToken = startToken
-                        try await apnsClient.sendStartLiveActivityNotification(notification, deviceToken: startToken.tokenString)
+                        try await withDeadline { client in
+                            try await client.sendStartLiveActivityNotification(notification, deviceToken: startToken.tokenString)
+                        }
                         Self.logger.info("Successfully sent start live activity notification to \(startToken.deviceName)")
 
                         // Delete the start token after successful Push-to-Start to prevent
@@ -180,18 +233,20 @@ actor PushNotifcationService: NotificationSender {
                                 .filter(\.$tokenString == startToken.tokenString)
                                 .delete()
                         } catch {
-                            Self.logger.error("[startOrUpdateLiveActivity] Failed to delete start token for \(startToken.deviceName): \(error)")
+                            Self.logger.error("Failed to delete the start token", metadata: ["context": "startOrUpdateLiveActivity", "device": "\(startToken.deviceName)", "error": "\(error)"])
                         }
                     } else {
                         Self.logger.error("[startOrUpdateLiveActivity] No start or update token found for device")
                     }
-                } catch is CancellationError {
+                } catch where isCancellation(error) {
                     // CancellationError is expected when rapid window state changes occur.
                     // The automation task gets cancelled when a newer event arrives, which is
                     // correct behavior - we want to send the most recent state, not stale data.
+                    // Nothing is deleted and the remaining devices are not tried: their sends would fail too.
                     Self.logger.info(
                         "[startOrUpdateLiveActivity] Cancelled for \(usedToken?.deviceName ?? "") (superseded by newer state)"
                     )
+                    return
                 } catch {
                     if let apnsError = error as? APNSError,
                         let id = apnsError.apnsUniqueID {
@@ -202,12 +257,8 @@ actor PushNotifcationService: NotificationSender {
                     Self.logger.warning(
                         "[startOrUpdateLiveActivity] Failed to send live activity push notification to \(usedToken?.deviceName ?? "") [\(usedToken?.tokenType ?? "")]: \(error.localizedDescription)"
                     )
-                    do {
-                        try await DeviceToken.query(on: database())
-                            .filter(\.$tokenString == usedToken?.tokenString ?? "")
-                            .delete()
-                    } catch {
-                        Self.logger.error("[startOrUpdateLiveActivity] Failed to delete token after error for \(usedToken?.deviceName ?? ""): \(error)")
+                    if let usedToken, Self.isPermanentRejection(error) {
+                        await deleteToken(usedToken.tokenString, context: "startOrUpdateLiveActivity", deviceName: usedToken.deviceName)
                     }
                 }
             }
@@ -240,48 +291,30 @@ actor PushNotifcationService: NotificationSender {
 
             for deviceToken in deviceTokens {
                 do {
-                    let response = try await apnsClient.sendLiveActivityNotification(notification, deviceToken: deviceToken.tokenString)
+                    let response = try await withDeadline { client in
+                        try await client.sendLiveActivityNotification(notification, deviceToken: deviceToken.tokenString)
+                    }
                     Self.logger.debug("Received send live activity response: \(response)")
 
-                    // delete token when ending the live activity
-                    do {
-                        try await DeviceToken.query(on: database())
-                            .filter(\.$tokenString == deviceToken.tokenString)
-                            .delete()
-                    } catch {
-                        Self.logger.error("Failed to delete device token: \(error.localizedDescription)")
-                    }
+                    // Apple accepted the end: the update token has done its job.
+                    await deleteToken(deviceToken.tokenString, context: "endAllLiveActivities", deviceName: deviceToken.deviceName)
                 } catch {
+                    // A cancelled end says nothing about the tokens and ends the loop.
+                    if isCancellation(error) {
+                        Self.logger.info("[endAllLiveActivities] Cancelled, keeping the remaining update tokens")
+                        return
+                    }
                     if let apnsError = error as? APNSError,
                         let id = apnsError.apnsUniqueID {
                         Self.logger.error(
                             "[endAllLiveActivities] Error sending push notification apnsUniqueID: \(id.uuidString)"
                         )
                     }
-                    Self.logger.warning(
-                        "[endAllLiveActivities] Failed to send live activity push notification to \(deviceToken.deviceName) [\(deviceToken.tokenType)]: \(error.localizedDescription)"
-                    )
-                    do {
-                        try await DeviceToken.query(on: database())
-                            .filter(\.$tokenString == deviceToken.tokenString)
-                            .delete()
-                    } catch {
-                        Self.logger.error("[endAllLiveActivities] Failed to delete token for \(deviceToken.deviceName): \(error)")
-                    }
+                    await handleSendFailure(error, of: deviceToken, context: "endAllLiveActivities")
                 }
             }
         } catch {
             Self.logger.critical("Failed to fetch push devices: \(error)")
-        }
-
-        do {
-            try await DeviceToken
-                .query(on: database())
-                .filter(\.$tokenType == "liveActivityUpdate")
-                .filter(\.$activityType == activityType)
-                .delete()
-        } catch {
-            Self.logger.error("Failed to delete old token: \(error)")
         }
     }
 }

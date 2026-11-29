@@ -9,12 +9,10 @@ import Foundation
 
 public extension Duration {
     var timeInterval: TimeInterval {
-        return Double(components.seconds)
+        let (seconds, attoseconds) = components
+        return Double(seconds) + Double(attoseconds) / 1e18
     }
 
-    static func milliseconds(_ milliseconds: Int64) -> Duration {
-        return .seconds(Double(milliseconds) / 1000.0)
-    }
     static func minutes<T>(_ minutes: T) -> Duration where T: BinaryInteger {
         return .seconds(minutes * 60)
     }

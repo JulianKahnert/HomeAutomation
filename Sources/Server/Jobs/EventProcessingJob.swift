@@ -112,7 +112,7 @@ struct HomeEventProcessingJob: Job, Log {
                 command.complete(.success(change))
                 return
             case .setAutomationActive(let name, let isActive):
-                complete(command, after: await automationService.startSettingActive(with: name, to: isActive))
+                complete(command, after: try await automationService.startSettingActive(with: name, to: isActive))
                 return
             case .stopAutomation(let name):
                 await automationService.stopAutomation(with: name)

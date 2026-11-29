@@ -4,6 +4,7 @@ info:
   title: HomeAutomationServer API
   version: 0.0.4
   description: This is the API documentation for the HomeAutomationServer API. It provides endpoints to manage automations, push devices, and window states, etc.
+    `POST /config` (a Vapor route, not generated from this file) deploys a configuration and answers 422 with the duplicated names in the body when two automations share a name, whether or not `skipValidation=true` is set; it also answers 422 when entities are unknown to HomeKit (unless skipped) and 503 when the server core is busy.
 
 servers:
   - url: http://localhost:8080
@@ -40,6 +41,8 @@ paths:
       responses:
         "200":
           description: The automation was activated.
+        "409":
+          description: The stored configuration was not read completely, so the change would not be stored. Deploy a config to fix it.
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first; the answer only says it has not run yet.
 
@@ -58,6 +61,8 @@ paths:
       responses:
         "200":
           description: The automation was deactivated.
+        "409":
+          description: The stored configuration was not read completely, so the change would not be stored. Deploy a config to fix it.
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first; the answer only says it has not run yet.
 
@@ -171,6 +176,9 @@ paths:
       responses:
         "200":
           description: The device was registered for push notifications.
+
+        "400":
+          description: A token of type "liveActivityUpdate" came without an activityType.
 
         "500":
           description: Some internal server error.

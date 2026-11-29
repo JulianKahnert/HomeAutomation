@@ -65,6 +65,17 @@ struct AutomationServiceTests {
         try AutomationService(using: homeManager, runs: repository, automations: [automation])
     }
 
+    @Test func aStoredConfigWithDuplicateNamesRunsOnlyTheFirstOfEach() async throws {
+        let first = TestAutomation(name: "twin", mode: .complete)
+        let second = TestAutomation(name: "twin", mode: .fail)
+        let other = TestAutomation(name: "other", mode: .complete)
+        let service = try AutomationService(using: homeManager, runs: repository, automations: [first, second, other])
+
+        let kept = await service.automations
+        #expect(kept.map(\.name) == ["twin", "other"])
+        #expect((kept[0] as? TestAutomation)?.mode == .complete)
+    }
+
     @Test func deployKeepsTheActiveStateOfKnownAutomationsAndStoresThem() async throws {
         let store = InMemoryAutomationRepository()
         var known = TestAutomation(name: "known", mode: .complete)

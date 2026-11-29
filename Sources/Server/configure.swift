@@ -252,7 +252,7 @@ public func configure(_ app: Application) async throws {
     await CriticalLogNotifier.shared.configure(notificationSender: notificationSender)
 
     let journal = Journal(store: app.journalRepository)
-    let location = await app.homeAutomationConfigService.location
+    let location = app.homeAutomationConfigService
     let weatherHours = WeatherHourDbRepository(database: { app.db })
     let homeManager = await HomeManager(getAdapter: {
         actorSystem.isConnected ? adapterProxy : nil
@@ -280,10 +280,10 @@ public func configure(_ app: Application) async throws {
                                                   repository: app.homeAutomationConfigService)
     app.automationService = automationService
     // The read side (`GET /config`, `/config/automations`) shows the stored row: store the built-ins once when it lacks
-    // them, so the app sees and can deactivate them before the first deploy. Not after a failed load, which would
+    // them, so the app sees and can deactivate them before the first deploy. Not after an incomplete read, which would
     // overwrite a config that is only unreadable for now.
     let storedNames = Set(loadedConfig.automations.map(\.name))
-    if loadedConfig.isReadable, !builtIns.allSatisfy({ storedNames.contains($0.name) }) {
+    if loadedConfig.report.isComplete, !builtIns.allSatisfy({ storedNames.contains($0.name) }) {
         do {
             try await automationService.save()
         } catch {
@@ -311,7 +311,7 @@ public func configure(_ app: Application) async throws {
                                              OutdoorTemperatureJob(location: location, hours: weatherHours, report: report),
                                              LaneBacklogJob(automationService: automationService, gauge: gauge),
                                              valveJob]
-    if let tibber = TibberService() {
+    if let tibber = TibberService.shared {
         scheduledJobs.append(EnergyPriceJob(currentPrice: { date in
             try await tibber.getPricesToday().first { $0.time.contains(date) }?.price
         }, report: report))

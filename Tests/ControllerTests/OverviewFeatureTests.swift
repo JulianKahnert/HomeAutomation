@@ -7,6 +7,7 @@ import ComposableArchitecture
 @testable import Controller
 import Foundation
 import HAModels
+import ServerClient
 import Synchronization
 import Testing
 
@@ -34,6 +35,7 @@ struct OverviewFeatureTests {
         } withDependencies: {
             $0.date.now = now
             $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
             $0.serverClient.getAutomations = { [zebra, alpha] }
             $0.serverClient.getRecentRuns = { _, _ in [completed] }
         }
@@ -47,6 +49,58 @@ struct OverviewFeatureTests {
         }
     }
 
+    @Test("an incomplete configuration is shown and cleared once the server reads it completely")
+    func incompleteConfigIsShown() async {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let incomplete = ConfigState(isComplete: false, skippedAutomations: 2)
+        let state = LockIsolated(incomplete)
+        let store = TestStore(initialState: OverviewFeature.State()) {
+            OverviewFeature()
+        } withDependencies: {
+            $0.date.now = now
+            $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { state.value }
+            $0.serverClient.getAutomations = { [] }
+            $0.serverClient.getRecentRuns = { _, _ in [] }
+        }
+
+        await store.send(.refresh)
+        await store.receive(\.refreshResponse.success) {
+            $0.isHealthy = true
+            $0.incompleteConfig = incomplete
+            $0.lastUpdated = now
+        }
+
+        state.setValue(.complete)
+        await store.send(.refresh)
+        await store.receive(\.refreshResponse.success) {
+            $0.incompleteConfig = nil
+        }
+    }
+
+    @Test("duplicate automation names from the server keep the first and do not crash")
+    func duplicateNamesKeepTheFirst() async {
+        let now = Date(timeIntervalSince1970: 100_000)
+        let first = AutomationInfo(name: "Twin", isActive: true, isRunning: false)
+        let second = AutomationInfo(name: "Twin", isActive: false, isRunning: true)
+        let store = TestStore(initialState: OverviewFeature.State()) {
+            OverviewFeature()
+        } withDependencies: {
+            $0.date.now = now
+            $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
+            $0.serverClient.getAutomations = { [first, second] }
+            $0.serverClient.getRecentRuns = { _, _ in [] }
+        }
+
+        await store.send(.refresh)
+        await store.receive(\.refreshResponse.success) {
+            $0.isHealthy = true
+            $0.lastUpdated = now
+            $0.$automations.withLock { $0 = [first] }
+        }
+    }
+
     @Test("stopping an automation refreshes the overview")
     func stopRefreshes() async {
         let now = Date(timeIntervalSince1970: 100_000)
@@ -57,6 +111,7 @@ struct OverviewFeatureTests {
             $0.date.now = now
             $0.serverClient.stop = { name in stopped.withLock { $0.append(name) } }
             $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
             $0.serverClient.getAutomations = { [] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
         }
@@ -99,6 +154,7 @@ struct OverviewFeatureTests {
             $0.continuousClock = clock
             $0.date.now = now
             $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
             $0.serverClient.getAutomations = { [] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
         }

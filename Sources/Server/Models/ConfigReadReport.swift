@@ -6,6 +6,7 @@
 import Foundation
 import HAImplementations
 import HAModels
+import Shared
 
 /// An automation of the stored config that could not be decoded.
 struct SkippedAutomation: Sendable, Equatable {
@@ -69,7 +70,7 @@ struct LossyConfig: Decodable {
         let automations = entries.compactMap(\.automation)
         var report = ConfigReadReport()
         report.skippedAutomations = entries.compactMap(\.skipped)
-        report.duplicateNames = Dictionary(grouping: automations.map(\.automation.name), by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+        report.duplicateNames = automations.duplicates(of: \.automation.name)
         config = ConfigDTO(location: location, automations: automations)
         self.report = report
     }

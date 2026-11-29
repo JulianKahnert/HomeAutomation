@@ -10,8 +10,9 @@ import HAModels
 import Logging
 import Shared
 
+private let log = Logger(label: "AutomationManager")
+
 public actor AutomationService {
-    private let log = Logger(label: "AutomationManager")
     private let homeManager: HomeManagable
     private let runs: AutomationRunRepository
     private let repository: any AutomationRepository
@@ -93,15 +94,11 @@ public actor AutomationService {
 
     /// Names identify lanes, runs and the journal, so a stored config with duplicates runs only the first of each name.
     private static func keepingFirstOfEachName(_ automations: [any Automatable]) -> [any Automatable] {
-        let log = Logger(label: "AutomationManager")
-        var seen: Set<String> = []
-        return automations.filter { automation in
-            guard seen.insert(automation.name).inserted else {
-                log.critical("Stored config has several automations of one name, keeping the first", metadata: ["automation": "\(automation.name)"])
-                return false
-            }
-            return true
+        for name in automations.duplicates(of: \.name) {
+            log.critical("Stored config has several automations of one name, keeping the first", metadata: ["automation": "\(name)"])
         }
+        var seen: Set<String> = []
+        return automations.filter { seen.insert($0.name).inserted }
     }
 
     private static func adding(_ builtIns: [any Automatable], to automations: [any Automatable]) -> [any Automatable] {
@@ -205,11 +202,11 @@ public actor AutomationService {
             }
 
             if automation.lanePolicy == .skipWhileRunning, self.isRunning(automation.name) {
-                self.log.info("Automation is still running, not starting it again", metadata: ["automation": "\(automation.name)"])
+                log.info("Automation is still running, not starting it again", metadata: ["automation": "\(automation.name)"])
                 return
             }
 
-            self.log.info("Running automation", metadata: ["automation": "\(automation.name)"])
+            log.info("Running automation", metadata: ["automation": "\(automation.name)"])
             let runId = automation.recordsRuns ? UUID() : nil
             let token = UUID()
             let task = Task {
@@ -227,7 +224,7 @@ public actor AutomationService {
                     let stopped = await self.hasStopRequest(token)
                     await self.finish(await recording.value, outcome: stopped ? .stopped : .superseded)
                 } catch {
-                    self.log.error("Automation failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
+                    log.error("Automation failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
                     await self.finish(await recording.value, outcome: .failed, error: String(describing: error))
                 }
                 await self.ended(token: token, name: automation.name)
@@ -237,7 +234,7 @@ public actor AutomationService {
                 await task.value
             }
         } catch {
-            self.log.error("Automation shouldTrigger failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
+            log.error("Automation shouldTrigger failed", metadata: ["automation": "\(automation.name)", "error": "\(error)"])
         }
     }
 

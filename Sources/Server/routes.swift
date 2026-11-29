@@ -31,7 +31,7 @@ func routes(_ app: Application) throws {
         let skipValidation = req.query["skipValidation"] == "true"
 
         // Names are the identity of lanes, runs and the journal: refused before anything else, skipped validation or not.
-        let duplicates = duplicateNames(in: configDTO.automations.map(\.automation.name))
+        let duplicates = configDTO.automations.duplicates(of: \.automation.name)
         guard duplicates.isEmpty else { throw CoreCommandError.duplicateNames(duplicates) }
 
         // The command port validates the entities (unless skipped) and deploys in its turn in the event loop; its
@@ -51,7 +51,3 @@ func routes(_ app: Application) throws {
     try handler.registerHandlers(on: transport, middlewares: [ErrorHandlingMiddleware()])
 }
 
-/// The names that occur more than once, sorted.
-func duplicateNames(in names: [String]) -> [String] {
-    Dictionary(grouping: names, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
-}

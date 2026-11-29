@@ -60,7 +60,7 @@ struct HomeAutomationConfigServiceTests {
         return try JSONSerialization.data(withJSONObject: object)
     }
 
-    private func decode(_ json: Data?, logger: Logger) -> HomeAutomationConfigService.Loaded {
+    private func decode(_ json: Data?, logger: Logger) -> HomeAutomationConfigService.LoadedConfig {
         HomeAutomationConfigService.decode(json, persist: { _ in }, logger: logger)
     }
 

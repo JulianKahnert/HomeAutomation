@@ -17,6 +17,7 @@ public final class ServerClient: Sendable {
     private let url: URL
     private let session: URLSession
     private let ownsSession: Bool
+    // A Mutex because `invalidate()` may run on any thread while requests are in flight.
     private let invalidated = Mutex(false)
 
     public init(url: URL, authToken: String? = nil) {

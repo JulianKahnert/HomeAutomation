@@ -129,9 +129,8 @@ public struct HealthCheck: Automatable {
     /// Resolves a host name to numeric address strings.
     public typealias HostResolver = @Sendable (String) async throws -> [String]
 
-    /// Like ``validate(_:)``, and additionally resolves the host: every resolved address has to be
-    /// public. This refuses host names pointing at private addresses and the spellings of local
-    /// addresses only the resolver understands (`127.1`, `2130706433`, `0x7f.1`, `localhost.`).
+    /// Also resolves the host, which catches names pointing at private addresses and spellings only a resolver
+    /// understands (`127.1`, `0x7f.1`).
     public static func validate(_ url: URL, resolver: HostResolver) async throws {
         try validate(url)
         guard let host = url.host?.lowercased() else { throw URLValidationError.missingHost }

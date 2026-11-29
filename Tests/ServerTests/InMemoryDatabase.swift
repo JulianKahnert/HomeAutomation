@@ -11,7 +11,7 @@ import XCTVapor
 
 /// Answers every Fluent read with the rows of its table (filters, sorting and limits ignored), appends every
 /// created row to its table and answers every raw SQL statement with no rows, so the routes run without MySQL.
-/// Updates and deletes change nothing.
+/// Updates and deletes change nothing; a delete is only recorded in `InMemoryTables.deletions`.
 struct InMemoryDatabaseConfiguration: DatabaseConfiguration {
     var middleware: [any AnyModelMiddleware] = []
     let tables: InMemoryTables
@@ -31,6 +31,15 @@ final class InMemoryTables: Sendable {
 
     init(rows: [String: [[String: any Sendable]]]) {
         self.rows = Mutex(rows)
+    }
+
+    private let deleted = Mutex<[String]>([])
+
+    /// The filters of every delete query, one description per delete, to tell which rows a test deleted.
+    var deletions: [String] { deleted.withLock { $0 } }
+
+    func recordDeletion(_ description: String) {
+        deleted.withLock { $0.append(description) }
     }
 
     func rows(of table: String) -> [[String: any Sendable]] {
@@ -77,6 +86,9 @@ private struct InMemoryDatabase: Database, SQLDatabase {
             }
         case .read:
             outputs = tables.rows(of: query.schema)
+        case .delete:
+            tables.recordDeletion("\(query.schema): \(query.filters)")
+            outputs = []
         default:
             outputs = []
         }

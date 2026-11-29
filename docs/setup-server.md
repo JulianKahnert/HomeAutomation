@@ -2,9 +2,7 @@
 
 ## Prerequisites
 
-If using the "EnergyLowPrice" automation, you need to change the Tibber API key with the URL "https://api.tibber.com/v1-beta/gql".
-It will be set automatically when the automation runs for the first time.
-
+The image builds with Swift 6.4 on Ubuntu Noble (`swift:6.4-noble`) and runs on Ubuntu Resolute (`ubuntu:resolute`).
 
 ## Setup
 
@@ -28,6 +26,7 @@ docker-compose down
 | `DATABASE_PASSWORD` | yes (release) | Release builds refuse to start without it; DEBUG builds fall back to the docker-compose default. |
 | `DATABASE_TLS_VERIFY` | no | `true` enables full TLS certificate verification for the MySQL connection. Off by default because the stock MySQL image uses a self-signed certificate; turn it on whenever the database is not on a private container network. A warning is logged while it is off. |
 | `PUSH_NOTIFICATION_*` | yes (release) | APNS key material, see `docker-compose.yml` in the config repository. |
+| `TIBBER_API_KEY` | no | Tibber API key (personal access token) for the "EnergyLowPrice" automation. Without it the Tibber service is not created and a notice is logged. |
 | `TZ` | no | Time zone used for time-based automations. |
 | `LOG_LEVEL` | no | `trace` … `critical`. Defaults to `notice` with `--env production` (the Docker image), else `info`. |
 | `HA_DEBUG_LOGGING` | no | `1`/`true` lowers the log level to `debug` (a `trace` level stays), e.g. to see each stored thermostat value (`Stored heating entity item`). Off by default. |
@@ -54,7 +53,7 @@ docker ps
 docker logs <CONTAINER_ID>
 
 # Build & run Swift Ubuntu container locally
-docker run -it --workdir /code -v ${PWD}:/code swift:6.0-noble /bin/bash
+docker run -it --workdir /code -v ${PWD}:/code swift:6.4-noble /bin/bash
 
 swift build
 TZ=Europe/Berlin swift run Server serve

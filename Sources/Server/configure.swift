@@ -311,7 +311,7 @@ public func configure(_ app: Application) async throws {
                                              OutdoorTemperatureJob(location: location, hours: weatherHours, report: report),
                                              LaneBacklogJob(automationService: automationService, gauge: gauge),
                                              valveJob]
-    if let tibber = TibberService() {
+    if let tibber = TibberService.shared {
         scheduledJobs.append(EnergyPriceJob(currentPrice: { date in
             try await tibber.getPricesToday().first { $0.time.contains(date) }?.price
         }, report: report))

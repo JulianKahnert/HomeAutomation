@@ -206,10 +206,13 @@ extension ServerClientDependency: TestDependencyKey {
 
 extension ServerClientDependency: DependencyKey {
 
+    private static let holder = ServerClientHolder()
+
+    /// The one client of the app; built anew only when the server address or the token changed.
     static var client: ServerClient {
         @Shared(.serverURL) var serverURL
         @Shared(.authToken) var authToken
-        return ServerClient(url: serverURL, authToken: authToken)
+        return holder.client(url: serverURL, authToken: authToken)
     }
 
     /// Live implementation will be provided when Xcode project is integrated

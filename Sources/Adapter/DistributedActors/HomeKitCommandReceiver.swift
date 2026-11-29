@@ -65,6 +65,10 @@ public distributed actor HomeKitCommandReceiver {
         }
     }
 
+    public distributed func knownEntityIds() async throws -> Set<EntityId> {
+        await adapter.knownEntityIds()
+    }
+
     public distributed func listThermostats() async throws -> [Thermostat] {
         try await adapter.listThermostats()
     }

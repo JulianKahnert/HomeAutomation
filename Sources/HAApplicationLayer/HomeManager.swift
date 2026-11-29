@@ -275,6 +275,10 @@ public final class HomeManager: HomeManagable {
         return entities
     }
 
+    public func knownEntityIds() async throws -> Set<EntityId> {
+        try await getAdapter().get(with: log).knownEntityIds()
+    }
+
     public func listThermostats() async throws -> [Thermostat] {
         try await getAdapter().get(with: log).listThermostats()
     }

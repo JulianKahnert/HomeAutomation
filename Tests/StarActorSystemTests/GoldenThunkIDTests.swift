@@ -83,6 +83,7 @@ struct GoldenThunkIDTests {
         try await commandProxy.perform(.turnOn(entityId))
         try await commandProxy.trigger(scene: "some scene")
         let thermostat = Thermostat(placeId: "place", name: "name", characteristicsName: nil)
+        _ = try await commandProxy.knownEntityIds()
         _ = try await commandProxy.listThermostats()
         _ = try await commandProxy.readThermostat(thermostat)
         _ = try await commandProxy.homeKitInventory()
@@ -97,6 +98,7 @@ struct GoldenThunkIDTests {
             "$s7Adapter22HomeKitCommandReceiverC18getAllEntitiesLiveSay8HAModels17EntityStorageItemVGyYaKFTE",
             "$s7Adapter22HomeKitCommandReceiverC7performyy8HAModels0B15ManagableActionOYaKFTE",
             "$s7Adapter22HomeKitCommandReceiverC7trigger5sceneySS_tYaKFTE",
+            "$s7Adapter22HomeKitCommandReceiverC14knownEntityIdsShy8HAModels0G2IdVGyYaKFTE",
             "$s7Adapter22HomeKitCommandReceiverC15listThermostatsSay8HAModels10ThermostatVGyYaKFTE",
             "$s7Adapter22HomeKitCommandReceiverC14readThermostatySay8HAModels17EntityStorageItemVGAE0G0VYaKFTE",
             "$s7Adapter22HomeKitCommandReceiverC04homeC9Inventory8HAModels0bcG0VyYaKFTE"
@@ -118,6 +120,7 @@ private struct FakeHomeKitAdapter: HomeKitAdapterable {
     func getAllEntitiesLive() async -> [EntityStorageItem] { [] }
     func perform(_ action: HomeManagableAction) async throws {}
     func trigger(scene sceneName: String) async throws {}
+    func knownEntityIds() async -> Set<EntityId> { [] }
     func listThermostats() async throws -> [Thermostat] { [] }
     func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] { [] }
     func homeKitInventory() async -> HomeKitInventory { HomeKitInventory(homes: []) }

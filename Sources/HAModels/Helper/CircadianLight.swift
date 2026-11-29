@@ -14,7 +14,7 @@ private let log = Logger(label: "CircadianLight")
 
 public func getNormalizedBrightnessValue(location: Location, sunData: SunData? = nil, current: Double? = nil) -> Float {
     guard let sunData = sunData ?? getSunData(location: location) else { return 0 }
-    let current = current ?? Date().percentageOfDay(in: location.solarTimeZone)
+    let current = current ?? Date().percentageOfDay(in: location.solarTimeZone())
 
     let adjustment = 0.1
     // A day shorter than the two fades leaves no full-brightness range.
@@ -39,7 +39,7 @@ public func getNormalizedBrightnessValue(location: Location, sunData: SunData? =
 
 public func getNormalizedColorTemperatureValue(location: Location, sunData: SunData? = nil, current: Double? = nil) -> Float {
     guard let sunData = sunData ?? getSunData(location: location) else { return 0 }
-    let current = current ?? Date().percentageOfDay(in: location.solarTimeZone)
+    let current = current ?? Date().percentageOfDay(in: location.solarTimeZone())
 
     let steepness: Double = 1.3
     let x = steepness * (current - sunData.solarNoon + 0.5 / steepness)
@@ -48,7 +48,7 @@ public func getNormalizedColorTemperatureValue(location: Location, sunData: SunD
     return Float(value)
 }
 
-public func getSunData(location: Location, for date: Date = Date()) -> SunData? {
+public func getSunData(location: Location, for date: Date = Date(), serverTimeZone: TimeZone = .current) -> SunData? {
     guard let today = Sun.schedule(latitude: location.latitude, longitude: location.longitude, date: date),
           let sunrise = today.sunrise,
           let sunset = today.sunset else {
@@ -56,7 +56,7 @@ public func getSunData(location: Location, for date: Date = Date()) -> SunData? 
         return nil
     }
 
-    let timeZone = location.solarTimeZone
+    let timeZone = location.solarTimeZone(serverTimeZone: serverTimeZone, at: date)
     return SunData(sunrise: sunrise.date.percentageOfDay(in: timeZone),
                    sunset: sunset.date.percentageOfDay(in: timeZone),
                    solarNoon: today.solarNoon.date.percentageOfDay(in: timeZone),
@@ -65,8 +65,15 @@ public func getSunData(location: Location, for date: Date = Date()) -> SunData? 
 
 extension Location {
     /// The sun's day starts and ends at about the same local time everywhere, unlike in the server's time zone.
-    var solarTimeZone: TimeZone {
-        TimeZone(secondsFromGMT: Int((longitude / 15).rounded()) * 3600) ?? .gmt
+    ///
+    /// The server's own time zone is kept when its current offset is within 3 hours of the longitude-derived one,
+    /// so a home near the server keeps its local clock (including daylight saving time).
+    func solarTimeZone(serverTimeZone: TimeZone = .current, at date: Date = Date()) -> TimeZone {
+        let longitudeSeconds = Int((longitude / 15).rounded()) * 3600
+        if abs(serverTimeZone.secondsFromGMT(for: date) - longitudeSeconds) <= 3 * 3600 {
+            return serverTimeZone
+        }
+        return TimeZone(secondsFromGMT: longitudeSeconds) ?? .gmt
     }
 }
 

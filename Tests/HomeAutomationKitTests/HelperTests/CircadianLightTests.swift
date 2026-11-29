@@ -95,4 +95,30 @@ struct CircadianTests {
 
         #expect((0...1).contains(brightness))
     }
+
+    @Test("A location near the server keeps the server's time zone, including daylight saving time")
+    func nearbyLocationUsesServerTimeZone() throws {
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let date = try self.date(year: 2023, month: 7, day: 25, hour: 12, minute: 0)
+
+        let zone = oldenburg.solarTimeZone(serverTimeZone: berlin, at: date)
+        let sunData = try #require(getSunData(location: oldenburg, for: date, serverTimeZone: berlin))
+        let sunrise = try #require(Sun.schedule(latitude: oldenburg.latitude, longitude: oldenburg.longitude, date: date)?.sunrise)
+
+        #expect(zone == berlin)
+        #expect(sunData.sunrise == sunrise.date.percentageOfDay(in: berlin))
+    }
+
+    @Test("A location far from the server uses the time zone of its longitude")
+    func farLocationUsesLongitudeTimeZone() throws {
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let tokyo = Location(latitude: 35.68, longitude: 139.69)
+        let date = try self.date(year: 2023, month: 7, day: 25, hour: 12, minute: 0)
+
+        let zone = tokyo.solarTimeZone(serverTimeZone: berlin, at: date)
+        let sunData = try #require(getSunData(location: tokyo, for: date, serverTimeZone: berlin))
+
+        #expect(zone.secondsFromGMT(for: date) == 9 * 3600)
+        #expect(sunData.sunrise < sunData.sunset)
+    }
 }

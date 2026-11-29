@@ -74,6 +74,7 @@ struct AppFeature: Sendable {
         case startMonitoringLiveActivities
         case registerPushToken(PushToken)
         case clearDeliveredNotifications
+        case registerForPushesIfAuthorized
 
         // Scene phase changes
         case scenePhaseChanged(old: ScenePhase, new: ScenePhase)
@@ -166,6 +167,13 @@ struct AppFeature: Sendable {
                     }
                 }
 
+            case .registerForPushesIfAuthorized:
+                // Never asks for the permission (Settings does); a renewed or dropped token reaches the server.
+                return .run { _ in
+                    guard await pushNotification.isAuthorized() else { return }
+                    await pushNotification.registerForRemoteNotifications()
+                }
+
             case .clearDeliveredNotifications:
                 return .run { _ in
                     await pushNotification.clearDeliveredNotifications()
@@ -194,7 +202,8 @@ struct AppFeature: Sendable {
                     .send(.heating(.refresh)),
                     .send(.settings(.refreshWindowStates)),
                     .send(.startMonitoringLiveActivities),
-                    .send(.clearDeliveredNotifications)
+                    .send(.clearDeliveredNotifications),
+                    .send(.registerForPushesIfAuthorized)
                 )
 
             case .binding:

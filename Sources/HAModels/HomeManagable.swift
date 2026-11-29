@@ -34,6 +34,8 @@ public protocol HomeManagable: Sendable {
     /// The command queued to be sent again for `entityId` after it failed, `nil` when none waits.
     func queuedRetry(of entityId: EntityId) async -> HomeManagableAction?
     func getAllEntitiesLive() async throws -> [EntityStorageItem]
+    /// Asks the adapter which entities HomeKit knows, without reading a value; throws while the adapter is not connected.
+    func knownEntityIds() async throws -> Set<EntityId>
     /// Asks the adapter which thermostats it can read; throws while the adapter is not connected.
     func listThermostats() async throws -> [Thermostat]
     /// Asks the adapter to read one thermostat: its valve position and offset as items. Does not store them.

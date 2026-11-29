@@ -8,6 +8,7 @@
 #if !os(Linux)
 import Foundation
 import Logging
+import Shared
 
 /// Client WebSocket transport for the adapter side of the star.
 ///
@@ -23,6 +24,20 @@ public final class URLSessionWebSocketTransport: @unchecked Sendable {
     /// How long a connection may stay attached without completing the hello
     /// handshake before it is torn down and retried (guards against a lost hello).
     static let handshakeTimeout: Duration = .seconds(10)
+
+    /// How long a keepalive ping may wait for its pong before the connection counts as dead.
+    static let pingDeadline: Duration = .seconds(10)
+
+    struct PingError: Error, CustomStringConvertible {
+        let deadline: Duration
+        var description: String { "no pong within \(deadline)" }
+    }
+
+    /// Runs `ping` against a deadline; a silently dead connection never answers, so without it the ping would wait forever.
+    static func ping(deadline: Duration = pingDeadline,
+                     _ ping: @escaping @Sendable () async throws -> Void) async throws {
+        try await raceTimeout(deadline, timeoutError: { PingError(deadline: deadline) }, operation: ping)
+    }
 
     private let lock = NSLock()
     private var loopTask: Task<Void, Never>?
@@ -123,7 +138,7 @@ public final class URLSessionWebSocketTransport: @unchecked Sendable {
                 try? await Task.sleep(for: .seconds(15))
                 guard !Task.isCancelled else { return }
                 do {
-                    try await socketTask.sendPingAsync()
+                    try await Self.ping { try await socketTask.sendPingAsync() }
                     logger.debug("ping ok")
                 } catch {
                     logger.error("ping failed, tearing down connection: \(error)")

@@ -161,17 +161,22 @@ public final class HomeKitAdapter: HomeKitAdapterable {
                 throw OptionalError.notFound
             }
 
-            // add action if not exists
-            let action = HMCharacteristicWriteAction(characteristic: characteristic, targetValue: action.value)
-            if scene.actions.contains(action) {
-                // action already exists - nothing to do
-            } else if let action = scene.actions.first(where: { $0.characteristic == characteristic }) {
-                // action exists but with a different target
-                try await scene.removeAction(action)
-                try await scene.addAction(action)
-            } else {
-                // no action exists - create a new one
-                try await scene.addAction(action)
+            // keep, replace or add the action, depending on what the scene already holds
+            let newAction = HMCharacteristicWriteAction(characteristic: characteristic, targetValue: action.value)
+            let existing = scene.actions
+                .compactMap { $0 as? HMCharacteristicWriteAction<NSCopying> }
+                .filter { $0.characteristic == characteristic }
+                .compactMap { existingAction -> (id: HMCharacteristicWriteAction<NSCopying>, target: NSNumber)? in
+                    (existingAction.targetValue as? NSNumber).map { (existingAction, $0) }
+                }
+            switch SceneActionDecision.decide(existing: existing, target: action.value) {
+            case .keep:
+                break
+            case .replace(let outdated):
+                try await scene.removeAction(outdated)
+                try await scene.addAction(newAction)
+            case .add:
+                try await scene.addAction(newAction)
             }
             return
         case .setHeating(_, let active):

@@ -68,4 +68,63 @@ struct HealthCheckURLValidationTests {
         #expect(!HealthCheck.isPublicHost("224.0.0.1"))
         #expect(!HealthCheck.isPublicHost("255.255.255.255"))
     }
+
+    // MARK: - Resolver based validation
+
+    private func stub(_ addresses: [String]) -> HealthCheck.HostResolver {
+        { _ in addresses }
+    }
+
+    @Test("A host name resolving to a non-public address is refused", arguments: [
+        ["10.0.0.5"], ["127.0.0.1"], ["::1"], ["8.8.8.8", "192.168.1.2"], ["::ffff:10.0.0.1"], []
+    ])
+    func refusesPrivateResolution(addresses: [String]) async throws {
+        let url = try #require(URL(string: "https://rebind.example.com/ping"))
+        await #expect(throws: HealthCheck.URLValidationError.self) {
+            try await HealthCheck.validate(url, resolver: stub(addresses))
+        }
+    }
+
+    @Test("Odd spellings of local addresses are refused", arguments: [
+        "https://localhost./", "https://db./", "https://127.1/", "https://2130706433/",
+        "https://0x7f.1/", "https://0177.0.0.1/", "https://10.1/", "https://[::1]/"
+    ])
+    func refusesOddSpellings(urlString: String) async throws {
+        let url = try #require(URL(string: urlString))
+        // The resolver understands these spellings and answers with the loopback address.
+        await #expect(throws: HealthCheck.URLValidationError.self) {
+            try await HealthCheck.validate(url, resolver: stub(["127.0.0.1"]))
+        }
+    }
+
+    @Test("A resolver failure refuses the URL")
+    func refusesUnresolvable() async throws {
+        struct Failure: Error {}
+        let url = try #require(URL(string: "https://example.com/"))
+        await #expect(throws: HealthCheck.URLValidationError.unresolvableHost("example.com")) {
+            try await HealthCheck.validate(url, resolver: { _ in throw Failure() })
+        }
+    }
+
+    @Test("A public target passes with public resolved addresses")
+    func acceptsPublicResolution() async throws {
+        let url = try #require(URL(string: "https://example.com/ping"))
+        try await HealthCheck.validate(url, resolver: stub(["93.184.216.34", "2606:2800:220:1::1"]))
+    }
+
+    @Test("The trailing dot is the same host")
+    func trailingDot() {
+        #expect(!HealthCheck.isPublicHost("localhost."))
+        #expect(!HealthCheck.isPublicHost("db."))
+        #expect(HealthCheck.isPublicHost("example.com."))
+    }
+
+    @Test("execute refuses a rebinding host before any request")
+    func executeRefuses() async throws {
+        let url = try #require(URL(string: "https://rebind.example.com/ping"))
+        let check = HealthCheck("c", url: url, resolver: stub(["10.0.0.5"]))
+        await #expect(throws: HealthCheck.URLValidationError.self) {
+            try await check.execute(using: await MockHomeAdapter())
+        }
+    }
 }

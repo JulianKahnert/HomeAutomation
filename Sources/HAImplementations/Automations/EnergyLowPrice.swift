@@ -43,7 +43,7 @@ public struct EnergyLowPrice: Automatable {
     public func execute(using hm: HomeManagable) async throws {
         log.debug("Get price infos")
         guard let current = await currentPrice(using: hm, now: Date()) else { return }
-        guard let tibber = TibberService() else { return }
+        guard let tibber = TibberService.shared else { return }
 
         let slots = try await tibber.getCheapestPricesToday(for: dailyActivationDuration)
         await apply(cheapestSlots: slots, currentPrice: current, now: Date(), using: hm)

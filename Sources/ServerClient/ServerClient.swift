@@ -75,6 +75,20 @@ public final class ServerClient: Sendable {
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
+    /// How completely the server read its stored config, from `GET /health`; `nil` when the health answer carries none
+    /// (the server is unhealthy or older than this field).
+    public func getConfigState() async throws -> ConfigState? {
+        struct Health: Decodable {
+            let configComplete: Bool?
+            let skippedAutomations: Int?
+        }
+        let (data, response) = try await session.data(from: url.appending(path: "health"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let health = try? JSONDecoder().decode(Health.self, from: data),
+              let isComplete = health.configComplete else { return nil }
+        return ConfigState(isComplete: isComplete, skippedAutomations: health.skippedAutomations ?? 0)
+    }
+
     /// The server's location from `GET /config`, which is not part of the OpenAPI spec because its
     /// automations are polymorphic JSON; only `location` is decoded.
     public func getLocation() async throws -> Location {
@@ -368,4 +382,17 @@ extension Value {
         case .case3(let text): self = .text(text)
         }
     }
+}
+
+/// Whether the server read its stored config completely; an incomplete read means it runs without some automations.
+public struct ConfigState: Equatable, Sendable {
+    public let isComplete: Bool
+    public let skippedAutomations: Int
+
+    public init(isComplete: Bool, skippedAutomations: Int) {
+        self.isComplete = isComplete
+        self.skippedAutomations = skippedAutomations
+    }
+
+    public static let complete = ConfigState(isComplete: true, skippedAutomations: 0)
 }

@@ -27,6 +27,8 @@ struct OverviewFeature: Sendable {
 
     struct Snapshot: Equatable, Sendable {
         var isHealthy: Bool
+        /// `nil` when the server gave none.
+        var configState: ConfigState?
         var automations: [AutomationInfo]
         var runs: [AutomationRun]
     }
@@ -35,6 +37,8 @@ struct OverviewFeature: Sendable {
     struct State: Equatable, Sendable {
         @Shared(.automations) var automations: IdentifiedArrayOf<AutomationInfo> = []
         var isHealthy: Bool?
+        /// Set when the server did not read its stored config completely: it runs without some automations.
+        var incompleteConfig: ConfigState?
         var lastUpdated: Date?
         /// Last 24 hours, newest first.
         var recentRuns: [AutomationRun] = []
@@ -87,6 +91,7 @@ struct OverviewFeature: Sendable {
             case let .refreshResponse(.success(snapshot)):
                 state.error = nil
                 state.isHealthy = snapshot.isHealthy
+                state.incompleteConfig = snapshot.configState.flatMap { $0.isComplete ? nil : $0 }
                 state.lastUpdated = now
                 state.recentRuns = snapshot.runs
                 state.$automations.withLock {
@@ -96,6 +101,7 @@ struct OverviewFeature: Sendable {
 
             case let .refreshResponse(.failure(error)):
                 state.isHealthy = nil
+                state.incompleteConfig = nil
                 state.error = error.localizedDescription
                 return .none
 
@@ -134,10 +140,12 @@ struct OverviewFeature: Sendable {
         return .run { send in
             await send(.refreshResponse(Result {
                 async let isHealthy = serverClient.isHealthy()
+                async let configState = serverClient.configState()
                 async let automations = serverClient.getAutomations()
                 async let runs = serverClient.getRecentRuns(since, 200)
                 return try await Snapshot(
                     isHealthy: isHealthy,
+                    configState: configState,
                     automations: automations,
                     runs: runs
                 )
@@ -261,6 +269,18 @@ struct OverviewView: View {
     }
 
     private var statusRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            connectionRow
+            if let config = store.incompleteConfig {
+                HStack {
+                    dot(.orange)
+                    Text("Configuration incomplete: \(config.skippedAutomations) automations not running", bundle: .module)
+                }
+            }
+        }
+    }
+
+    private var connectionRow: some View {
         HStack {
             switch (store.error, store.isHealthy) {
             case (.some, _):

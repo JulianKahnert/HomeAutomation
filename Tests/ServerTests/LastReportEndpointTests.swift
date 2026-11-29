@@ -88,6 +88,31 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Health.self, from: body).lastReports, [:])
     }
 
+    func testHealthReportsACompleteConfig() async throws {
+        try await adapterIsUp()
+
+        let (status, body) = try await get("/health")
+
+        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        let health = try JSONDecoder().decode(Health.self, from: body)
+        XCTAssertTrue(health.configComplete)
+        XCTAssertEqual(health.skippedAutomations, 0)
+    }
+
+    func testHealthReportsAConfigWithAnUnreadableAutomation() async throws {
+        try await adapterIsUp()
+        var report = ConfigReadReport()
+        report.skippedAutomations = [SkippedAutomation(type: "Broken", name: "Kaputt")]
+        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), readReport: report, persist: { _ in })
+
+        let (status, body) = try await get("/health")
+
+        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        let health = try JSONDecoder().decode(Health.self, from: body)
+        XCTAssertFalse(health.configComplete)
+        XCTAssertEqual(health.skippedAutomations, 1)
+    }
+
     func testHistoryCarriesTheStoredLastReportOnTheNewestChangeOnly() async throws {
         let lastReport = changedAt.addingTimeInterval(600)
         let older = EntityStorageItem(entityId: switchId, timestamp: changedAt.addingTimeInterval(-3600), isDeviceOn: false)
@@ -130,6 +155,8 @@ final class LastReportEndpointTests: XCTestCase {
 
     private struct Health: Decodable {
         let lastReports: [String: String]
+        let configComplete: Bool
+        let skippedAutomations: Int
     }
 
     private struct History: Decodable {

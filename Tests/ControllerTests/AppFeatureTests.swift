@@ -33,6 +33,7 @@ struct AppFeatureTests {
         } withDependencies: {
             $0.date.now = opened
             $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
             $0.serverClient.getAutomations = { [AutomationInfo(name: "Night Light", isActive: true, isRunning: false)] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
@@ -135,6 +136,7 @@ struct AppFeatureTests {
             $0.liveActivity.stopActivity = { }
             $0.pushNotification.clearDeliveredNotifications = { }
             $0.serverClient.isHealthy = { true }
+            $0.serverClient.configState = { .complete }
             $0.serverClient.getAutomations = { [] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }

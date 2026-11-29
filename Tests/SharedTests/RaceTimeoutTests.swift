@@ -33,4 +33,21 @@ struct RaceTimeoutTests {
             try await raceTimeout(.seconds(5), timeoutError: { TimedOut() }, operation: { throw CancellationError() })
         }
     }
+
+    @Test func cancelsAnOperationThatReactsToCancellationWhenTheTimeoutWins() async throws {
+        let cancelled = AsyncStream<Void>.makeStream()
+        await #expect(throws: TimedOut.self) {
+            try await raceTimeout(.milliseconds(20), timeoutError: { TimedOut() }, operation: {
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    cancelled.continuation.yield()
+                    throw error
+                }
+                return 1
+            })
+        }
+        var iterator = cancelled.stream.makeAsyncIterator()
+        #expect(await iterator.next() != nil)
+    }
 }

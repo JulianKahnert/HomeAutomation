@@ -26,6 +26,11 @@ public struct HealthCheck: Automatable {
     }
     public var recordsRuns: Bool { false }
 
+    /// One long-lived session. A session per ping that gets invalidated after the request
+    /// crashes the server on Linux (FoundationNetworking: "_MultiHandle deallocated with
+    /// non-zero retain count"), so this one is created once and never invalidated.
+    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+
     public init(_ name: String, url: URL) {
         self.name = name
         self.url = url
@@ -59,9 +64,7 @@ public struct HealthCheck: Automatable {
         }
         // Redirects are not followed: a public host could otherwise bounce the request to an
         // internal address after the validation.
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (_, response) = try await session.data(for: request)
+        let (_, response) = try await Self.session.data(for: request)
         // Only the status is logged: the response body of an attacker-chosen URL must never
         // end up in the logs.
         let statusCode = (response as? HTTPURLResponse)?.statusCode

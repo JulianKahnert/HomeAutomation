@@ -113,6 +113,7 @@ public final class ServerClient: Sendable {
         let response = try await client.activateAutomation(path: .init(name: name))
         switch response {
         case .ok: return
+        case .conflict: throw ServerClientError.configIncomplete
         case .serviceUnavailable: throw ServerClientError.busy
         case .undocumented(let status, _): throw ServerClientError(undocumentedStatus: status)
         }
@@ -122,6 +123,7 @@ public final class ServerClient: Sendable {
         let response = try await client.deactivateAutomation(path: .init(name: name))
         switch response {
         case .ok: return
+        case .conflict: throw ServerClientError.configIncomplete
         case .serviceUnavailable: throw ServerClientError.busy
         case .undocumented(let status, _): throw ServerClientError(undocumentedStatus: status)
         }

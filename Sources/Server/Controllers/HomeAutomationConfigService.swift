@@ -27,6 +27,10 @@ actor HomeAutomationConfigService: Log, AutomationRepository, LocationProviding 
 
     struct WriteRefused: Error {}
 
+    func ensureSavable() async throws {
+        guard readReport.isComplete else { throw CoreCommandError.storedConfigIncomplete }
+    }
+
     init(location: Location, readReport: ConfigReadReport = ConfigReadReport(), persist: @escaping @Sendable (Data) async throws -> Void) {
         self.location = location
         self.readReport = readReport

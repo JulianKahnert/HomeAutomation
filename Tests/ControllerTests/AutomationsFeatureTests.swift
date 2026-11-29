@@ -85,6 +85,32 @@ struct AutomationsFeatureTests {
         }
     }
 
+    @Test("a server with an incomplete stored config refuses the change; the switch flips back and the alert says why")
+    func incompleteConfigFlipsBackAndShowsReason() async {
+        let store = TestStore(initialState: AutomationsFeature.State()) {
+            AutomationsFeature()
+        } withDependencies: {
+            $0.serverClient.deactivate = { _ in throw ServerClientError.configIncomplete }
+        }
+        store.state.$automations.withLock { $0 = automations }
+
+        await store.send(.setActive(name: "Evening", false)) {
+            $0.$automations.withLock { $0[id: "Evening"]?.isActive = false }
+        }
+        await store.receive(\.setActiveResponse) {
+            $0.$automations.withLock { $0[id: "Evening"]?.isActive = true }
+            $0.alert = AlertState {
+                TextState("Error")
+            } actions: {
+                ButtonState(action: .dismissError) {
+                    TextState("OK")
+                }
+            } message: {
+                TextState("Failed to change Evening: \(ServerClientError.configIncomplete.localizedDescription)")
+            }
+        }
+    }
+
     @Test("a busy server keeps the new value and reloads after a short delay")
     func busyKeepsValueAndReloads() async {
         let clock = TestClock()

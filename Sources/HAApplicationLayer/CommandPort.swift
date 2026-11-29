@@ -13,6 +13,8 @@ public enum CoreCommandError: Error, Equatable {
     case unknownEntities(Set<EntityId>)
     /// A deploy in which several automations share a name; lanes, runs and the journal hang on the name.
     case duplicateNames([String])
+    /// The stored config was not read completely, so a change would not be stored; only a deploy replaces it.
+    case storedConfigIncomplete
     /// The core did not answer in time; the command is handled when the event loop reaches it.
     case timedOut(command: String)
     /// The command was dropped before the event loop took it (the stream ended, the server is shutting down); it will not run.

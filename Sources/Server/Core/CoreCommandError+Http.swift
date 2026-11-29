@@ -17,6 +17,7 @@ extension CoreCommandError: AbortError, HTTPResponseConvertible {
         case .timedOut, .dropped: return .serviceUnavailable
         case .unknownEntities, .duplicateNames: return .unprocessableEntity
         case .stateUnreadable: return .internalServerError
+        case .storedConfigIncomplete: return .conflict
         }
     }
 
@@ -27,6 +28,7 @@ extension CoreCommandError: AbortError, HTTPResponseConvertible {
         case .unknownEntities(let missing): return "Validation failed - Could not find the following entities: \(missing)"
         case .duplicateNames(let names): return "Validation failed - Automation names must be unique, duplicated: \(names.joined(separator: ", "))"
         case .stateUnreadable: return "The state that was just set cannot be read back"
+        case .storedConfigIncomplete: return "Stored configuration incomplete, deploy to fix"
         }
     }
 

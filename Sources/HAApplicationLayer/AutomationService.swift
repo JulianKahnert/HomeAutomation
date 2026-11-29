@@ -113,8 +113,13 @@ public actor AutomationService {
     }
 
     /// Like ``setAutomationActive(with:to:)``, but returns as soon as the state is set in memory; the returned task ends
-    /// with the save.
-    public func startSettingActive(with name: String, to value: Bool) -> Task<Void, any Error> {
+    /// with the save. Throws before changing anything when the repository would refuse the save.
+    public func startSettingActive(with name: String, to value: Bool) async throws -> Task<Void, any Error> {
+        try await repository.ensureSavable()
+        return setActiveInMemory(with: name, to: value)
+    }
+
+    private func setActiveInMemory(with name: String, to value: Bool) -> Task<Void, any Error> {
         automations = automations.map { automation in
             var automation = automation
             if automation.name == name {

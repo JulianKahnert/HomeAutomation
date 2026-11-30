@@ -224,12 +224,13 @@ paths:
 
   /entities/state:
     put:
-      summary: Set the state of a server-owned entity
+      summary: Set the state of a server-owned property
       description: |
-        The one general route for the app to set a state the server owns (placeId `server`). Whether the app may
-        set a state is decided per value kind: a switch, a heating mode and a target temperature may be set. Any
-        other kind, and any entity that is not server-owned, is refused and stays unchanged. The answer holds the new state; reads (which come from the database) follow it within the persist delay. Asking for the value the
-        entity already has changes nothing (`changed` is false). The change counts with origin `app`.
+        The one general route for the app to set a state the server owns (a property of a room or a home, for example the
+        `fireplaceState` of a fireplace room). Whether the app may set a state is decided per value kind: a switch, a
+        heating mode, a target temperature and the fireplace state may be set. Any other kind, and any property that is
+        not server-owned, is refused and stays unchanged. The answer holds the new state; reads (which come from the database) follow it within the persist delay. Asking for the value the
+        property already has changes nothing (`changed` is false). The change counts with origin `app`.
       operationId: setEntityState
       requestBody:
         required: true
@@ -247,37 +248,33 @@ paths:
         "400":
           description: The value does not fit the value kind of the entity.
         "403":
-          description: The entity is not server-owned or its value kind is not settable from the app.
+          description: The property is not server-owned or its value kind is not settable from the app.
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first; the answer only says it has not run yet.
 
   /entities/history:
     get:
-      summary: Get entity history
-      description: Retrieve historical data for a specific entity with optional time range and pagination.
+      summary: Get the history of a property
+      description: Retrieve the stored values of one property (a level and a characteristic type) with optional time range and pagination.
       operationId: getEntityHistory
       parameters:
-        - name: placeId
+        - name: level
           in: query
-          description: The place identifier of the entity
+          description: The level the property hangs on
           required: true
           schema:
             type: string
-        - name: name
+            enum: [function, room, home]
+        - name: id
           in: query
-          description: The name of the entity
+          description: The id of that function, room or home
           required: true
           schema:
             type: string
-        - name: characteristicsName
-          in: query
-          description: Optional characteristics name of the entity
-          required: false
-          schema:
-            type: string
+            format: uuid
         - name: characteristicType
           in: query
-          description: The characteristic type of the entity
+          description: The characteristic type of the property
           required: true
           schema:
             type: string
@@ -328,15 +325,59 @@ paths:
         "400":
           description: Bad request - invalid parameters.
 
-  /entities/history/room:
+  /devices:
     get:
-      summary: Get the history of a room
-      description: Retrieve the history of all entities in one place, at most 1000 items per entity, newest first.
-      operationId: getRoomHistory
+      summary: List the devices
+      description: |
+        Every device of the directory with its home, room, the zones of the room, battery level and reachability.
+        Reachability is derived in the server (the last battery report is older than 12 hours); the app calculates nothing.
+      operationId: getDevices
+      responses:
+        "200":
+          description: The devices.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DeviceListItem"
+
+  /devices/{deviceId}:
+    get:
+      summary: Get one device
+      description: The device with the current values of its properties and its placements, oldest first.
+      operationId: getDevice
       parameters:
-        - name: placeId
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceDetail"
+        "404":
+          description: The device is unknown.
+
+  /functions/{functionId}/history:
+    get:
+      summary: Get the history of a property of a function
+      description: The stored values of one characteristic type of a function, newest first, whatever room or name the device had at the time.
+      operationId: getFunctionHistory
+      parameters:
+        - name: functionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: characteristicType
           in: query
-          description: The place identifier of the room
           required: true
           schema:
             type: string
@@ -354,22 +395,37 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: cursor
+          in: query
+          description: ISO 8601 timestamp cursor for pagination (fetch items older than this)
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
         - name: includePrevious
           in: query
-          description: Append the last state before startDate as the oldest item of each entity
+          description: Append the last value before startDate as the oldest item (only on the last page)
           required: false
           schema:
             type: boolean
             default: false
       responses:
         "200":
-          description: The history of every entity in the room.
+          description: The history.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/EntityHistory"
+                $ref: "#/components/schemas/EntityHistoryResponse"
+        "400":
+          description: Unknown characteristic type.
 
   /heating/overview:
     get:
@@ -386,7 +442,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/HeatingOverview"
 
-  /heating/rooms/{placeId}:
+  /heating/rooms/{roomId}:
     get:
       summary: Get the detail of a heating room
       description: |
@@ -394,12 +450,13 @@ paths:
         The grid has 5 minute steps (30 minutes for 7d) and ends now.
       operationId: getHeatingRoom
       parameters:
-        - name: placeId
+        - name: roomId
           in: path
-          description: The place identifier of the room
+          description: The id of the room (the directory's)
           required: true
           schema:
             type: string
+            format: uuid
         - name: range
           in: query
           description: "One of 2h, 24h or 7d; 24h when omitted. Any other value answers 400."
@@ -418,27 +475,37 @@ paths:
         "404":
           description: The room has no heating automation.
 
-  /heating/fireplace:
+  /heating/fireplaces:
     get:
-      summary: Get the state of the fireplace
+      summary: Get the fireplaces
       description: |
-        The fireplace mode is a server-owned switch entity (`server/fireplace`), no HomeKit switch stands behind it. It is switched with `PUT /entities/state`.
+        Every fireplace the configuration names, with the room it stands in. The fireplace mode is a `fireplaceState` property of that room, no HomeKit switch stands behind it; it is switched with `PUT /entities/state`.
         `since` is when it went on. At `asksAt` (two hours after `since`, or after the last answer "Ja") the server asks "Ist der Kamin noch an?" with a Live Activity on every device; `isAsking` is true while that question is open. Without an answer the server switches the fireplace off at `endsAt`, 30 minutes after it asked.
-      operationId: getFireplace
+      operationId: getFireplaces
       responses:
         "200":
-          description: The state of the fireplace.
+          description: The fireplaces, in a stable order; empty when the configuration names none.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Fireplace"
+                type: array
+                items:
+                  $ref: "#/components/schemas/Fireplace"
 
-  /heating/fireplace/answer:
+  /heating/fireplaces/{roomId}/answer:
     post:
       summary: Answer the fireplace question
       description: |
-        The answer to "Ist der Kamin noch an?" from the Live Activity. `stillOn` false switches the fireplace off (like `PUT /entities/state`); true sets the next question two hours ahead and changes nothing while the fireplace is off. Either answer ends the question's Live Activity on every device. The change counts with origin `app`.
+        The answer to "Ist der Kamin noch an?" from the Live Activity, for the fireplace of the room. `stillOn` false switches the fireplace off (like `PUT /entities/state`); true sets the next question two hours ahead and changes nothing while the fireplace is off. Either answer ends the question's Live Activity on every device. The change counts with origin `app`.
       operationId: answerFireplaceQuestion
+      parameters:
+        - name: roomId
+          in: path
+          description: The id of the room with the fireplace
+          required: true
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -452,6 +519,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Fireplace"
+        "404":
+          description: The room has no fireplace.
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first.
 
@@ -477,15 +546,38 @@ components:
           description: Whether runs of this automation are recorded.
         lastRun:
           $ref: "#/components/schemas/AutomationRun"
-        entities:
+        properties:
           type: array
-          description: All entities the automation reads or controls.
+          description: The properties the automation reads or controls, as the devices answer its queries now.
           items:
-            $ref: "#/components/schemas/EntityId"
+            $ref: "#/components/schemas/AutomationProperty"
       required:
         - name
         - isActive
         - isRunning
+
+    AutomationProperty:
+      type: object
+      description: One value of a function that an automation works with.
+      properties:
+        functionId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+          description: Missing for a function without a device.
+        deviceName:
+          type: string
+        roomName:
+          type: string
+        homeName:
+          type: string
+          description: The home the property stands in now; the app takes the location of the home from the config. Missing from servers that predate it.
+        valueKind:
+          type: string
+          description: The value kind (the raw value of the characteristic type).
+      required: [functionId, deviceName, roomName, valueKind]
 
     AutomationRun:
       type: object
@@ -521,8 +613,8 @@ components:
         kind:
           type: string
           enum: [entityChange, time, sunrise, sunset, serverStart, configDeploy, fireplace]
-        entityId:
-          $ref: "#/components/schemas/EntityId"
+        key:
+          $ref: "#/components/schemas/PropertyKey"
         summary:
           type: string
           description: Human-readable description of what triggered the run.
@@ -580,42 +672,137 @@ components:
         - closeByIsoTimeStamp
         - isOverdue
 
-    EntityId:
+    DeviceListItem:
       type: object
       properties:
-        placeId:
+        id:
           type: string
-          description: The identifier of the place.
+          format: uuid
         name:
           type: string
-          description: The name of the entity.
-        characteristicsName:
+        category:
           type: string
-          description: Optional name of the characteristic (may be empty).
+          description: HomeKit's category of the accessory, text for display only.
+        functionKinds:
+          type: array
+          items:
+            type: string
+        homeId:
+          type: string
+          format: uuid
+        homeName:
+          type: string
+        roomId:
+          type: string
+          format: uuid
+        roomName:
+          type: string
+        zoneNames:
+          type: array
+          items:
+            type: string
+        hasBattery:
+          type: boolean
+        batteryLevel:
+          type: integer
+          description: Percent; missing when the device never reported one.
+        isReachable:
+          type: boolean
+          description: Derived in the server; a device without a battery is reachable.
+        lastSeen:
+          type: string
+          format: date-time
+          description: The last battery report; missing without one.
+      required: [id, name, category, functionKinds, homeId, homeName, zoneNames, hasBattery, isReachable]
+
+    DeviceProperty:
+      type: object
+      properties:
+        functionId:
+          type: string
+          format: uuid
+        functionName:
+          type: string
+        functionKind:
+          type: string
+        valueKind:
+          type: string
+          description: The raw value of the characteristic type.
+        value:
+          $ref: "#/components/schemas/Value"
+        timestamp:
+          type: string
+          format: date-time
+      required: [functionId, functionName, functionKind, valueKind]
+
+    DevicePlacement:
+      type: object
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        roomName:
+          type: string
+        from:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+          description: Missing while the placement is open.
+      required: [roomId, roomName, from]
+
+    DeviceDetail:
+      type: object
+      properties:
+        device:
+          $ref: "#/components/schemas/DeviceListItem"
+        properties:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeviceProperty"
+        placements:
+          type: array
+          items:
+            $ref: "#/components/schemas/DevicePlacement"
+      required: [device, properties, placements]
+
+    PropertyKey:
+      type: object
+      description: What a value series is stored and addressed under, without names (ADR-010).
+      properties:
+        level:
+          type: string
+          enum: [function, room, home]
+          description: The level the property hangs on.
+        id:
+          type: string
+          format: uuid
+          description: The id of that function, room or home.
         characteristicType:
           type: string
-          description: The type of characteristic.
+          description: The type of the property.
       required:
-        - placeId
-        - name
+        - level
+        - id
         - characteristicType
 
     SetEntityStateRequest:
       type: object
       properties:
-        entityId:
-          $ref: "#/components/schemas/EntityId"
+        key:
+          $ref: "#/components/schemas/PropertyKey"
         value:
           $ref: "#/components/schemas/Value"
       required:
-        - entityId
+        - key
         - value
 
     EntityState:
       type: object
       properties:
-        entityId:
-          $ref: "#/components/schemas/EntityId"
+        key:
+          $ref: "#/components/schemas/PropertyKey"
         valueKind:
           type: string
         value:
@@ -629,23 +816,10 @@ components:
           type: string
           format: date-time
       required:
-        - entityId
+        - key
         - valueKind
         - value
         - changed
-
-    EntityHistory:
-      type: object
-      properties:
-        entityId:
-          $ref: "#/components/schemas/EntityId"
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/EntityHistoryItem"
-      required:
-        - entityId
-        - items
 
     Value:
       description: A generic value, a boolean, a number or a text; its shape follows the value kind (colour is the text "r g b" with components 0...1).
@@ -693,10 +867,11 @@ components:
 
     HeatingRoomDetail:
       type: object
-      required: [placeId, name, range, istSource, radiators, samples]
+      required: [roomId, name, range, istSource, radiators, samples]
       properties:
-        placeId:
+        roomId:
           type: string
+          format: uuid
         name:
           type: string
         range:
@@ -746,8 +921,16 @@ components:
           description: Pin position inside the range.
     Fireplace:
       type: object
-      required: [isOn]
+      required: [roomId, roomName, homeName, isOn]
       properties:
+        roomId:
+          type: string
+          format: uuid
+          description: The room the fireplace stands in; the id of the property `fireplaceState` of that room.
+        roomName:
+          type: string
+        homeName:
+          type: string
         isOn:
           type: boolean
         since:
@@ -787,10 +970,11 @@ components:
             $ref: "#/components/schemas/HeatingHeatmapCell"
     HeatingHeatmapCell:
       type: object
-      required: [placeId, day, segment]
+      required: [roomId, day, segment]
       properties:
-        placeId:
+        roomId:
           type: string
+          format: uuid
         day:
           type: string
           format: date-time
@@ -804,10 +988,11 @@ components:
           description: Mean delta of the segment; null when more than half of it has no actual value.
     HeatingOverviewRoom:
       type: object
-      required: [placeId, name, shortName, istSource, followsFireplace]
+      required: [roomId, name, shortName, istSource, followsFireplace]
       properties:
-        placeId:
+        roomId:
           type: string
+          format: uuid
         name:
           type: string
         shortName:

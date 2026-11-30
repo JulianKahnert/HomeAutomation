@@ -22,8 +22,8 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
         self.database = database
     }
 
-    func getCurrent(_ entityId: EntityId) async throws -> EntityStorageItem? {
-        try await latestChanges(of: entityId, limit: 1).first
+    func getCurrent(_ key: PropertyKey) async throws -> EntityStorageItem? {
+        try await latestChanges(of: key, limit: 1).first
     }
 
     /// The newest change per entity, with the tiebreak of `getCurrent`. An entity of an unknown
@@ -67,8 +67,8 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
 
     /// The newest `limit` changes of an entity, resolved through the directory entry. Equal timestamps are
     /// ordered by `id`, so `getCurrent` and `getAllCurrent` pick the same row.
-    private func latestChanges(of entityId: EntityId, limit: Int) async throws -> [EntityStorageItem] {
-        guard let entity = try await findEntity(entityId) else { return [] }
+    private func latestChanges(of key: PropertyKey, limit: Int) async throws -> [EntityStorageItem] {
+        guard let entity = try await findEntity(key) else { return [] }
         let entityKey = try entity.requireID()
         return try await EntityChangeDbItem.query(on: database())
             .filter(\.$entity.$id == entityKey)
@@ -79,56 +79,55 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
             .compactMap { EntityStorageItem(entity: entity, change: $0, withLastReport: true) }
     }
 
-    private func findEntity(_ entityId: EntityId) async throws -> EntityDbItem? {
-        try await EntityDbItem.query(on: database())
-            .filter(\.$placeId == entityId.placeId)
-            .filter(\.$serviceName == entityId.name)
-            .filter(\.$characteristicType == entityId.characteristicType.rawValue)
-            .first()
+    private func findEntity(_ key: PropertyKey) async throws -> EntityDbItem? {
+        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue)
+        let ownerQuery = switch key.owner {
+        case .function(let id): query.filter(\.$functionId == id.raw)
+        case .room(let id): query.filter(\.$roomId == id.raw)
+        case .home(let id): query.filter(\.$homeId == id.raw)
+        }
+        return try await ownerQuery.first()
     }
 
-    /// The directory entry of an entity; created on first sight, and its name follows the newest one seen.
-    private func entity(for entityId: EntityId) async throws -> EntityDbItem {
-        if let existing = try await findEntity(entityId) {
-            if let name = entityId.characteristicsName, existing.characteristicsName != name {
-                existing.characteristicsName = name
-                try await existing.save(on: database())
-            }
-            return existing
-        }
-        let created = EntityDbItem(placeId: entityId.placeId, serviceName: entityId.name,
-                                   characteristicType: entityId.characteristicType.rawValue,
-                                   characteristicsName: entityId.characteristicsName)
+    /// The entry of a property; created on first sight. The key is the identity, so a renamed or moved device keeps its
+    /// row (ADR-010, ADR-011).
+    private func entity(for key: PropertyKey) async throws -> EntityDbItem {
+        if let existing = try await findEntity(key) { return existing }
+        let created = EntityDbItem(key: key)
         do {
             try await created.save(on: database())
             return created
         } catch {
             // A concurrent write may have created it first (unique key).
-            if let existing = try await findEntity(entityId) { return existing }
+            if let existing = try await findEntity(key) { return existing }
             throw error
         }
     }
 
     func add(_ item: EntityStorageItem) async throws {
         guard let value = item.value else {
-            log.warning("Item without a value for its type is not stored", metadata: ["entityId": "\(item.entityId)"])
+            log.warning("Item without a value for its type is not stored", metadata: ["key": "\(item.key)"])
             return
         }
-        let entity = try await entity(for: item.entityId)
+        let entity = try await entity(for: item.key)
         guard try await passesDeadBand(value, at: item.timestamp, of: entity) else { return }
-        try await EntityChangeDbItem(entityId: entity.requireID(), timestamp: item.timestamp, value: value, shape: ValueDescriptor.descriptor(for: item.entityId.characteristicType).shape, origin: item.origin.rawValue)
+        try await EntityChangeDbItem(entityId: entity.requireID(), timestamp: item.timestamp, value: value, shape: ValueDescriptor.descriptor(for: item.key.type).shape, origin: item.origin.rawValue)
             .save(on: database())
-        if item.entityId.characteristicType.isHeatingRelated {
-            log.debug("Stored heating entity item", metadata: ["entityId": "\(item.entityId)", "value": "\(value)"])
+        if item.key.type.isHeatingRelated {
+            log.debug("Stored heating entity item", metadata: ["key": "\(item.key)", "value": "\(value)"])
         }
     }
 
     /// One conditional UPDATE: the time only moves forward.
-    func recordLastReport(of entityId: EntityId, at date: Date) async throws {
-        try await EntityDbItem.query(on: database())
-            .filter(\.$placeId == entityId.placeId)
-            .filter(\.$serviceName == entityId.name)
-            .filter(\.$characteristicType == entityId.characteristicType.rawValue)
+    func recordLastReport(of key: PropertyKey, at date: Date) async throws {
+        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue)
+        let owned: QueryBuilder<EntityDbItem>
+        switch key.owner {
+        case .function(let id): owned = query.filter(\.$functionId == id.raw)
+        case .room(let id): owned = query.filter(\.$roomId == id.raw)
+        case .home(let id): owned = query.filter(\.$homeId == id.raw)
+        }
+        try await owned
             .group(.or) { group in
                 group.filter(\.$lastReport == nil)
                 group.filter(\.$lastReport < date)
@@ -156,8 +155,8 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
     }
 
     /// The rollup rows of an entity, oldest hour first.
-    func hourlyAggregates(of entityId: EntityId) async throws -> [EntityHourlyAggregate] {
-        guard let entity = try await findEntity(entityId) else { return [] }
+    func hourlyAggregates(of key: PropertyKey) async throws -> [EntityHourlyAggregate] {
+        guard let entity = try await findEntity(key) else { return [] }
         let rows = try await sqlDatabase().raw("""
             SELECT * FROM \(ident: EntityHourlyAggregate.schema)
             WHERE \(ident: "entityId") = \(bind: entity.requireID())
@@ -165,7 +164,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
             """)
             .all()
         return try rows.map { row in
-            try EntityHourlyAggregate(entityId: entityId,
+            try EntityHourlyAggregate(key: key,
                                       hourStart: row.decode(column: "hourStart", as: Date.self),
                                       minValue: row.decode(column: "minValue", as: Double.self),
                                       meanValue: row.decode(column: "meanValue", as: Double.self),
@@ -175,7 +174,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
         }
     }
 
-    private func sqlDatabase() throws -> any SQLDatabase {
+    func sqlDatabase() throws -> any SQLDatabase {
         guard let sqlDatabase = database() as? SQLDatabase else {
             throw Abort(.internalServerError, reason: "Database does not support SQL queries")
         }
@@ -183,13 +182,13 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
     }
 
     func getHistory(
-        for entityId: EntityId,
+        for key: PropertyKey,
         startDate: Date?,
         endDate: Date?,
         cursor: Date?,
         limit: Int
     ) async throws -> [EntityStorageItem] {
-        guard let entity = try await findEntity(entityId) else { return [] }
+        guard let entity = try await findEntity(key) else { return [] }
         let entityKey = try entity.requireID()
         var query = EntityChangeDbItem.query(on: database())
             .filter(\.$entity.$id == entityKey)
@@ -213,14 +212,42 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
             .compactMap { EntityStorageItem(entity: entity, change: $0) }
     }
 
-    func getAllEntityIds() async throws -> [EntityId] {
+    /// One statement: the changes joined with their directory rows, filtered to exactly the given keys.
+    func getHistory(forAny keys: [PropertyKey], startDate: Date?, limit: Int) async throws -> [EntityStorageItem] {
+        guard !keys.isEmpty else { return [] }
+        var query = EntityChangeDbItem.query(on: database())
+            .join(EntityDbItem.self, on: \EntityChangeDbItem.$entity.$id == \EntityDbItem.$id)
+        query = query.group(.or) { any in
+            for key in keys {
+                any.group(.and) { one in
+                    one.filter(EntityDbItem.self, \.$characteristicType == key.type.rawValue)
+                    switch key.owner {
+                    case .function(let id): one.filter(EntityDbItem.self, \.$functionId == id.raw)
+                    case .room(let id): one.filter(EntityDbItem.self, \.$roomId == id.raw)
+                    case .home(let id): one.filter(EntityDbItem.self, \.$homeId == id.raw)
+                    }
+                }
+            }
+        }
+        if let startDate { query = query.filter(\.$timestamp >= startDate) }
+        return try await query
+            .sort(\.$timestamp, .descending)
+            .sort(\.$id, .descending)
+            .limit(limit)
+            .all()
+            .compactMap { change in
+                guard let entity = try? change.joined(EntityDbItem.self) else { return nil }
+                return EntityStorageItem(entity: entity, change: change)
+            }
+    }
+
+    func getAllKeys() async throws -> [PropertyKey] {
         try await EntityDbItem.query(on: database()).all().compactMap { entity in
-            guard let type = CharacteristicsType(rawValue: entity.characteristicType) else {
-                log.warning("Entity of unknown characteristic type skipped", metadata: ["characteristicType": "\(entity.characteristicType)"])
+            guard let key = entity.key else {
+                log.warning("Entity without a level or of an unknown characteristic type skipped", metadata: ["characteristicType": "\(entity.characteristicType)"])
                 return nil
             }
-            return EntityId(placeId: entity.placeId, name: entity.serviceName,
-                            characteristicsName: entity.characteristicsName, characteristic: type)
+            return key
         }
     }
 }
@@ -312,20 +339,22 @@ extension EntityStorageDbRepository: EntityRetentionStore {
 
     func entitiesWithRowCount(above limit: Int, since date: Date) async throws -> [EntityRowCount] {
         try await sqlDatabase().raw("""
-            SELECT e.\(ident: "placeId") AS entityPlaceId, e.\(ident: "serviceName") AS entityServiceName,
+            SELECT e.\(ident: "functionId") AS functionId, e.\(ident: "roomId") AS roomId, e.\(ident: "homeId") AS homeId,
                    e.\(ident: "characteristicType") AS entityCharacteristicType, COUNT(*) AS \(ident: "rowCount")
             FROM \(ident: EntityChangeDbItem.schema) c
             JOIN \(ident: EntityDbItem.schema) e ON e.\(ident: "id") = c.\(ident: "entityId")
             WHERE c.\(ident: "timestamp") >= \(bind: date)
-            GROUP BY e.\(ident: "id"), e.\(ident: "placeId"), e.\(ident: "serviceName"), e.\(ident: "characteristicType")
+            GROUP BY e.\(ident: "id"), e.\(ident: "functionId"), e.\(ident: "roomId"), e.\(ident: "homeId"), e.\(ident: "characteristicType")
             HAVING COUNT(*) > \(bind: limit)
             """)
             .all()
-            .map { row in
-                try EntityRowCount(placeId: row.decode(column: "entityPlaceId", as: String.self),
-                                   serviceName: row.decode(column: "entityServiceName", as: String.self),
-                                   characteristicType: row.decode(column: "entityCharacteristicType", as: String.self),
-                                   rows: row.decode(column: "rowCount", as: Int.self))
+            .compactMap { row -> EntityRowCount? in
+                let level: (String, UUID)
+                if let id = try row.decode(column: "functionId", as: UUID?.self) { level = (PropertyOwner.Level.function.rawValue, id) } else if let id = try row.decode(column: "roomId", as: UUID?.self) { level = (PropertyOwner.Level.room.rawValue, id) } else if let id = try row.decode(column: "homeId", as: UUID?.self) { level = (PropertyOwner.Level.home.rawValue, id) } else { return nil }
+                return try EntityRowCount(level: level.0,
+                                          ownerId: level.1,
+                                          characteristicType: row.decode(column: "entityCharacteristicType", as: String.self),
+                                          rows: row.decode(column: "rowCount", as: Int.self))
             }
     }
 }

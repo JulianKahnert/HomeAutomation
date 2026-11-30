@@ -17,7 +17,8 @@ extension Data {
         if remainder > 0 {
             encoded = encoded.padding(
                 toLength: encoded.count + 4 - remainder,
-                withPad: "=", startingAt: 0)
+                withPad: "=",
+                startingAt: 0)
         }
 
         // Finally, decode.

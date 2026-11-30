@@ -40,21 +40,21 @@ private struct LaneAutomation: Automatable {
 
     enum CodingKeys: CodingKey { case isActive, name }
 
-    func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
+    func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         await probe?.check(event)
         return false
     }
 
-    func execute(using hm: HomeManagable) async throws {}
+    func execute(using homeManager: HomeManagable) async throws {}
 }
 
 @HomeManagerActor
 struct AutomationLaneTests {
     let homeManager = MockHomeAdapter()
-    let motion = EntityId(placeId: "p", name: "n", characteristicsName: "Motion", characteristic: .motionSensor)
+    let motion = testKey(placeId: "p", name: "n", characteristicsName: "Motion", characteristic: .motionSensor)
 
-    private func change(_ motion: Bool, id: EntityId? = nil) -> HomeEvent {
-        .change(entity: EntityStorageItem(entityId: id ?? self.motion, motionDetected: motion))
+    private func change(_ motion: Bool, id: PropertyKey? = nil) -> HomeEvent {
+        .change(entity: EntityStorageItem(key: id ?? self.motion, motionDetected: motion))
     }
 
     private func makeService(_ automations: [LaneAutomation]) throws -> AutomationService {
@@ -66,12 +66,12 @@ struct AutomationLaneTests {
         await slow.hold()
         let service = try makeService([LaneAutomation(name: "slow", probe: slow), LaneAutomation(name: "fast", probe: fast)])
 
-        await service.trigger(with: .sunrise)
-        await service.trigger(with: .sunset)
+        await service.trigger(with: .sunrise(testHome))
+        await service.trigger(with: .sunset(testHome))
 
         await fast.waitForSeen(2)
-        #expect(await fast.seen == [.sunrise, .sunset])
-        #expect(await slow.seen == [.sunrise])
+        #expect(await fast.seen == [.sunrise(testHome), .sunset(testHome)])
+        #expect(await slow.seen == [.sunrise(testHome)])
         await slow.release()
     }
 
@@ -79,21 +79,21 @@ struct AutomationLaneTests {
         let probe = LaneProbe()
         let service = try makeService([LaneAutomation(name: "a", probe: probe)])
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await service.trigger(with: .serverStarted)
-        await service.trigger(with: .sunset)
+        await service.trigger(with: .sunset(testHome))
 
         await probe.waitForSeen(3)
-        #expect(await probe.seen == [.sunrise, .serverStarted, .sunset])
+        #expect(await probe.seen == [.sunrise(testHome), .serverStarted, .sunset(testHome)])
     }
 
     @Test func waitingChangesOfTheSameEntityCollapseToTheNewest() async throws {
         let probe = LaneProbe()
         await probe.hold()
         let service = try makeService([LaneAutomation(name: "a", probe: probe)])
-        let other = EntityId(placeId: "p", name: "o", characteristicsName: "Motion", characteristic: .motionSensor)
+        let other = testKey(placeId: "p", name: "o", characteristicsName: "Motion", characteristic: .motionSensor)
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await probe.waitForSeen(1)
         await service.trigger(with: change(true))
         await service.trigger(with: change(true, id: other))
@@ -107,8 +107,8 @@ struct AutomationLaneTests {
             Issue.record("expected two changes")
             return
         }
-        #expect(second.entityId == other)
-        #expect(third.entityId == motion)
+        #expect(second.key == other)
+        #expect(third.key == motion)
         #expect(third.motionDetected == false)
     }
 
@@ -117,9 +117,9 @@ struct AutomationLaneTests {
         await probe.hold()
         let service = try makeService([LaneAutomation(name: "a", probe: probe)])
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await probe.waitForSeen(1)
-        for event in [HomeEvent.sunrise, .sunrise, .sunset, .sunset, .serverStarted, .serverStarted, .configDeployed, .configDeployed, .time(date: Date())] {
+        for event in [HomeEvent.sunrise(testHome), .sunrise(testHome), .sunset(testHome), .sunset(testHome), .serverStarted, .serverStarted, .configDeployed, .configDeployed, .time(date: Date())] {
             await service.trigger(with: event)
         }
         await probe.release()
@@ -133,7 +133,7 @@ struct AutomationLaneTests {
         await probe.hold()
         let service = try makeService([LaneAutomation(name: "a", lanePolicy: .runEach, probe: probe)])
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await probe.waitForSeen(1)
         await service.trigger(with: change(true))
         await service.trigger(with: change(false))
@@ -148,7 +148,7 @@ struct AutomationLaneTests {
         await probe.hold()
         let service = try makeService([LaneAutomation(name: "stuck", probe: probe), LaneAutomation(name: "idle")])
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await probe.waitForSeen(1)
 
         let later = Date().addingTimeInterval(120)

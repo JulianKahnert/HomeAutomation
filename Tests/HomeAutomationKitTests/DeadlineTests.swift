@@ -20,8 +20,8 @@ struct DeadlineTests {
     }
 
     @Test func aDeadlineIsAServerOwnedTextWithNumber() throws {
-        let id = EntityId.serverOwned(name: "Küche/Fenster", characteristic: .deadline)
-        let item = EntityStorageItem(entityId: id, timestamp: end, deadline: .running(until: end), origin: .server)
+        let id = PropertyKey(function: FunctionID(), type: .deadline)
+        let item = EntityStorageItem(key: id, timestamp: end, deadline: .running(until: end), origin: .server)
         #expect(item.kind == .deadline)
         #expect(ValueDescriptor.descriptor(for: .deadline).shape == .textWithNumber)
         #expect(item.deadline == .running(until: end))

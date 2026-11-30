@@ -5,8 +5,6 @@
 //  Created by Julian Kahnert on 25.07.24.
 //
 
-// swiftlint:disable identifier_name
-
 import Foundation
 import Logging
 
@@ -29,9 +27,8 @@ public func getNormalizedBrightnessValue(location: Location, sunData: SunData? =
     } else if current < sunData.sunrise + adjustment {
         value = sin(1 / (sunData.sunrise + adjustment) * .pi * current - (0.5 * .pi)) / 2 + 0.5
     } else {
-
-        let a = 1 / (1 - sunData.sunset + adjustment)
-        value = cos(a * .pi * (current - sunData.sunset + adjustment)) / 2 + 0.5
+        let slope = 1 / (1 - sunData.sunset + adjustment)
+        value = cos(slope * .pi * (current - sunData.sunset + adjustment)) / 2 + 0.5
     }
 
     return Float(value)

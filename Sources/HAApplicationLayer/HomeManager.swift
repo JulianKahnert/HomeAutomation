@@ -21,33 +21,34 @@ public final class HomeManager: HomeManagable {
 
     private let getAdapter: () async -> (any EntityAdapterable)?
     private let location: any LocationProviding
+    private let directory: any FunctionDirectory
     private let storageRepo: StorageRepository
     private let deliveries: DeliveryQueue
     private let storageUpkeep: (any StorageUpkeep)?
     /// Hands a changed, already checked server-owned state to the event stream (`report`).
-    private let onReportedChange: @Sendable (EntityStorageItem) -> Void
+    private let onReportedChange: @Sendable (Reading) -> Void
     /// The last command that reached each radiator, keyed by room and radiator name; loaded from the journal at
     /// start and kept current by `perform`, so a decision never reads the database.
-    private var lastWrites: [String: ActionLogItem] = [:]
+    private var lastWrites: [FunctionID: ActionLogItem] = [:]
     /// The changes of every entity of the last `readingRetention`, newest first; what a decision compares
     /// (the rise `FireplaceReminder` looks for). Fills from the changes since the start.
-    private var recentReadings: [EntityId: [EntityStorageItem]] = [:]
+    private var recentReadings: [PropertyKey: [EntityStorageItem]] = [:]
     nonisolated private static let readingRetention: TimeInterval = 3 * 3600
     nonisolated private static let readingLimit = 500
     /// The current state of every entity, loaded from the database at start and then the last change, never a
     /// replay. No expiry and no eviction, so a replay is no change however long ago the last change was.
-    private var currentStates: [EntityId: EntityStorageItem] = [:]
+    private var currentStates: [PropertyKey: EntityStorageItem] = [:]
     /// When each source (the origin of a report) last reported, a replay included. Memory only: empty after a
     /// restart until the first report, so a silent source differs from an unchanged one.
     private var lastReportBySource: [Origin: Date] = [:]
     /// One retry slot per entity: a newer failed action replaces an older queued one, so the newest
-    /// intent wins. `EntityId` carries the characteristic, so a lamp's brightness and color
+    /// intent wins. `PropertyKey` carries the characteristic, so a lamp's brightness and color
     /// temperature occupy separate slots; `turnOn` and `turnOff` share the switcher slot on purpose —
     /// replaying both would be contradictory.
-    private var failedActions: [EntityId: (action: HomeManagableAction, attempt: Int, runId: UUID?, heating: HeatingWriteReason?, intent: UInt64)] = [:]
+    private var failedActions: [PropertyKey: (action: HomeManagableAction, attempt: Int, runId: UUID?, heating: HeatingWriteReason?, intent: UInt64)] = [:]
     /// The number of the newest intent per entity. A command that finishes after a newer one for its entity
     /// started is stale: it neither queues a retry nor becomes the last heating write.
-    private var newestIntent: [EntityId: UInt64] = [:]
+    private var newestIntent: [PropertyKey: UInt64] = [:]
     /// Changed entity states on their way to the database. One task drains it in order, so a burst
     /// of events (the adapter's full resync on every reconnect) uses one database connection at a
     /// time instead of one query per event at once.
@@ -55,12 +56,12 @@ public final class HomeManager: HomeManagable {
     /// What the persist task does next: save a change, or note a report that changed nothing.
     private enum PersistJob: Sendable {
         case change(EntityStorageItem)
-        case lastReport(EntityId, Date)
+        case lastReport(PropertyKey, Date)
 
-        var entityId: EntityId {
+        var key: PropertyKey {
             switch self {
-            case .change(let item): return item.entityId
-            case .lastReport(let entityId, _): return entityId
+            case .change(let item): return item.key
+            case .lastReport(let key, _): return key
             }
         }
     }
@@ -69,7 +70,7 @@ public final class HomeManager: HomeManagable {
     /// change is stored with the change itself).
     public static let lastReportWriteInterval: TimeInterval = 5 * 60
     /// When the time of each entity's last report was last handed to the database (or loaded from it).
-    private var lastReportQueued: [EntityId: Date] = [:]
+    private var lastReportQueued: [PropertyKey: Date] = [:]
     private let now: @Sendable () -> Date
     /// Far above one full resync (~200 entities); only reached while the database is stuck. The
     /// oldest queued states are dropped first. An entity whose only queued state is dropped is
@@ -83,7 +84,8 @@ public final class HomeManager: HomeManagable {
     ///   - retryTicks: Cadence at which queued failed actions are retried. Pass a stream to drive the
     ///     retries deterministically; the default is a 5s timer.
     ///   - storageUpkeep: What the database upkeep steps do; `nil` does nothing.
-    ///   - onReportedChange: Called with each changed state set by `report`; the server yields `HomeEvent.change`.
+    ///   - onReportedChange: Called with each changed state set by `report`, with the place it stands at; the server yields
+    ///     `HomeEvent.change`.
     ///   - persistRetryDelays: Pauses between the attempts to save one entity state; one more attempt
     ///     than there are delays.
     ///   - logger: Where the manager logs; a test passes one with its own handler to read the log lines.
@@ -91,10 +93,11 @@ public final class HomeManager: HomeManagable {
                 storageRepo: StorageRepository,
                 notificationSender: NotificationSender,
                 location: any LocationProviding,
+                directory: any FunctionDirectory = EmptyFunctionDirectory(),
                 journal: Journal = Journal(store: InMemoryJournalStore()),
                 commandCache: CommandCache = CommandCache(),
                 storageUpkeep: (any StorageUpkeep)? = nil,
-                onReportedChange: @escaping @Sendable (EntityStorageItem) -> Void = { _ in },
+                onReportedChange: @escaping @Sendable (Reading) -> Void = { _ in },
                 retryTicks: AsyncStream<Void>? = nil,
                 persistRetryDelays: [Duration] = [.seconds(1), .seconds(5)],
                 logger: Logger = Logger(label: "HomeManager"),
@@ -110,6 +113,7 @@ public final class HomeManager: HomeManagable {
         self.getAdapter = getAdapter
         self.storageRepo = storageRepo
         self.location = location
+        self.directory = directory
 
         let (persistStream, persistQueue) = AsyncStream<PersistJob>.makeStream(bufferingPolicy: .bufferingNewest(Self.persistQueueLimit))
         self.persistQueue = persistQueue
@@ -189,10 +193,10 @@ public final class HomeManager: HomeManagable {
         switch outcome {
         case .success(let stored):
             // a report that arrived during the load is newer than the stored state
-            for item in stored where currentStates[item.entityId] == nil {
-                currentStates[item.entityId] = item
+            for item in stored where currentStates[item.key] == nil {
+                currentStates[item.key] = item
                 // the stored time of the last report counts for the throttle: a restart does not write at once
-                lastReportQueued[item.entityId] = item.lastReport
+                lastReportQueued[item.key] = item.lastReport
             }
             log.info("Loaded the stored entity states", metadata: ["count": "\(stored.count)"])
             await loadRecentReadings(of: stored)
@@ -205,8 +209,9 @@ public final class HomeManager: HomeManagable {
 
     /// Loads what the automations decide on and the database alone holds: the last command per radiator. A failed read leaves it empty and logs; the decision then runs without it.
     private func loadDecisionState() async {
-        for write in await journal.lastHeatingWrites() where lastWrites[Self.key(of: write.entityId)] == nil {
-            lastWrites[Self.key(of: write.entityId)] = write
+        for write in await journal.lastHeatingWrites() {
+            guard let radiator = write.key.function, lastWrites[radiator] == nil else { continue }
+            lastWrites[radiator] = write
         }
     }
 
@@ -216,12 +221,12 @@ public final class HomeManager: HomeManagable {
         let cutoff = Date().addingTimeInterval(-Self.readingRetention)
         for item in stored where item.timestamp >= cutoff {
             do {
-                let history = try await storageRepo.getHistory(for: item.entityId, startDate: cutoff, endDate: nil, cursor: nil, limit: Self.readingLimit)
+                let history = try await storageRepo.getHistory(for: item.key, startDate: cutoff, endDate: nil, cursor: nil, limit: Self.readingLimit)
                 // changes reported while the load ran are newer and already in front
-                let known = Set((recentReadings[item.entityId] ?? []).map { Self.microseconds($0.timestamp) })
-                recentReadings[item.entityId, default: []] += history.filter { !Self.isKnown($0.timestamp, in: known) }
+                let known = Set((recentReadings[item.key] ?? []).map { Self.microseconds($0.timestamp) })
+                recentReadings[item.key, default: []] += history.filter { !Self.isKnown($0.timestamp, in: known) }
             } catch {
-                log.error("Failed to load the recent readings", metadata: ["entityId": "\(item.entityId)", "error": "\(error)"])
+                log.error("Failed to load the recent readings", metadata: ["key": "\(item.key)", "error": "\(error)"])
             }
         }
     }
@@ -241,12 +246,8 @@ public final class HomeManager: HomeManagable {
         return known.contains(value) || known.contains(value - 1) || known.contains(value + 1)
     }
 
-    nonisolated private static func key(of radiator: EntityId) -> String {
-        "\(radiator.placeId)/\(radiator.name)"
-    }
-
-    public func getCurrentEntity(with entityId: EntityId) async throws -> EntityStorageItem {
-        if let item = currentStates[entityId] {
+    public func getCurrentEntity(with key: PropertyKey) async throws -> EntityStorageItem {
+        if let item = currentStates[key] {
             return item
         }
         // Memory only, so a decision never waits for the database: an entity neither loaded at the start nor
@@ -258,12 +259,28 @@ public final class HomeManager: HomeManagable {
         Dictionary(uniqueKeysWithValues: lastReportBySource.map { ($0.key.rawValue, $0.value) })
     }
 
-    public func lastReport(of entityId: EntityId) -> Date? {
-        currentStates[entityId]?.lastReport
+    public func lastReport(of key: PropertyKey) -> Date? {
+        currentStates[key]?.lastReport
     }
 
-    public func lastHeatingWrite(of radiator: EntityId) async -> ActionLogItem? {
-        lastWrites[Self.key(of: radiator)]
+    public func getCurrentEntities(with keys: [PropertyKey]) async -> [EntityStorageItem] {
+        keys.compactMap { currentStates[$0] }
+    }
+
+    public func lastReport(ofAny keys: [PropertyKey]) async -> Date? {
+        keys.compactMap { currentStates[$0]?.lastReport }.max()
+    }
+
+    public func lastHeatingWrite(ofAny functions: [FunctionID]) async -> ActionLogItem? {
+        functions.compactMap { lastWrites[$0] }.max { $0.timestamp < $1.timestamp }
+    }
+
+    public func queuedRetry(ofAny keys: [PropertyKey]) async -> HomeManagableAction? {
+        keys.lazy.compactMap { self.failedActions[$0]?.action }.first
+    }
+
+    public func lastHeatingWrite(of radiator: FunctionID) async -> ActionLogItem? {
+        lastWrites[radiator]
     }
 
     public func getAllEntitiesLive() async throws -> [EntityStorageItem] {
@@ -275,8 +292,39 @@ public final class HomeManager: HomeManagable {
         return entities
     }
 
-    public func knownEntityIds() async throws -> Set<EntityId> {
-        try await getAdapter().get(with: log).knownEntityIds()
+    public func resolve(_ query: FunctionQuery) async -> [PropertyKey] {
+        await directory.keys(matching: query)
+    }
+
+    public func place(of key: PropertyKey) async -> Place? {
+        await directory.place(of: key)
+    }
+
+    public func homeID(named name: HomeName) async -> HomeID? {
+        await directory.levels().homeID(named: name)
+    }
+
+    public func roomID(home: HomeName, room: RoomName) async -> RoomID? {
+        await directory.levels().roomID(home: home, room: room)
+    }
+
+    public func query(_ kinds: [CharacteristicsType], origin: Origin) async throws -> Int {
+        let items = try await getAdapter().get(with: log).read(kinds: kinds)
+        for item in items {
+            await feed(item, origin: origin)
+        }
+        return items.count
+    }
+
+    public func feed(_ item: EntityStorageItem, origin: Origin) async {
+        var item = item
+        item.origin = origin
+        // The place is resolved once, here, from the directory in memory, and travels with the reading.
+        guard let place = await directory.place(of: item.key) else {
+            log.warning("A read value of a property the directory does not know is dropped", metadata: ["key": "\(item.key)", "type": "\(item.key.type.rawValue)"])
+            return
+        }
+        onReportedChange(Reading(item, place: place))
     }
 
     public func listThermostats() async throws -> [Thermostat] {
@@ -296,8 +344,8 @@ public final class HomeManager: HomeManagable {
         }
         // Round values to prevent excessive HomeKit updates
         let roundedAction = action.rounded()
-        let intent = (newestIntent[roundedAction.entityId] ?? 0) &+ 1
-        newestIntent[roundedAction.entityId] = intent
+        let intent = (newestIntent[roundedAction.key] ?? 0) &+ 1
+        newestIntent[roundedAction.key] = intent
         await perform(roundedAction, attempt: 0, runId: AutomationRunContext.runId, heating: HeatingWriteContext.current, intent: intent)
     }
 
@@ -313,8 +361,8 @@ public final class HomeManager: HomeManagable {
         }
         // A new command supersedes the queued retry of its entity, also as a duplicate: the newest intent wins.
         if attempt == 0 {
-            failedActions[action.entityId] = nil
-        } else if newestIntent[action.entityId] != intent {
+            failedActions[action.key] = nil
+        } else if newestIntent[action.key] != intent {
             log.debug("Dropping the retry of a superseded command: [\(action)]")
             return
         }
@@ -327,7 +375,7 @@ public final class HomeManager: HomeManagable {
                                   reason: heating)
         journal.recordCommand(entry)
         log.info("Command", metadata: [
-            "entity": "\(action.entityId)",
+            "key": "\(action.key)",
             "action": "\(action.actionName)",
             "reason": "\(heating?.rawValue ?? "none")",
             "run": "\(runId?.uuidString ?? "none")",
@@ -339,7 +387,7 @@ public final class HomeManager: HomeManagable {
         }
         // The command in flight makes the cached state of the entity unknown: an opposite command that follows
         // before this one is echoed must not be skipped as a duplicate.
-        await commandCache.forget(action.entityId)
+        await commandCache.forget(action.key)
 
         // Not a cache hit - execute the action
         log.debug("Executing action: [\(action)]")
@@ -355,38 +403,38 @@ public final class HomeManager: HomeManagable {
             try await command.value
 
             liveness.recordCommandSuccess(at: Date())
-            if newestIntent[action.entityId] == intent {
+            if newestIntent[action.key] == intent {
                 // Only the newest command that reached the device may deduplicate its successors.
                 await commandCache.markExecuted(action)
                 // `lastWrites` is keyed per radiator, the intent per characteristic: only move forward in time.
-                let radiatorKey = Self.key(of: entry.entityId)
-                if entry.isExecutedHeatingWrite, (lastWrites[radiatorKey]?.timestamp ?? .distantPast) <= entry.timestamp {
-                    lastWrites[radiatorKey] = entry
+                if entry.isExecutedHeatingWrite, let radiator = entry.key.function,
+                   (lastWrites[radiator]?.timestamp ?? .distantPast) <= entry.timestamp {
+                    lastWrites[radiator] = entry
                 }
             }
         } catch {
             liveness.recordCommandFailure(error, at: Date())
             journal.markCommandFailed(entry.id)
-            let entityId = action.entityId
+            let key = action.key
 
-            if let entity = try? await getCurrentEntity(with: entityId) {
-                log.error("(\(entityId)) entity \(entity)")
+            if let entity = await currentEntity(with: key) {
+                log.error("Current state of the property of a failed action", metadata: ["key": "\(key)", "state": "\(entity)"])
             }
-            log.error("(\(entityId)) Failed to perform action [\(action), attempt: \(attempt + 1)/\(Self.maxAttempts)]\n\(error)")
+            log.error("Failed to perform action", metadata: ["key": "\(key)", "action": "\(action)", "attempt": "\(attempt + 1)/\(Self.maxAttempts)", "error": "\(error)"])
 
             let nextAttempt = attempt + 1
-            if newestIntent[entityId] != intent {
+            if newestIntent[key] != intent {
                 log.debug("Not retrying a command a newer one superseded: [\(action)]")
             } else if nextAttempt < Self.maxAttempts {
-                failedActions[entityId] = (action, nextAttempt, runId, heating, intent)
+                failedActions[key] = (action, nextAttempt, runId, heating, intent)
             } else {
                 log.critical("Giving up on action", metadata: ["action": "\(action)", "attempts": "\(Self.maxAttempts)"])
             }
         }
     }
 
-    public func queuedRetry(of entityId: EntityId) async -> HomeManagableAction? {
-        failedActions[entityId]?.action
+    public func queuedRetry(of key: PropertyKey) async -> HomeManagableAction? {
+        failedActions[key]?.action
     }
 
     public func trigger(scene sceneName: String) async {
@@ -409,33 +457,40 @@ public final class HomeManager: HomeManagable {
         }
     }
 
-    public func reportState(_ entityId: EntityId, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
+    public func reportState(_ key: PropertyKey, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
         // Like `perform`: a run that was superseded must not change state any more. Checked on this actor, so it is
         // atomic with the write: the lane cancels the old run before the new one starts.
         try Task.checkCancellation()
-        guard entityId.isServerOwned else { throw ReportError.notServerOwned(entityId) }
-        guard let item = EntityStorageItem(entityId: entityId, value: value, origin: origin) else {
-            throw ReportError.valueDoesNotFit(entityId)
+        guard key.isServerOwned else { throw ReportError.notServerOwned(key) }
+        guard let item = EntityStorageItem(key: key, value: value, origin: origin) else {
+            throw ReportError.valueDoesNotFit(key)
         }
+        // Where the property stands is read before the atomic section below, which has no suspension point.
+        let place = await directory.place(of: key)
+        try Task.checkCancellation()
         // The caller's precondition is part of that section: it sees the state this report replaces.
-        guard ifCurrent(currentStates[entityId]) else { return nil }
+        guard ifCurrent(currentStates[key]) else { return nil }
         // No suspension point between the check, the state, the persist, the emit and the read-back: the state holds
         // before the event reaches the stream, two reports of one entity cannot interleave, and the answer is the
         // state this report left, not one a later report changed.
         let changed = record(item)
         if let changed {
-            onReportedChange(changed)
+            if let place {
+                onReportedChange(Reading(changed, place: place))
+            } else {
+                log.warning("A reported state of a property the directory does not know reaches no automation", metadata: ["key": "\(key)"])
+            }
         }
-        guard let answer = currentStates[entityId].flatMap({ StateChange(item: $0, changed: changed != nil) }) else {
-            log.error("Failed to read the state that was just set", metadata: ["entityId": "\(entityId)"])
-            throw CoreCommandError.stateUnreadable(entityId)
+        guard let answer = currentStates[key].flatMap({ StateChange(item: $0, changed: changed != nil) }) else {
+            log.error("Failed to read the state that was just set", metadata: ["key": "\(key)"])
+            throw CoreCommandError.stateUnreadable(key)
         }
         await invalidateContradictedCommands(for: item)
         return answer
     }
 
     public func states(of type: CharacteristicsType) async -> [EntityStorageItem] {
-        currentStates.values.filter { $0.entityId.characteristicType == type }
+        currentStates.values.filter { $0.key.type == type }
     }
 
     @discardableResult
@@ -456,7 +511,7 @@ public final class HomeManager: HomeManagable {
     private func invalidateContradictedCommands(for item: EntityStorageItem) async {
         let invalidatedActions = await commandCache.invalidateContradictedCommands(for: item)
         if !invalidatedActions.isEmpty {
-            log.info("Invalidated \(invalidatedActions.count) cached command(s) for \(item.entityId) due to state drift: \(invalidatedActions)")
+            log.info("Invalidated cached commands due to state drift", metadata: ["key": "\(item.key)", "count": "\(invalidatedActions.count)", "actions": "\(invalidatedActions)"])
         }
     }
 
@@ -464,7 +519,7 @@ public final class HomeManager: HomeManagable {
     /// reports of one entity apply, emit and persist in the order they arrive.
     /// - Returns: The stored state when it is a change, `nil` for a value-identical replay.
     private func record(_ item: EntityStorageItem) -> EntityStorageItem? {
-        log.debug("Adding entity item to storage \(item.entityId)")
+        log.debug("Adding entity item to storage", metadata: ["key": "\(item.key)"])
         // Every report from HomeKit counts, a value-identical replay too: it proves HomeKit still delivers.
         // A change of another origin (server, polling job) proves nothing about HomeKit.
         if item.origin == .homekit {
@@ -475,41 +530,41 @@ public final class HomeManager: HomeManagable {
 
         // A late answer (a slow resync read) must not overwrite a newer one; the dropped report is neither change nor replay.
         if isOlderHomeKitReport(item) {
-            log.debug("Dropping older HomeKit report", metadata: ["entityId": "\(item.entityId)"])
+            log.debug("Dropping older HomeKit report", metadata: ["key": "\(item.key)"])
             return nil
         }
 
         // Only the values decide whether this is new information. An unknown entity counts as a
         // change so nothing is ever swallowed on the first sighting.
-        guard currentStates[item.entityId]?.hasSameValue(as: item) != true else {
+        guard currentStates[item.key]?.hasSameValue(as: item) != true else {
             // A replay keeps the known state, so its timestamp stays the time of the last change.
-            currentStates[item.entityId]?.lastReport = reportedAt
-            queueLastReportIfDue(of: item.entityId, at: reportedAt)
+            currentStates[item.key]?.lastReport = reportedAt
+            queueLastReportIfDue(of: item.key, at: reportedAt)
             return nil
         }
         var state = item
         state.lastReport = reportedAt
-        currentStates[item.entityId] = state
+        currentStates[item.key] = state
         remember(reading: item)
 
         // Persist item in the background to avoid blocking automation execution
         enqueue(.change(state))
         // A change is a report like any other: its time goes through the same throttle. The stored change already
         // shows as a report through its own timestamp.
-        queueLastReportIfDue(of: item.entityId, at: reportedAt)
+        queueLastReportIfDue(of: item.key, at: reportedAt)
         return state
     }
 
     /// Only reports of the same source compare, as adapter and server have their own clocks; an equal timestamp is no older.
     private func isOlderHomeKitReport(_ item: EntityStorageItem) -> Bool {
-        guard item.origin == .homekit, let current = currentStates[item.entityId], current.origin == .homekit else { return false }
+        guard item.origin == .homekit, let current = currentStates[item.key], current.origin == .homekit else { return false }
         return item.timestamp < current.timestamp
     }
 
-    private func queueLastReportIfDue(of entityId: EntityId, at reportedAt: Date) {
-        if let queued = lastReportQueued[entityId], reportedAt.timeIntervalSince(queued) < Self.lastReportWriteInterval { return }
-        lastReportQueued[entityId] = reportedAt
-        enqueue(.lastReport(entityId, reportedAt))
+    private func queueLastReportIfDue(of key: PropertyKey, at reportedAt: Date) {
+        if let queued = lastReportQueued[key], reportedAt.timeIntervalSince(queued) < Self.lastReportWriteInterval { return }
+        lastReportQueued[key] = reportedAt
+        enqueue(.lastReport(key, reportedAt))
     }
 
     /// Hands a job to the persist queue and counts what the full queue drops, a time of the last report like a change.
@@ -518,10 +573,10 @@ public final class HomeManager: HomeManagable {
         case .dropped(let dropped):
             droppedPersistItems += 1
             if droppedPersistItems == 1 || droppedPersistItems.isMultiple(of: 500) {
-                log.warning("Persist queue full, dropped \(droppedPersistItems) job(s) so far, last one \(dropped.entityId)")
+                log.warning("Persist queue full, dropping jobs", metadata: ["dropped": "\(droppedPersistItems)", "key": "\(dropped.key)"])
             }
         case .enqueued(let remaining) where droppedPersistItems > 0 && remaining >= Self.persistQueueLimit / 2:
-            log.notice("Persist queue draining again after dropping \(droppedPersistItems) job(s)")
+            log.notice("Persist queue draining again after dropping jobs", metadata: ["dropped": "\(droppedPersistItems)"])
             droppedPersistItems = 0
         default:
             break
@@ -536,15 +591,15 @@ public final class HomeManager: HomeManagable {
             do {
                 switch job {
                 case .change(let item): try await persistOnce(item, in: storageRepo)
-                case .lastReport(let entityId, let date): try await storageRepo.recordLastReport(of: entityId, at: date)
+                case .lastReport(let key, let date): try await storageRepo.recordLastReport(of: key, at: date)
                 }
                 return
             } catch {
                 guard attempt < retryDelays.count else {
-                    log.critical("Failed to persist entity item \(job.entityId) after \(attempt + 1) attempts: \(error)")
+                    log.critical("Failed to persist entity item, giving up", metadata: ["key": "\(job.key)", "attempts": "\(attempt + 1)", "error": "\(error)"])
                     return
                 }
-                log.warning("Failed to persist entity item \(job.entityId), retrying: \(error)")
+                log.warning("Failed to persist entity item, retrying", metadata: ["key": "\(job.key)", "error": "\(error)"])
                 try? await Task.sleep(for: retryDelays[attempt])
                 attempt += 1
             }
@@ -554,39 +609,50 @@ public final class HomeManager: HomeManagable {
     nonisolated private static func persistOnce(_ item: EntityStorageItem, in storageRepo: StorageRepository) async throws {
         // Skip a state the database already holds: it keeps a retry from saving a state twice, and covers
         // a start whose load of the stored states failed, so the adapter's resync counted as changes.
-        if let currentItem = try await storageRepo.getCurrent(item.entityId), currentItem.hasSameValue(as: item) {
+        if let currentItem = try await storageRepo.getCurrent(item.key), currentItem.hasSameValue(as: item) {
             return
         }
         try await storageRepo.add(item)
     }
 
-    public func getLocation() async -> Location {
-        return await location.currentLocation
+    public func getLocation(of home: HomeName) async -> Location? {
+        return await location.location(of: home)
     }
 
     private func remember(reading item: EntityStorageItem) {
         let cutoff = item.timestamp.addingTimeInterval(-Self.readingRetention)
-        var readings = recentReadings[item.entityId] ?? []
+        var readings = recentReadings[item.key] ?? []
         readings.insert(item, at: 0)
         readings.removeAll { $0.timestamp < cutoff }
         if readings.count > Self.readingLimit { readings.removeLast(readings.count - Self.readingLimit) }
-        recentReadings[item.entityId] = readings
+        recentReadings[item.key] = readings
     }
 
-    public func getEntityHistory(with entityId: EntityId, since: Date) async -> [EntityStorageItem] {
-        (recentReadings[entityId] ?? []).filter { $0.timestamp >= since }
+    public func getEntityHistory(with key: PropertyKey, since: Date) async -> [EntityStorageItem] {
+        (recentReadings[key] ?? []).filter { $0.timestamp >= since }
     }
 
-    public func getFullEntityHistory(with entityId: EntityId, limit: Int) async -> [EntityStorageItem] {
-        let recent = recentReadings[entityId] ?? []
+    public func getEntityHistory(with keys: [PropertyKey], since: Date) async -> [EntityStorageItem] {
+        keys.flatMap { key in (recentReadings[key] ?? []).filter { $0.timestamp >= since } }
+            .sorted { $0.timestamp > $1.timestamp }
+    }
+
+    public func getFullEntityHistory(with key: PropertyKey, limit: Int) async -> [EntityStorageItem] {
+        await getFullEntityHistory(with: [key], limit: limit)
+    }
+
+    public func getFullEntityHistory(with keys: [PropertyKey], limit: Int) async -> [EntityStorageItem] {
+        guard !keys.isEmpty else { return [] }
+        let recent = keys.flatMap { recentReadings[$0] ?? [] }
         var stored: [EntityStorageItem] = []
         do {
-            stored = try await storageRepo.getHistory(for: entityId, startDate: nil, endDate: nil, cursor: nil, limit: limit)
+            stored = try await storageRepo.getHistory(forAny: keys, startDate: nil, limit: limit)
         } catch {
-            log.error("Failed to read the entity history", metadata: ["entityId": "\(entityId)", "error": "\(error)"])
+            log.error("Failed to read the entity history", metadata: ["keys": "\(keys)", "error": "\(error)"])
         }
-        let known = Set(recent.map { Self.microseconds($0.timestamp) })
-        let merged = recent + stored.filter { !Self.isKnown($0.timestamp, in: known) }
+        var known: [PropertyKey: Set<Int64>] = [:]
+        for item in recent { known[item.key, default: []].insert(Self.microseconds(item.timestamp)) }
+        let merged = recent + stored.filter { !Self.isKnown($0.timestamp, in: known[$0.key] ?? []) }
         return Array(merged.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
     }
 

@@ -12,7 +12,9 @@ import HAModels
 public struct FireplaceReminder: Automatable {
     public var isActive = true
     public let name: String
-    public let roomSensor: EntityId
+    /// The room with the fireplace the reminder is about.
+    public let room: FireplaceRoom
+    public let roomSensor: FunctionQuery
     /// The rise in °C within `window` that triggers the reminder.
     public let riseInC: Double
     /// The time span the rise is measured over.
@@ -20,30 +22,32 @@ public struct FireplaceReminder: Automatable {
     /// No second reminder before this much time has passed since the last one.
     public let minInterval: TimeInterval
 
-    public init(_ name: String = "fireplace-reminder", roomSensor: EntityId, riseInC: Double = 1.0, window: TimeInterval = 30 * 60, minInterval: TimeInterval = 2 * 3600) {
-        self.name = name
+    public init(_ name: String? = nil, room: FireplaceRoom, roomSensor: FunctionQuery, riseInC: Double = 1.0, window: TimeInterval = 30 * 60, minInterval: TimeInterval = 2 * 3600) {
+        self.name = name ?? "fireplace-reminder-\(room.home.name)-\(room.room.name)"
+        self.room = room
         self.roomSensor = roomSensor
         self.riseInC = riseInC
         self.window = window
         self.minInterval = minInterval
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        guard case .change(let item) = event, item.entityId == roomSensor,
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        guard case .change(let item) = event, roomSensor.matches(item),
               let current = item.temperatureInC?.value else { return false }
-        guard try await !Fireplace.state(with: hm).isOn else { return false }
-        if let last = await hm.lastNotificationDate(id: Fireplace.reminderNotificationId),
+        guard let roomID = await homeManager.roomID(home: room.home, room: room.room) else { return false }
+        guard await !Fireplace.state(of: roomID, with: homeManager).isOn else { return false }
+        if let last = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)),
            item.timestamp.timeIntervalSince(last) < minInterval { return false }
 
-        let history = await hm.getEntityHistory(with: roomSensor, since: item.timestamp.addingTimeInterval(-window))
+        let history = await homeManager.getEntityHistory(with: roomSensor, since: item.timestamp.addingTimeInterval(-window))
         guard let lowest = history.compactMap({ $0.temperatureInC?.value }).min() else { return false }
         return current - lowest >= riseInC
     }
 
-    public func execute(using hm: HomeManagable) async throws {
-        await hm.deliver(.push(title: "Kamin an?",
+    public func execute(using homeManager: HomeManagable) async throws {
+        await homeManager.deliver(.push(title: "Kamin an?",
                                message: "Heizkörper ausschalten",
-                               id: Fireplace.reminderNotificationId,
+                               id: Fireplace.reminderNotificationId(for: room),
                                category: Fireplace.notificationCategory))
     }
 }

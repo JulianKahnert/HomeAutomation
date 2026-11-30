@@ -8,9 +8,9 @@ import HAModels
 /// Why a command did not run to its end.
 public enum CoreCommandError: Error, Equatable {
     /// The state that was just set cannot be read back.
-    case stateUnreadable(EntityId)
-    /// A deploy that names entities HomeKit does not know.
-    case unknownEntities(Set<EntityId>)
+    case stateUnreadable(PropertyKey)
+    /// A deploy with queries that fit no function of the directory (ADR-009).
+    case unmatchedQueries([FunctionQuery])
     /// A deploy in which several automations share a name; lanes, runs and the journal hang on the name.
     case duplicateNames([String])
     /// The stored config was not read completely, so a change would not be stored; only a deploy replaces it.
@@ -24,13 +24,13 @@ public enum CoreCommandError: Error, Equatable {
 /// The one way the API layer writes into the server core. The API layer reads through repositories and knows
 /// no `HomeManager` or `AutomationService`; an implementation hands each command to the core.
 public protocol CommandPort: Sendable {
-    /// Sets the state of a server-owned entity with origin `app` and answers the new state.
-    func setState(_ entityId: EntityId, value: Value) async throws -> StateChange
+    /// Sets the state of a server-owned property with origin `app` and answers the new state.
+    func setState(_ key: PropertyKey, value: Value) async throws -> StateChange
     /// Activates (`true`) or deactivates (`false`) an automation by name.
     func setAutomationActive(name: String, to isActive: Bool) async throws
     /// Cancels the run of an automation by name; nothing happens when it is not running.
     func stopAutomation(name: String) async throws
-    /// Replaces the deployed automations and stores them with the location.
-    /// - Parameter skipValidation: Deploy although entities are unknown to HomeKit.
-    func deploy(_ automations: [any Automatable], location: Location, skipValidation: Bool) async throws
+    /// Replaces the deployed automations and stores them with the locations of the homes.
+    /// - Parameter skipValidation: Deploy although a query fits no function of the directory.
+    func deploy(_ automations: [any Automatable], homes: [HomeLocation], skipValidation: Bool) async throws
 }

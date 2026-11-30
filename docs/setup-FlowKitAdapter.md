@@ -54,9 +54,11 @@ Open the settings screen (gear icon) in the app and enter host, port and the ser
 * The token is stored in the keychain. Installs that still have it in `UserDefaults` from older versions are migrated automatically on first launch and the plaintext copy is deleted.
 * Enable **Use TLS (wss://)** whenever the adapter does not share a trusted network with the server (e.g. when connecting through the Cloudflare tunnel). Without TLS the token and all HomeKit traffic cross the network unencrypted.
 
-## Reading values actively
+## What the adapter subscribes to and reads
 
-The adapter subscribes to HomeKit notifications only for the types that matter (`CharacteristicsType.isSubscribed`), because too many subscriptions make HomeKit drop notifications, contact sensors first. Battery level, temperature and humidity (`isPolled`) are additionally read actively: on every full resync (start, reconnect) and every three hours (`CharacteristicsType.pollInterval`). The values go to the server as normal reports; the server stores a value only when it changed (the battery by at least one percentage point), see `ValueDescriptor.StorageRule`.
+The adapter decides nothing about HomeKit types. The server sends the list of characteristic types to subscribe to (`setSubscriptions`) after each inventory sync, i.e. after each connect and once a day; the adapter keeps the last list in its defaults (key `SubscribedCharacteristicTypes`) and subscribes from it at start. Without a stored list it subscribes to nothing. Every value it receives or reads goes to the server raw, with the HomeKit addresses; the server's AdapterBridge decides what it means. A new HomeKit type becomes a property with a server deploy alone.
+
+Battery level, temperature and humidity are not reported by the adapter on its own: the server reads them (`HomeKitReadingJob`, every three hours and after each inventory sync) with the adapter's read request. The same request reads Matter attributes (the valve of an Eve Thermo); the server's `ValveJob` asks every five minutes.
 
 ## HomeKit inventory
 

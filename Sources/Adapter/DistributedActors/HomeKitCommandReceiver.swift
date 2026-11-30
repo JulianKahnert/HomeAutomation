@@ -6,15 +6,16 @@
 //
 
 import Distributed
-import HAModels
+import HAHomeKitModels
 import Logging
 import Shared
 import StarActorSystem
 
+// public distributed actor HomeKitCommandReceiver: EntityAdapterable {  // this crashes the 6.0.3 swift compiler on linux so we moved it to an extension
 /// Receiver of HomeKit commands
 ///
-/// This should be instantiated on the HomeKitAdapter.
-// public distributed actor HomeKitCommandReceiver: EntityAdapterable {  // this crashes the 6.0.3 swift compiler on linux so we moved it to an extension
+/// This should be instantiated on the HomeKitAdapter. Everything it takes and answers is raw (ADR-012): HomeKit
+/// addresses and packed values. The server's AdapterBridge decides what they mean.
 public distributed actor HomeKitCommandReceiver {
     public typealias ActorSystem = StarActorSystem
     private let log = Logger(label: "HomeKitCommandReceiver")
@@ -25,55 +26,56 @@ public distributed actor HomeKitCommandReceiver {
         self.adapter = adapter
     }
 
-    public distributed func getAllEntitiesLive() async -> [EntityStorageItem] {
-        log.info("getAllEntitiesLive() — received remote call")
-        let start = ContinuousClock.now
-        let entities = await adapter.getAllEntitiesLive()
-        let duration = start.duration(to: .now)
-        log.info("getAllEntitiesLive() — returning \(entities.count) entities in \(duration)")
-        return entities
-    }
-
     public distributed func homeKitInventory() async -> HomeKitInventory {
         log.info("homeKitInventory() — received remote call")
         let start = ContinuousClock.now
         let inventory = await adapter.homeKitInventory()
-        log.info("homeKitInventory() — returning \(inventory.summary) in \(start.duration(to: .now))")
+        log.info("homeKitInventory() — returning", metadata: ["summary": "\(inventory.summary)", "duration": "\(start.duration(to: .now))"])
         return inventory
     }
 
-    public distributed func perform(_ action: HomeManagableAction) async throws {
+    /// Writes characteristics by their address; the values are converted by the server already.
+    public distributed func write(_ writes: [RawWrite]) async throws {
         do {
-            try await adapter.perform(action)
+            try await adapter.write(writes)
         } catch {
-            log.error("perform(_:) — failed action '\(action)': \(error)")
+            log.error("write(_:) — failed", metadata: ["writes": "\(writes.count)", "error": "\(error)"])
             throw error
         }
     }
 
+    /// Puts a write into a scene and creates the scene when it does not exist.
+    public distributed func addToScene(_ entry: RawSceneEntry) async throws {
+        do {
+            try await adapter.addToScene(entry)
+        } catch {
+            log.error("addToScene(_:) — failed", metadata: ["scene": "\(entry.sceneName)", "error": "\(error)"])
+            throw error
+        }
+    }
+
+    /// Reads one HomeKit characteristic or one Matter attribute and answers the raw value.
+    public distributed func read(_ request: RawReadRequest) async throws -> RawValue? {
+        try await adapter.read(request)
+    }
+
+    /// Replaces the list of characteristic types to subscribe to; the adapter keeps it for its next start.
+    public distributed func setSubscriptions(_ list: SubscriptionList) async throws {
+        log.info("setSubscriptions(_:)", metadata: ["types": "\(list.types.count)"])
+        try await adapter.setSubscriptions(list)
+    }
+
     public distributed func trigger(scene sceneName: String) async throws {
-        log.info("trigger(scene:) — received remote call for '\(sceneName)'")
+        log.info("trigger(scene:) — received remote call", metadata: ["scene": "\(sceneName)"])
         let start = ContinuousClock.now
         do {
             try await adapter.trigger(scene: sceneName)
             let duration = start.duration(to: .now)
-            log.info("trigger(scene:) — completed '\(sceneName)' in \(duration)")
+            log.info("trigger(scene:) — completed", metadata: ["scene": "\(sceneName)", "duration": "\(duration)"])
         } catch {
             let duration = start.duration(to: .now)
-            log.error("trigger(scene:) — failed '\(sceneName)' after \(duration): \(error)")
+            log.error("trigger(scene:) — failed", metadata: ["scene": "\(sceneName)", "duration": "\(duration)", "error": "\(error)"])
             throw error
         }
-    }
-
-    public distributed func knownEntityIds() async throws -> Set<EntityId> {
-        await adapter.knownEntityIds()
-    }
-
-    public distributed func listThermostats() async throws -> [Thermostat] {
-        try await adapter.listThermostats()
-    }
-
-    public distributed func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] {
-        try await adapter.readThermostat(thermostat)
     }
 }

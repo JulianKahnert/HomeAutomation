@@ -79,10 +79,10 @@ struct HeatingPinTests {
 
     private func store() -> TestStoreOf<HeatingFeature> {
         var state = HeatingFeature.State()
-        state.selectedPlaceId = "Bad"
+        state.selectedRoomID = HeatingPreviewData.roomID(named: "Bad")
         let store = TestStore(initialState: state) { HeatingFeature() } withDependencies: {
-            $0.serverClient.getHeatingRoom = { placeId, range in
-                HeatingRoomDetail(placeId: placeId, name: placeId, range: range, istSource: .thermostats([]), radiators: [], samples: [])
+            $0.serverClient.getHeatingRoom = { roomID, range in
+                HeatingRoomDetail(roomID: roomID, name: roomID.description, range: range, istSource: .thermostats([]), radiators: [], samples: [])
             }
         }
         store.exhaustivity = .off
@@ -109,6 +109,7 @@ struct HeatingPinTests {
         await store.send(.selectPin("plan-1")) { $0.selectedPinId = "plan-1" }
         await store.send(.set(\.range, .week)) { $0.range = .week; $0.selectedPinId = nil }
         await store.send(.selectPin("plan-1")) { $0.selectedPinId = "plan-1" }
-        await store.send(.selectRoom("Küche")) { $0.selectedPlaceId = "Küche"; $0.selectedPinId = nil }
+        let kitchen = HeatingPreviewData.roomID(named: "Küche")
+        await store.send(.selectRoom(kitchen)) { $0.selectedRoomID = kitchen; $0.selectedPinId = nil }
     }
 }

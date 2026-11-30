@@ -9,7 +9,7 @@ import HAImplementations
 
 /// Reads the deployed configuration (location and automations with their active state) from the database.
 protocol ConfigReading: Sendable {
-    /// The stored configuration; the default location without automations when nothing is stored yet.
+    /// The stored configuration; empty when nothing is stored yet.
     func load() async throws -> ConfigDTO
 }
 
@@ -19,7 +19,7 @@ struct ConfigDbRepository: ConfigReading {
 
     func load() async throws -> ConfigDTO {
         guard let data = try await ConfigItem.loadJSON(on: database()) else {
-            return ConfigDTO(location: HomeAutomationConfigService.defaultLocation, automations: [])
+            return ConfigDTO(automations: [])
         }
         // The automations that can be read; the service that loads the config at startup logs the others.
         return try JSONDecoder().decode(LossyConfig.self, from: data).config

@@ -37,7 +37,7 @@ struct AppFeatureTests {
             $0.serverClient.getAutomations = { [AutomationInfo(name: "Night Light", isActive: true, isRunning: false)] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
-            $0.serverClient.getFireplace = { .off }
+            $0.serverClient.getFireplaces = { [] }
             $0.serverClient.getWindowContentState = { windows }
             $0.liveActivity.hasActiveActivities = { false }
             $0.liveActivity.startActivity = { _ in }
@@ -140,7 +140,7 @@ struct AppFeatureTests {
             $0.serverClient.getAutomations = { [] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
-            $0.serverClient.getFireplace = { .off }
+            $0.serverClient.getFireplaces = { [] }
             $0.serverClient.getWindowContentState = { WindowContentState(windows: [], openCount: 0, overdueCount: 0) }
             $0.liveActivity.hasActiveActivities = { false }
             $0.liveActivity.startActivity = { _ in }

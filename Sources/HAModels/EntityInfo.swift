@@ -7,36 +7,23 @@
 
 import Foundation
 
-/// Represents a unique entity with metadata
+/// A property with the name the app shows for it (the server sends keys, no names).
 public struct EntityInfo: Identifiable, Sendable, Codable, Equatable, Hashable {
-    public let id: String
-    public let entityId: EntityId
+    public let key: PropertyKey
+    /// What the screen is called, for example "Eve Motion (Arbeitszimmer)".
+    public let title: String
 
-    public init(id: String, entityId: EntityId) {
-        self.id = id
-        self.entityId = entityId
-    }
+    public var id: String { key.description }
 
-    public init(entityId: EntityId) {
-        self.entityId = entityId
-        self.id = "\(entityId.placeId)_\(entityId.name)_\(entityId.characteristicType.rawValue)"
+    public init(key: PropertyKey, title: String) {
+        self.key = key
+        self.title = title
     }
 
     #if DEBUG
     /// Creates a placeholder entity for preview/testing
-    public static func preview(
-        placeId: String = "living-room",
-        name: String = "Light",
-        type: CharacteristicsType = .switcher
-    ) -> EntityInfo {
-        EntityInfo(
-            entityId: EntityId(
-                placeId: placeId,
-                name: name,
-                characteristicsName: nil,
-                characteristic: type
-            )
-        )
+    public static func preview(title: String = "Light (Living room)", type: CharacteristicsType = .switcher) -> EntityInfo {
+        EntityInfo(key: PropertyKey(function: FunctionID(), type: type), title: title)
     }
     #endif
 }

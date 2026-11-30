@@ -36,8 +36,8 @@ public extension ActionLogItem {
     /// Whether this is a command that reached a radiator and carries a reason: the rows the events are built from.
     var isExecutedHeatingWrite: Bool { status == .executed && reason != nil && value != nil }
 
-    /// The room of the radiator.
-    var placeId: String { entityId.placeId }
+    /// The function of the radiator; `nil` for a command that did not go to a function.
+    var function: FunctionID? { key.function }
 
     /// The value written by `setHeating`; `nil` for every other command.
     var isActive: Bool? { actionName == HomeManagableAction.setHeatingName ? value.map { $0 != 0 } : nil }

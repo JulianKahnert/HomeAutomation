@@ -24,10 +24,10 @@ struct MotionAtNightTriggerRuleTests {
         }
     }
 
-    private static let sensor = EntityId.Query(placeId: "Kueche", name: "Motion")
+    private static let sensor = DeviceQuery(room: "Kueche", device: "Motion")
     private let motion = EveMotion(query: sensor)
-    private let lightSensorId = EntityId(query: sensor, characteristic: .lightSensor)
-    private let light = LightBulbDimmable(query: .init(placeId: "Kueche", name: "Light"))
+    private let lightSensorId = FunctionQuery(sensor, kind: .lightSensor).testKey
+    private let light = LightBulbDimmable(query: .init(room: "Kueche", device: "Light"))
     private let homeManager = MockHomeAdapter()
 
     private var automation: MotionAtNight {
@@ -37,9 +37,9 @@ struct MotionAtNightTriggerRuleTests {
     /// Sets the sensor's current state and returns the event of `trigger` for it.
     private func event(_ trigger: Trigger, motionDetected: Bool, lux: Double?) -> HomeEvent {
         if let lux {
-            homeManager.storageItems.append(EntityStorageItem(entityId: lightSensorId, illuminance: .init(value: lux, unit: .lux)))
+            homeManager.storageItems.append(EntityStorageItem(key: lightSensorId, illuminance: .init(value: lux, unit: .lux)))
         }
-        let item = EntityStorageItem(entityId: motion.motionSensorId, motionDetected: motionDetected)
+        let item = EntityStorageItem(key: motion.motionSensorQuery.testKey, motionDetected: motionDetected)
         homeManager.storageItems.append(item)
         switch trigger {
         case .motionReport: return .change(entity: item)

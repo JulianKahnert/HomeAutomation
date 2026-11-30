@@ -19,12 +19,15 @@ final class HeatingRoomEndpointTests: XCTestCase {
         app.environment.arguments = ["serve"]
         app.authToken = token
         app.authDisabled = false
-        let room = RoomHeating("Bad", placeId: "Bad - OG",
-                               radiators: [Radiator(query: .init(placeId: "Bad - OG", name: "Thermo"))],
+        let room = RoomHeating("Bad",
+                               home: "Zuhause",
+                               room: "Bad - OG",
+                               radiators: [Radiator(query: .init(home: "Zuhause", room: "Bad - OG", device: "Thermo"))],
                                configuration: HeatingConfiguration(standardPlan: HeatingPlan([])))
-        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), persist: { _ in })
-        app.configReader = StoredConfig(config: ConfigDTO(location: Location(latitude: 52.52, longitude: 13.405), automations: [AnyAutomation.create(from: room)]))
+        app.homeAutomationConfigService = HomeAutomationConfigService(persist: { _ in })
+        app.configReader = StoredConfig(config: ConfigDTO(automations: [AnyAutomation.create(from: room)]))
         app.storageReader = MemoryStorage()
+        app.functionDirectory = StaticFunctionDirectory([], levels: testLevels(rooms: [(testHome, "Bad - OG")]))
         app.journalReader = InMemoryJournalStore()
         app.starActorSystem = StarActorSystem(name: "heating-tests")
         try routes(app)
@@ -37,24 +40,31 @@ final class HeatingRoomEndpointTests: XCTestCase {
 
     private func get(_ path: String, token: String? = nil) async throws -> HTTPStatus {
         var status: HTTPStatus = .internalServerError
-        try await app.test(.GET, path, beforeRequest: { req in
+        try await app.test(.GET,
+                           path,
+                           beforeRequest: { req in
             if let token { req.headers.add(name: .authorization, value: "Bearer \(token)") }
         }, afterResponse: { res async in status = res.status })
         return status
     }
 
     func testUnknownRangeAnswers400() async throws {
-        let status = try await get("/heating/rooms/Bad%20-%20OG?range=3h", token: token)
+        let status = try await get("/heating/rooms/\(RoomID.test("Bad - OG").raw.uuidString)?range=3h", token: token)
         XCTAssertEqual(status, .badRequest)
     }
 
     func testUnknownRoomAnswers404() async throws {
-        let status = try await get("/heating/rooms/Keller?range=24h", token: token)
+        let status = try await get("/heating/rooms/\(RoomID.test("Keller").raw.uuidString)?range=24h", token: token)
         XCTAssertEqual(status, .notFound)
     }
 
+    func testARoomIdThatIsNoUUIDAnswers400() async throws {
+        let status = try await get("/heating/rooms/Bad%20-%20OG?range=24h", token: token)
+        XCTAssertEqual(status, .badRequest)
+    }
+
     func testRoomEndpointRequiresAuthentication() async throws {
-        let status = try await get("/heating/rooms/Bad%20-%20OG")
+        let status = try await get("/heating/rooms/\(RoomID.test("Bad - OG").raw.uuidString)")
         XCTAssertEqual(status, .unauthorized)
     }
 

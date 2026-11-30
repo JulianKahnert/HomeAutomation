@@ -8,7 +8,6 @@
 import Adapter
 import Foundation
 import HAImplementations
-import HAModels
 import Logging
 import Shared
 import StarActorSystem
@@ -60,7 +59,7 @@ struct FlowKitAdapter: App, Log {
     var body: some Scene {
         WindowGroup {
             ContentView(
-                entities: connection?.entities ?? [],
+                reports: connection?.reports ?? [],
                 connectionStatus: connection?.connectionStatus ?? .connecting
             )
             .environment(credentials)

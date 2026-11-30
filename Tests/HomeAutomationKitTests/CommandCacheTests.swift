@@ -12,8 +12,8 @@ import Testing
 
 struct CommandCacheTests {
 
-    private let switchId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .switcher)
-    private let brightnessId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .brightness)
+    private let switchId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .switcher)
+    private let brightnessId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .brightness)
 
     @Test("Confirming echo does not invalidate — dedup is preserved (no command storm)")
     func echoPreservesDedup() async {
@@ -23,7 +23,7 @@ struct CommandCacheTests {
         #expect(await manager.isDuplicate(action) == false) // first call: miss
         await manager.markExecuted(action) // command reached the device → cached
 
-        let echo = EntityStorageItem(entityId: switchId, isDeviceOn: true)
+        let echo = EntityStorageItem(key: switchId, isDeviceOn: true)
         let invalidated = await manager.invalidateContradictedCommands(for: echo)
         #expect(invalidated.isEmpty)
 
@@ -38,7 +38,7 @@ struct CommandCacheTests {
         #expect(await manager.isDuplicate(action) == false)
         await manager.markExecuted(action)
 
-        let drift = EntityStorageItem(entityId: switchId, isDeviceOn: false)
+        let drift = EntityStorageItem(key: switchId, isDeviceOn: false)
         let invalidated = await manager.invalidateContradictedCommands(for: drift)
         #expect(invalidated == [action])
 
@@ -54,12 +54,12 @@ struct CommandCacheTests {
         await manager.markExecuted(action)
 
         // echo of the commanded value (50%) confirms → kept
-        let echo = EntityStorageItem(entityId: brightnessId, brightness: 50)
+        let echo = EntityStorageItem(key: brightnessId, brightness: 50)
         #expect(await manager.invalidateContradictedCommands(for: echo).isEmpty)
         #expect(await manager.isDuplicate(action) == true)
 
         // a real drift to 10% contradicts → invalidated
-        let drift = EntityStorageItem(entityId: brightnessId, brightness: 10)
+        let drift = EntityStorageItem(key: brightnessId, brightness: 10)
         #expect(await manager.invalidateContradictedCommands(for: drift) == [action])
         #expect(await manager.isDuplicate(action) == false)
     }
@@ -91,7 +91,7 @@ struct CommandCacheTests {
     @Test("State change for an entity with no cached command is a no-op")
     func noCachedCommand() async {
         let manager = CommandCache()
-        let drift = EntityStorageItem(entityId: switchId, isDeviceOn: false)
+        let drift = EntityStorageItem(key: switchId, isDeviceOn: false)
         #expect(await manager.invalidateContradictedCommands(for: drift).isEmpty)
     }
 
@@ -107,7 +107,7 @@ struct CommandCacheTests {
         await manager.markExecuted(brightnessAction)
 
         // Only the power state drifted (off); brightness is unknown in this update.
-        let drift = EntityStorageItem(entityId: switchId, isDeviceOn: false)
+        let drift = EntityStorageItem(key: switchId, isDeviceOn: false)
         let invalidated = await manager.invalidateContradictedCommands(for: drift)
         #expect(invalidated == [onAction])
 
@@ -145,7 +145,7 @@ struct CommandCacheTests {
         holder.currentDate = holder.currentDate.addingTimeInterval(121)
 
         // The contradicting state finds nothing to invalidate (entry already expired).
-        let drift = EntityStorageItem(entityId: switchId, isDeviceOn: false)
+        let drift = EntityStorageItem(key: switchId, isDeviceOn: false)
         #expect(await manager.invalidateContradictedCommands(for: drift).isEmpty)
 
         // Dedup is gone (expired) → the command is a fresh miss again.

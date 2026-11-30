@@ -41,7 +41,7 @@ public struct HealthCheck: Automatable {
         self.resolver = resolver
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         guard case HomeEvent.time(_) = event else {
             return false
         }
@@ -49,12 +49,12 @@ public struct HealthCheck: Automatable {
         return true
     }
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         // The URL comes from the (authenticated) config upload. Without this check the server
         // would act as a request proxy into the container network (`http://db:3306/`,
         // `http://cloudflared:2000/metrics`, cloud metadata endpoints, ...).
         try await Self.validate(url, resolver: resolver)
-        let health = await hm.homeKitHealth()
+        let health = await homeManager.homeKitHealth()
         guard let request = Self.pingRequest(for: url, health: health) else {
             log.info("Skipping healthcheck ping: \(health)")
             return

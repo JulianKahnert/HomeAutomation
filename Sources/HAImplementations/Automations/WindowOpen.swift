@@ -20,17 +20,17 @@ public struct WindowOpen: Automatable {
         self.notificationWait = notificationWait
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         switch event {
-        case .change(let item):
-            return windowContact.contactSensorId == item.entityId
+        case .change(let reading):
+            return windowContact.contactSensorQuery.matches(reading)
         case .serverStarted:
             // Set the window up again from the current state, without waiting for the adapter to re-send it.
             do {
-                return try await windowContact.isContactOpen(with: hm)
+                return try await windowContact.isContactOpen(with: homeManager)
             } catch {
                 log.warning("Contact unreadable on server start, window not set up again",
-                            metadata: ["entityId": "\(windowContact.contactSensorId)", "error": "\(error)"])
+                            metadata: ["query": "\(windowContact.contactSensorQuery)", "error": "\(error)"])
                 return false
             }
         case .time, .sunrise, .sunset, .configDeployed:
@@ -38,8 +38,8 @@ public struct WindowOpen: Automatable {
         }
     }
 
-    public func execute(using hm: HomeManagable) async throws {
-        try await execute(using: hm, on: AutomationRunContext.event, now: Date(), sleep: { try await Task.sleep(for: $0) })
+    public func execute(using homeManager: HomeManagable) async throws {
+        try await execute(using: homeManager, on: AutomationRunContext.event, now: Date(), sleep: { try await Task.sleep(for: $0) })
     }
 
     /// Reports the open window's deadline and its überschritten state at the Fensterschließzeit, then repeats the
@@ -48,29 +48,29 @@ public struct WindowOpen: Automatable {
     /// - On a report (`event`) the window opened `now`. On a server start it has been open since the timestamp
     ///   of its contact's current state, so the Live Activity keeps its real opening time and the run waits
     ///   only for the rest of the Lüftungslimit.
-    func execute(using hm: HomeManagable, on event: HomeEvent?, now: Date, sleep: @Sendable (Duration) async throws -> Void) async throws {
+    func execute(using homeManager: HomeManagable, on event: HomeEvent?, now: Date, sleep: @Sendable (Duration) async throws -> Void) async throws {
         log.debug("Executing 'WindowOpen' automation")
-        let contact = try await hm.getCurrentEntity(with: windowContact.contactSensorId)
-        let isWindowOpen = try contact.isContactOpen.get(with: log)
+        let isWindowOpen = try await windowContact.isContactOpen(with: homeManager)
 
         // Clear window state when window closes early
         guard isWindowOpen else {
             log.debug("Skipping 'WindowOpen' automation, window is closed")
-            try await reportDeadline(.none, using: hm)
+            try await reportDeadline(.none, using: homeManager)
             return
         }
 
         // A window whose deadline is already stored keeps it: a replay of "open" (the adapter's resync after
         // a server start) must not restart its Lüftungslimit.
         let closeBy: Date
-        if let stored = await storedDeadline(using: hm)?.end {
+        if let stored = await storedDeadline(using: homeManager)?.end {
             closeBy = stored
         } else {
-            let opened = event == .serverStarted ? contact.timestamp : now
+            let openSince = await homeManager.getCurrentEntities(matching: windowContact.contactSensorQuery).filter { $0.isContactOpen == true }.map(\.timestamp).min()
+            let opened = event == .serverStarted ? (openSince ?? now) : now
             closeBy = opened.addingTimeInterval(notificationWait.timeInterval)
         }
 
-        try await reportDeadline(.running(until: closeBy), using: hm)
+        try await reportDeadline(.running(until: closeBy), using: homeManager)
 
         let remaining = closeBy.timeIntervalSince(now)
         if remaining > 0 {
@@ -80,10 +80,10 @@ public struct WindowOpen: Automatable {
 
         // The window projection shows the window überschritten and alerts the resident.
         log.debug("Fensterschließzeit reached, reporting the window überschritten")
-        try await reportDeadline(.overdue(since: closeBy), using: hm)
+        try await reportDeadline(.overdue(since: closeBy), using: homeManager)
 
         // After the wait it is the Fensterschließzeit, unless it had passed before the run began.
-        try await remindWhileOpen(closeBy: closeBy, now: max(now, closeBy), using: hm, sleep: sleep)
+        try await remindWhileOpen(closeBy: closeBy, now: max(now, closeBy), using: homeManager, sleep: sleep)
     }
 
     /// Repeats the alert "Fenster schließen" once per Lüftungslimit after the Fensterschließzeit, as long as the window
@@ -92,7 +92,7 @@ public struct WindowOpen: Automatable {
     /// The run that reports the window closed supersedes this one and so ends the reminders. The reminders keep the
     /// rhythm of the Fensterschließzeit, also when a server start or a replay of "open" starts the run again, so no
     /// restart sends an extra alert.
-    private func remindWhileOpen(closeBy: Date, now: Date, using hm: HomeManagable, sleep: @Sendable (Duration) async throws -> Void) async throws {
+    private func remindWhileOpen(closeBy: Date, now: Date, using homeManager: HomeManagable, sleep: @Sendable (Duration) async throws -> Void) async throws {
         let interval = notificationWait.timeInterval
         // A Lüftungslimit of zero has no rhythm to repeat in.
         guard interval > 0 else { return }
@@ -105,23 +105,23 @@ public struct WindowOpen: Automatable {
             log.debug("Waiting for the next reminder", metadata: ["remaining": "\(wait)"])
             try await sleep(.seconds(wait))
 
-            let contact = try await hm.getCurrentEntity(with: windowContact.contactSensorId)
-            guard try contact.isContactOpen.get(with: log) else {
+            guard try await windowContact.isContactOpen(with: homeManager) else {
                 log.debug("Window closed, no further reminder")
                 return
             }
             log.debug("Window still open, repeating the alert", metadata: ["reminder": "\(reminder)"])
-            guard try await WindowProjection.remind(of: deadlineId, using: hm) else { return }
+            guard let key = await deadlineKey(using: homeManager), try await WindowProjection.remind(of: key, using: homeManager) else { return }
 
             reminder = reminder.addingTimeInterval(interval)
             wait = interval
         }
     }
 
-    /// The server-owned entity that holds this window's deadline, one per window.
-    public var deadlineId: EntityId {
-        let id = windowContact.contactSensorId
-        return .serverOwned(name: "\(id.placeId)/\(id.name)", characteristic: .deadline)
+    /// The property that holds this window's deadline, one per window: a `.deadline` of the function of the contact (the
+    /// first that fits the query, in the order of the directory). `nil` while the directory has no such contact.
+    func deadlineKey(using homeManager: HomeManagable) async -> PropertyKey? {
+        guard let function = await homeManager.resolve(windowContact.contactSensorQuery).first?.function else { return nil }
+        return PropertyKey(function: function, type: .deadline)
     }
 
     /// Reports the deadline of this window unless it already holds it. An overdue deadline is never taken back
@@ -132,15 +132,20 @@ public struct WindowOpen: Automatable {
         let deadline = Deadline(text: deadline.text) ?? deadline
         // Decided where the state is set, so a report of another writer in between cannot be overwritten blindly.
         // (`report` itself leaves a value-identical replay alone.)
-        try await homeManager.report(deadlineId, value: .text(deadline.text), origin: .server, ifCurrent: { item in
+        guard let key = await deadlineKey(using: homeManager) else {
+            log.warning("The window contact is not in the directory, its deadline is not reported", metadata: ["query": "\(windowContact.contactSensorQuery)"])
+            return
+        }
+        try await homeManager.report(key, value: .text(deadline.text), origin: .server, ifCurrent: { item in
             if case .running(let until) = deadline { return item?.deadline != .overdue(since: until) }
             return true
         })
     }
 
     /// The deadline this window holds, `nil` when none is stored or it is `none`.
-    private func storedDeadline(using hm: HomeManagable) async -> Deadline? {
-        let deadline = try? await hm.getCurrentEntity(with: deadlineId).deadline
+    private func storedDeadline(using homeManager: HomeManagable) async -> Deadline? {
+        guard let key = await deadlineKey(using: homeManager) else { return nil }
+        let deadline = await homeManager.currentEntity(with: key)?.deadline
         return deadline?.end == nil ? nil : deadline
     }
 }

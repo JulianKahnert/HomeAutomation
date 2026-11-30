@@ -8,10 +8,12 @@
 import Foundation
 
 public enum HomeEvent: Codable, Sendable {
-    case change(entity: EntityStorageItem)
+    /// A property reported a value; the reading carries the place the device stood at when it reported.
+    case change(Reading)
     case time(date: Date)
-    case sunrise
-    case sunset
+    /// The sun rose at this home (glossary: Sonnenereignis); an automation of another home does not react.
+    case sunrise(HomeName)
+    case sunset(HomeName)
     /// The server process started. Fires once per start, before the adapter has connected.
     case serverStarted
     /// A configuration was deployed through `POST /config`. Fires once per deploy, after it is stored.
@@ -21,15 +23,15 @@ public enum HomeEvent: Codable, Sendable {
 extension HomeEvent: CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
-        case .change(let entityId):
-            return "change(\(entityId))"
+        case .change(let reading):
+            return "change(\(reading))"
         case .time(date: let date):
             // in the "time" we do not use seconds/milliseconds because we use this for Equatable check
             return "time(\(date.formatted(date: .numeric, time: .shortened)))"
-        case .sunrise:
-            return "sunrise"
-        case .sunset:
-            return "sunset"
+        case .sunrise(let home):
+            return "sunrise(\(home))"
+        case .sunset(let home):
+            return "sunset(\(home))"
         case .serverStarted:
             return "serverStarted"
         case .configDeployed:

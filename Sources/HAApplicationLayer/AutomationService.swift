@@ -61,26 +61,26 @@ public actor AutomationService {
 
     /// Stores the current automations. The snapshot is taken and the tail is set in the same synchronous section,
     /// so the saves leave in the order the changes were made, however the callers' tasks are scheduled.
-    private func startSave(location: Location? = nil) -> Task<Void, any Error> {
+    private func startSave(homes: [HomeLocation]? = nil) -> Task<Void, any Error> {
         let snapshot = automations
         let previous = saveTail
         let task = Task { [repository] in
             _ = await previous?.result
-            try await repository.save(snapshot, location: location)
+            try await repository.save(snapshot, homes: homes)
         }
         saveTail = task
         return task
     }
 
-    /// Replaces the deployed automations and stores them, with the config's location in the same snapshot.
+    /// Replaces the deployed automations and stores them, with the locations of the config's homes in the same snapshot.
     /// An automation that was deployed before keeps its active state.
-    public func deploy(_ newAutomations: [any Automatable], location: Location? = nil) async throws {
-        try await startDeploy(newAutomations, location: location).value
+    public func deploy(_ newAutomations: [any Automatable], homes: [HomeLocation]? = nil) async throws {
+        try await startDeploy(newAutomations, homes: homes).value
     }
 
-    /// Like ``deploy(_:location:)``, but returns as soon as the automations are swapped in memory. The returned task
+    /// Like ``deploy(_:homes:)``, but returns as soon as the automations are swapped in memory. The returned task
     /// ends with the save; the saves of earlier changes go first. The event loop uses it so that a slow database never holds it.
-    public func startDeploy(_ newAutomations: [any Automatable], location: Location? = nil) -> Task<Void, any Error> {
+    public func startDeploy(_ newAutomations: [any Automatable], homes: [HomeLocation]? = nil) -> Task<Void, any Error> {
         let previous = automations
         automations = Self.adding(builtIns, to: newAutomations).map { automation in
             var automation = automation
@@ -89,7 +89,7 @@ public actor AutomationService {
             }
             return automation
         }
-        return startSave(location: location)
+        return startSave(homes: homes)
     }
 
     /// Names identify lanes, runs and the journal, so a stored config with duplicates runs only the first of each name.
@@ -127,9 +127,9 @@ public actor AutomationService {
         return startSave()
     }
 
-    /// Stores the current automations (and the location, when given) and waits for it.
-    public func save(location: Location? = nil) async throws {
-        try await startSave(location: location).value
+    /// Stores the current automations and waits for it.
+    public func save() async throws {
+        try await startSave().value
     }
 
     /// Hands the event to the lane of every active automation and returns without waiting for any `shouldTrigger`.
@@ -171,7 +171,7 @@ public actor AutomationService {
         lanes[automation.name] = lane
         if automation.lanePolicy != .runEach, case .change(let item) = event {
             lane.pending.removeAll { entry in
-                if case .change(let waiting) = entry.event { return waiting.entityId == item.entityId }
+                if case .change(let waiting) = entry.event { return waiting.key == item.key }
                 return false
             }
         }

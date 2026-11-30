@@ -5,7 +5,7 @@
 
 import Foundation
 
-/// The typed view of the one generic value. Nothing here is stored: every accessor reads ``EntityStorageItem/entityId``
+/// The typed view of the one generic value. Nothing here is stored: every accessor reads ``EntityStorageItem/key``
 /// and ``EntityStorageItem/value`` and answers `nil` when the item carries another kind. A new value kind needs
 /// no accessor; automations that want one for it add a line here.
 public extension EntityStorageItem {
@@ -17,6 +17,8 @@ public extension EntityStorageItem {
 
     /// Device power state (true if on, false if off)
     var isDeviceOn: Bool? { bool(.switcher) }
+    /// Whether the fireplace of a room burns.
+    var isFireplaceOn: Bool? { bool(.fireplaceState) }
 
     /// Light brightness level (0-100)
     var brightness: Int? { int(.brightness) }
@@ -78,7 +80,7 @@ public extension EntityStorageItem {
 
     /// The deadline of a window, a server-owned state
     var deadline: Deadline? {
-        guard case .text(let text)? = value(ifType: .deadline) else { return nil }
+        guard case .text(let text)? = value(ifType: .deadline) ?? value(ifType: .fireplaceQuestion) else { return nil }
         return Deadline(text: text)
     }
 }
@@ -86,7 +88,7 @@ public extension EntityStorageItem {
 private extension EntityStorageItem {
     /// The value when the entity of the item has the characteristic type `type`, `nil` otherwise.
     func value(ifType type: CharacteristicsType) -> Value? {
-        entityId.characteristicType == type ? value : nil
+        key.type == type ? value : nil
     }
 
     func bool(_ type: CharacteristicsType) -> Bool? {
@@ -108,11 +110,12 @@ private extension EntityStorageItem {
 /// carries one value, so a caller passes one.
 public extension EntityStorageItem {
     init(
-        entityId: EntityId,
+        key: PropertyKey,
         timestamp: Date = Date(),
         motionDetected: Bool? = nil,
         illuminance: Measurement<UnitIlluminance>? = nil,
         isDeviceOn: Bool? = nil,
+        isFireplaceOn: Bool? = nil,
         brightness: Int? = nil,
         colorTemperature: Float? = nil,
         color: RGB? = nil,
@@ -139,6 +142,7 @@ public extension EntityStorageItem {
             (.motionSensor, motionDetected.map { .bool($0) }),
             (.lightSensor, illuminance.map { .number($0.converted(to: .lux).value) }),
             (.switcher, isDeviceOn.map { .bool($0) }),
+            (.fireplaceState, isFireplaceOn.map { .bool($0) }),
             (.brightness, brightness.map { .number(Double($0)) }),
             (.colorTemperature, colorTemperature.map { .number(Double($0)) }),
             (.color, color.map { .text("\($0.red) \($0.green) \($0.blue)") }),
@@ -157,13 +161,13 @@ public extension EntityStorageItem {
             (.valvePosition, valvePositionPercent.map { .number(Double($0)) }),
             (.temperatureCalibration, temperatureCalibrationInC.map { .number($0) }),
             (.energyPrice, energyPriceInEURPerKWh.map { .number($0) }),
-            (.deadline, deadline.map { .text($0.text) })
+            (key.type == .fireplaceQuestion ? .fireplaceQuestion : .deadline, deadline.map { .text($0.text) })
         ]
         // A caller passes the one value of the entity's kind; a value of another kind is a mistake of the test that wrote it.
-        assert(candidates.filter { $0.1 != nil }.allSatisfy { $0.0 == entityId.characteristicType } && candidates.count { $0.1 != nil } <= 1,
-               "EntityStorageItem(entityId:…) takes one value, of the kind \(entityId.characteristicType)")
+        assert(candidates.filter { $0.1 != nil }.allSatisfy { $0.0 == key.type } && candidates.count { $0.1 != nil } <= 1,
+               "EntityStorageItem(key:…) takes one value, of the kind \(key.type)")
         // Only the value of the entity's own kind counts: the kind of an item is the characteristic type of its entity.
-        let first = candidates.first { $0.0 == entityId.characteristicType && $0.1 != nil }
-        self.init(entityId: entityId, timestamp: timestamp, uncheckedValue: first?.1, origin: origin, lastReport: lastReport)
+        let first = candidates.first { $0.0 == key.type && $0.1 != nil }
+        self.init(key: key, timestamp: timestamp, uncheckedValue: first?.1, origin: origin, lastReport: lastReport)
     }
 }

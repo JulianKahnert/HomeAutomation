@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import HAHomeKitModels
 import HAModels
 import Logging
 import Vapor
@@ -52,12 +53,38 @@ struct HomekitInventorySync: Sendable {
     /// refreshes, so they never overlap; triggers that arrive while one runs collapse into one more (an adapter that
     /// keeps reconnecting queues at most one). The first handshake after the server's start is the start-up fetch:
     /// the adapter is never connected before the server listens.
-    func run(handshakes: AsyncStream<Void>, interval: Duration = Self.refreshInterval) async {
+    ///
+    /// `changes` is the adapter's report that HomeKit changed rooms, accessories or names: it asks for a refresh after
+    /// `settle`, so a burst of callbacks (and the inventory HomeKit has to settle on) is one pull.
+    func run(handshakes: AsyncStream<Void>,
+             changes: AsyncStream<Void>? = nil,
+             settle: Duration = .seconds(2),
+             interval: Duration = Self.refreshInterval) async {
         let (triggers, trigger) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await _ in handshakes {
                     trigger.yield()
+                }
+            }
+            if let changes {
+                group.addTask {
+                    for await _ in changes {
+                        do {
+                            try await Task.sleep(for: settle)
+                        } catch {
+                            return
+                        }
+                        trigger.yield()
+                    }
+                    // A finished stream must not end the others: wait for the cancellation.
+                    while !Task.isCancelled {
+                        do {
+                            try await Task.sleep(for: interval)
+                        } catch {
+                            return
+                        }
+                    }
                 }
             }
             group.addTask {

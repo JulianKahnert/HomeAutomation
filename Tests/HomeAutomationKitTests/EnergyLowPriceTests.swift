@@ -11,10 +11,16 @@ import Testing
 @HomeManagerActor
 struct EnergyLowPriceTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private let lamp = EntityId(placeId: "p", name: "lamp", characteristicsName: nil, characteristic: .switcher)
+    private let lamp = FunctionQuery(home: "h", room: "p", kind: .switcher, device: "lamp")
     private let homeManager = MockHomeAdapter()
+    /// The electricity price of the home of the lamp.
+    private let priceKey = PropertyKey(home: TestIDs.shared.homeID("h"), type: .energyPrice)
+
+    init() {
+        homeManager.register(lamp)
+    }
     private var automation: EnergyLowPrice {
-        EnergyLowPrice("Low price", switches: [SwitchDevice(switchId: lamp, brightnessId: nil, colorTemperatureId: nil, rgbId: nil)], thresholdInEUR: nil)
+        EnergyLowPrice("Low price", switches: [SwitchDevice(switchQuery: lamp, brightnessQuery: nil, colorTemperatureQuery: nil, rgbQuery: nil)], thresholdInEUR: nil)
     }
 
     private func slot(_ startOffset: TimeInterval, price: Double) -> TibberService.TodayPrice {
@@ -27,19 +33,19 @@ struct EnergyLowPriceTests {
 
         // 0.10 € is the current price but this slot is not among the cheapest ones Tibber ranked
         await automation.apply(cheapestSlots: cheapest, currentPrice: 0.10, now: now, using: homeManager)
-        #expect(homeManager.performedActions.map(\.action) == [.turnOff(lamp)])
+        #expect(homeManager.performedActions.map(\.action) == [.turnOff(lamp.testKey)])
 
         await automation.apply(cheapestSlots: cheapest + [slot(-1_800, price: 0.10)], currentPrice: 0.10, now: now, using: homeManager)
-        #expect(homeManager.performedActions.last?.action == .turnOn(lamp))
+        #expect(homeManager.performedActions.last?.action == .turnOn(lamp.testKey))
     }
 
     @Test("a threshold removes the slots above it")
     func thresholdFiltersSlots() async {
-        let capped = EnergyLowPrice("Low price", switches: [SwitchDevice(switchId: lamp, brightnessId: nil, colorTemperatureId: nil, rgbId: nil)], thresholdInEUR: 0.05)
+        let capped = EnergyLowPrice("Low price", switches: [SwitchDevice(switchQuery: lamp, brightnessQuery: nil, colorTemperatureQuery: nil, rgbQuery: nil)], thresholdInEUR: 0.05)
 
         await capped.apply(cheapestSlots: [slot(-1_800, price: 0.10)], currentPrice: 0.10, now: now, using: homeManager)
 
-        #expect(homeManager.performedActions.map(\.action) == [.turnOff(lamp)])
+        #expect(homeManager.performedActions.map(\.action) == [.turnOff(lamp.testKey)])
     }
 
     @Test("without a known current price the switches stay as they are")
@@ -50,20 +56,20 @@ struct EnergyLowPriceTests {
 
     @Test("a price known as state but never reported in this process is not current")
     func priceFromBeforeTheRestartIsNotCurrent() async throws {
-        try await homeManager.report(.electricityPrice, value: .number(0.2), origin: .job("EnergyPriceJob"))
-        homeManager.lastReports[.electricityPrice] = nil
+        try await homeManager.report(priceKey, value: .number(0.2), origin: .job("EnergyPriceJob"))
+        homeManager.lastReports[priceKey] = nil
 
         #expect(await automation.currentPrice(using: homeManager, now: now) == nil)
     }
 
     @Test("a price report older than the price job's cadence allows is not current, a fresh one is")
     func stalePriceIsNotCurrent() async throws {
-        try await homeManager.report(.electricityPrice, value: .number(0.2), origin: .job("EnergyPriceJob"))
+        try await homeManager.report(priceKey, value: .number(0.2), origin: .job("EnergyPriceJob"))
 
-        homeManager.lastReports[.electricityPrice] = now.addingTimeInterval(-EnergyLowPrice.maximumPriceAge - 1)
+        homeManager.lastReports[priceKey] = now.addingTimeInterval(-EnergyLowPrice.maximumPriceAge - 1)
         #expect(await automation.currentPrice(using: homeManager, now: now) == nil)
 
-        homeManager.lastReports[.electricityPrice] = now.addingTimeInterval(-60)
+        homeManager.lastReports[priceKey] = now.addingTimeInterval(-60)
         #expect(await automation.currentPrice(using: homeManager, now: now) == 0.2)
     }
 }

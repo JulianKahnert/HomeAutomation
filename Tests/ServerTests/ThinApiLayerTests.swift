@@ -16,8 +16,10 @@ final class ThinApiLayerTests: XCTestCase {
     var app: Application!
     private let token = "thin-api-test-token"
     private let opened = Date(timeIntervalSince1970: 1_800_000_000)
-    private let room = RoomHeating("Bad", placeId: "Bad - OG",
-                                   radiators: [Radiator(query: .init(placeId: "Bad - OG", name: "Thermo"))],
+    private let room = RoomHeating("Bad",
+                                   home: "Zuhause",
+                                   room: "Bad - OG",
+                                   radiators: [Radiator(query: .init(home: "Zuhause", room: "Bad - OG", device: "Thermo"))],
                                    configuration: HeatingConfiguration(standardPlan: HeatingPlan([])))
 
     /// Neither a `HomeManager` nor an `AutomationService` is set: touching one would crash the test.
@@ -27,22 +29,26 @@ final class ThinApiLayerTests: XCTestCase {
         app.authToken = token
         app.authDisabled = false
         app.starActorSystem = StarActorSystem(name: "thin-api-tests")
-        let window = EntityId.serverOwned(name: "Bad - OG/Fenster", characteristic: .deadline)
+        let windowQuery = FunctionQuery(home: testHome, room: "Bad - OG", kind: .deadline, device: "Fenster")
+        let window = windowQuery.testKey
         let end = opened.addingTimeInterval(900)
         let storage = MemoryStorage(seed: [
-            EntityStorageItem(entityId: window, timestamp: opened, deadline: .running(until: end), origin: .server),
-            EntityStorageItem(entityId: .outdoorTemperature, timestamp: opened, temperatureInC: .init(value: 4, unit: .celsius), origin: .server),
-            EntityStorageItem(entityId: Fireplace.stateId, timestamp: opened, isDeviceOn: true, origin: .app)
+            EntityStorageItem(key: window, timestamp: opened, deadline: .running(until: end), origin: .server),
+            EntityStorageItem(key: testOutdoorTemperatureKey, timestamp: opened, temperatureInC: .init(value: 4, unit: .celsius), origin: .server),
+            EntityStorageItem(key: PropertyKey(room: .test("Wohnzimmer"), type: .fireplaceState), timestamp: opened, isFireplaceOn: true, origin: .app)
         ])
         app.storageReader = storage
-        let running = AutomationRun(automationName: room.name, startedAt: opened, trigger: .init(kind: .time, entityId: nil, summary: "tick"), outcome: .running)
+        app.functionDirectory = StaticFunctionDirectory([FunctionEntry(key: window, place: windowQuery.testPlace)],
+                                                        levels: testLevels(rooms: [(testHome, "Bad - OG"), (testHome, "Wohnzimmer")]))
+        let running = AutomationRun(automationName: room.name, startedAt: opened, trigger: .init(kind: .time, key: nil, summary: "tick"), outcome: .running)
         let journal = InMemoryJournalStore()
         try await journal.add(running)
         app.journalReader = journal
         var inactive = DatabaseCleanup()
         inactive.isActive = false
-        app.configReader = StoredConfig(config: ConfigDTO(location: Location(latitude: 52.52, longitude: 13.405),
-                                                          automations: [AnyAutomation.create(from: room), AnyAutomation.create(from: inactive)]))
+        app.configReader = StoredConfig(config: ConfigDTO(homes: [HomeLocation(home: testHome, location: Location(latitude: 52.52, longitude: 13.405))],
+                                                                       automations: [AnyAutomation.create(from: room), AnyAutomation.create(from: inactive),
+                                                                       AnyAutomation.create(from: FireplaceTimeout(room: FireplaceRoom(home: testHome, room: "Wohnzimmer")))]))
         try routes(app)
     }
 
@@ -54,7 +60,9 @@ final class ThinApiLayerTests: XCTestCase {
     private func get(_ path: String) async throws -> (HTTPStatus, Data) {
         var status: HTTPStatus = .internalServerError
         var body = Data()
-        try await app.test(.GET, path, beforeRequest: { req in
+        try await app.test(.GET,
+                           path,
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer \(token)")
         }, afterResponse: { res async in
             status = res.status
@@ -65,14 +73,15 @@ final class ThinApiLayerTests: XCTestCase {
 
     private func json(_ path: String) async throws -> Any {
         let (status, body) = try await get(path)
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         return try JSONSerialization.jsonObject(with: body)
     }
 
     func testConfigIsTheStoredOne() async throws {
         let config = try await json("/config") as? [String: Any]
-        XCTAssertEqual((config?["automations"] as? [Any])?.count, 2)
-        XCTAssertEqual((config?["location"] as? [String: Any])?["latitude"] as? Double, 52.52)
+        XCTAssertEqual((config?["automations"] as? [Any])?.count, 3)
+        let homes = config?["homes"] as? [[String: Any]]
+        XCTAssertEqual((homes?.first?["location"] as? [String: Any])?["latitude"] as? Double, 52.52)
     }
 
     func testAutomationsComeFromTheStoredConfigAndTheJournal() async throws {
@@ -104,8 +113,9 @@ final class ThinApiLayerTests: XCTestCase {
     }
 
     func testFireplaceIsDerivedFromTheStoredEntity() async throws {
-        let fireplaceJson = try await json("/heating/fireplace")
-        let fireplace = try XCTUnwrap(fireplaceJson as? [String: Any])
+        let fireplacesJson = try await json("/heating/fireplaces")
+        let fireplace = try XCTUnwrap((fireplacesJson as? [[String: Any]])?.first)
+        XCTAssertEqual(fireplace["roomId"] as? String, RoomID.test("Wohnzimmer").raw.uuidString)
         XCTAssertEqual(fireplace["isOn"] as? Bool, true)
         XCTAssertNotNil(fireplace["since"])
     }
@@ -114,18 +124,16 @@ final class ThinApiLayerTests: XCTestCase {
         let overviewJson = try await json("/heating/overview")
         let overview = try XCTUnwrap(overviewJson as? [String: Any])
         XCTAssertEqual((overview["rooms"] as? [[String: Any]])?.count, 1)
-        let detailJson = try await json("/heating/rooms/Bad%20-%20OG?range=24h")
+        let roomId = RoomID.test("Bad - OG").raw.uuidString
+        let detailJson = try await json("/heating/rooms/\(roomId)?range=24h")
         let detail = try XCTUnwrap(detailJson as? [String: Any])
-        XCTAssertEqual(detail["placeId"] as? String, "Bad - OG")
+        XCTAssertEqual(detail["roomId"] as? String, roomId)
     }
 
     func testHistoryAnswersFromStorage() async throws {
-        let historyJson = try await json("/entities/history?placeId=server&name=fireplace&characteristicType=switcher")
+        let historyJson = try await json("/entities/history?level=room&id=\(RoomID.test("Wohnzimmer").raw.uuidString)&characteristicType=fireplaceState")
         let history = try XCTUnwrap(historyJson as? [String: Any])
         XCTAssertEqual((history["items"] as? [Any])?.count, 1)
-        let roomsJson = try await json("/entities/history/room?placeId=server")
-        let rooms = try XCTUnwrap(roomsJson as? [[String: Any]])
-        XCTAssertEqual(rooms.count, 3)
     }
 
     // MARK: - boundary

@@ -9,11 +9,11 @@ import Foundation
 import HAModels
 
 public final class LightBulbColored: SwitchDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query, skipColorTemperature: Bool = false) {
-        self.init(switchId: EntityId(query: query, characteristic: .switcher),
-                  brightnessId: EntityId(query: query, characteristic: .brightness),
-                  colorTemperatureId: EntityId(query: query, characteristic: .colorTemperature),
-                  rgbId: EntityId(query: query, characteristic: .color),
+    public convenience init(query: DeviceQuery, skipColorTemperature: Bool = false) {
+        self.init(switchQuery: FunctionQuery(query, kind: .switcher),
+                  brightnessQuery: FunctionQuery(query, kind: .brightness),
+                  colorTemperatureQuery: FunctionQuery(query, kind: .colorTemperature),
+                  rgbQuery: FunctionQuery(query, kind: .color),
                   skipColorTemperature: skipColorTemperature)
     }
 }

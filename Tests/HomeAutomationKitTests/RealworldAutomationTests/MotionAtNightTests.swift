@@ -10,9 +10,9 @@
 // struct MotionAtNightTests {
 //    let noMotionWait: Duration = .milliseconds(200)
 //    let dimWait: Duration = .milliseconds(50)
-//    let deviceEveMotion = EveMotion(query: .init(placeId: "room1", name: "motion1"))
-//    let deviceLightBulb = LightBulbWhite(query: .init(placeId: "room1", name: "lightbulb1"))
-//    let deviceWindowContact = WindowContactSensor(query: .init(placeId: "room1", name: "contact1"))
+//    let deviceEveMotion = EveMotion(query: .init(room: "room1", device: "motion1"))
+//    let deviceLightBulb = LightBulbWhite(query: .init(room: "room1", device: "lightbulb1"))
+//    let deviceWindowContact = WindowContactSensor(query: .init(room: "room1", device: "contact1"))
 //    let automation: MotionAtNight
 //    init() {
 //        automation = MotionAtNight("motion-at-night",
@@ -34,7 +34,7 @@
 //        // run
 //        let mockHomeAdapter = MockHomeAdapter()
 //        mockHomeAdapter.storageItems = [
-//            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+//            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 //                              timestamp: Date(),
 //                              motionDetected: false,
 //                              illuminance: nil,
@@ -43,7 +43,7 @@
 //                              isDoorLocked: nil,
 //                              stateOfCharge: nil,
 //                              isHeaterActive: nil),
-//            EntityStorageItem(entityId: deviceEveMotion.lightSensorId!,
+//            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey!,
 //                              timestamp: Date(),
 //                              motionDetected: nil,
 //                              illuminance: .init(value: 5, unit: .lux),
@@ -52,7 +52,7 @@
 //                              isDoorLocked: nil,
 //                              stateOfCharge: nil,
 //                              isHeaterActive: nil),
-//            EntityStorageItem(entityId: deviceLightBulb.switchId,
+//            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 //                              timestamp: Date(),
 //                              motionDetected: nil,
 //                              illuminance: nil,
@@ -75,7 +75,7 @@
 //        }
 //
 //        // trigger motion
-//        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+//        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 //                                                                         timestamp: Date(),
 //                                                                         motionDetected: false,
 //                                                                         illuminance: nil,
@@ -99,7 +99,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -108,7 +108,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 5, unit: .lux),
@@ -117,7 +117,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -133,7 +133,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -158,7 +158,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -167,7 +167,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 5, unit: .lux),
@@ -176,7 +176,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -192,7 +192,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -216,7 +216,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -225,7 +225,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 500, unit: .lux),
@@ -234,7 +234,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -250,7 +250,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -274,7 +274,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -283,7 +283,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 5, unit: .lux),
@@ -292,7 +292,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -308,7 +308,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -318,7 +318,7 @@
 ////                                                                         stateOfCharge: nil,
 ////                                                                         isHeaterActive: nil))
 ////        try await Task.sleep(for: noMotionWait - .milliseconds(30))
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -342,7 +342,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -351,7 +351,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 5, unit: .lux),
@@ -360,7 +360,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -376,7 +376,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -386,7 +386,7 @@
 ////                                                                         stateOfCharge: nil,
 ////                                                                         isHeaterActive: nil))
 ////        try await Task.sleep(for: noMotionWait / 2)
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: nil,
 ////                                                                         illuminance: .init(value: 500, unit: .lux),
@@ -420,7 +420,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -429,7 +429,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 5, unit: .lux),
@@ -438,7 +438,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -447,7 +447,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceWindowContact.contactSensorId,
+////            EntityStorageItem(key: deviceWindowContact.contactSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -463,7 +463,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,
@@ -497,7 +497,7 @@
 ////        // run
 ////        let mockHomeAdapter = MockHomeAdapter(with: config)
 ////        mockHomeAdapter.storageItems = [
-////            EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////            EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: false,
 ////                              illuminance: nil,
@@ -506,7 +506,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceEveMotion.lightSensorId,
+////            EntityStorageItem(key: deviceEveMotion.lightSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: .init(value: 5, unit: .lux),
@@ -515,7 +515,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceLightBulb.switchId,
+////            EntityStorageItem(key: deviceLightBulb.switchQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -524,7 +524,7 @@
 ////                              isDoorLocked: nil,
 ////                              stateOfCharge: nil,
 ////                              isHeaterActive: nil),
-////            EntityStorageItem(entityId: deviceWindowContact.contactSensorId,
+////            EntityStorageItem(key: deviceWindowContact.contactSensorQuery.testKey,
 ////                              timestamp: Date(),
 ////                              motionDetected: nil,
 ////                              illuminance: nil,
@@ -540,7 +540,7 @@
 ////        }
 ////
 ////        // trigger motion
-////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(entityId: deviceEveMotion.motionSensorId,
+////        mockHomeAdapter.entityStreamContinuation.yield(EntityStorageItem(key: deviceEveMotion.motionSensorQuery.testKey,
 ////                                                                         timestamp: Date(),
 ////                                                                         motionDetected: true,
 ////                                                                         illuminance: nil,

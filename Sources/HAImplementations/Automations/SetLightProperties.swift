@@ -51,11 +51,11 @@ public struct SetLightProperties: Automatable {
         self.delayBetweenProperties = delayBetweenProperties
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         return triggerTime.isEqual(event)
     }
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         log.debug("Setting light properties for \(lights.count) lights")
 
         // Apply RGB color if specified
@@ -64,7 +64,7 @@ public struct SetLightProperties: Automatable {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for light in lights {
                     group.addTask {
-                        await light.setColor(to: color, with: hm)
+                        await light.setColor(to: color, with: homeManager)
                     }
                 }
                 try await group.waitForAll()
@@ -80,7 +80,7 @@ public struct SetLightProperties: Automatable {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for light in lights {
                     group.addTask {
-                        await light.setColorTemperature(to: Float(colorTemperature), with: hm)
+                        await light.setColorTemperature(to: Float(colorTemperature), with: homeManager)
                     }
                 }
                 try await group.waitForAll()
@@ -96,7 +96,7 @@ public struct SetLightProperties: Automatable {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for light in lights {
                     group.addTask {
-                        await light.setBrightness(to: Float(brightness), with: hm)
+                        await light.setBrightness(to: Float(brightness), with: homeManager)
                     }
                 }
                 try await group.waitForAll()

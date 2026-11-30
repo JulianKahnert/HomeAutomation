@@ -44,7 +44,9 @@ final class ConfigRoutesTests: XCTestCase {
     private func post(_ path: String, body: String? = nil) async throws -> HTTPStatus {
         var status: HTTPStatus = .internalServerError
         let token = token
-        try await app.test(.POST, path, beforeRequest: { req in
+        try await app.test(.POST,
+                           path,
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer \(token)")
             if let body {
                 req.headers.contentType = .json
@@ -58,7 +60,7 @@ final class ConfigRoutesTests: XCTestCase {
 
     func testTogglingWhileTheStoredConfigIsIncompleteAnswersConflictAndKeepsTheState() async throws {
         let persisted = Counter()
-        let service = HomeAutomationConfigService(location: oldLocation, readReport: .unreadable, persist: { _ in await persisted.increment() })
+        let service = HomeAutomationConfigService(readReport: .unreadable, persist: { _ in await persisted.increment() })
         try await start(configService: service, automations: [MaintenanceAutomation("Nightly", at: Time(hour: 3, minute: 0))])
 
         let status = try await post("/config/automations/Nightly/deactivate")
@@ -71,7 +73,7 @@ final class ConfigRoutesTests: XCTestCase {
     }
 
     func testTogglingWithACompleteConfigStillWorks() async throws {
-        let service = HomeAutomationConfigService(location: oldLocation, persist: { _ in })
+        let service = HomeAutomationConfigService(persist: { _ in })
         try await start(configService: service, automations: [MaintenanceAutomation("Nightly", at: Time(hour: 3, minute: 0))])
 
         let status = try await post("/config/automations/Nightly/deactivate")
@@ -82,16 +84,16 @@ final class ConfigRoutesTests: XCTestCase {
     }
 
     func testADeployThroughTheRouteChangesTheLocationWithoutRestart() async throws {
-        let service = HomeAutomationConfigService(location: oldLocation, persist: { _ in })
+        let service = HomeAutomationConfigService(homes: [HomeLocation(home: "Zuhause", location: oldLocation)], persist: { _ in })
         try await start(configService: service)
-        let before = await app.homeManager.getLocation()
+        let before = await app.homeManager.getLocation(of: "Zuhause")
         XCTAssertEqual(before, oldLocation)
 
-        let body = try String(decoding: JSONEncoder().encode(ConfigDTO(location: newLocation, automations: [])), as: UTF8.self)
+        let body = try utf8Text(JSONEncoder().encode(ConfigDTO(homes: [HomeLocation(home: "Zuhause", location: newLocation)], automations: [])))
         let status = try await post("/config?skipValidation=true", body: body)
 
         XCTAssertEqual(status, .ok)
-        let after = await app.homeManager.getLocation()
+        let after = await app.homeManager.getLocation(of: "Zuhause")
         XCTAssertEqual(after, newLocation)
     }
 }

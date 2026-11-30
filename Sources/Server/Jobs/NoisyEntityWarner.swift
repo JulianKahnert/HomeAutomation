@@ -25,7 +25,7 @@ actor NoisyEntityWarner: Log {
         let day = Duration.days(1).timeInterval
         let noisy = try await entities.entitiesWithRowCount(above: StoragePolicy.noisyEntityRowsPerDay, since: now.addingTimeInterval(-day))
         for entity in noisy {
-            let key = "\(entity.placeId)|\(entity.serviceName)|\(entity.characteristicType)"
+            let key = "\(entity.level)|\(entity.ownerId.uuidString)|\(entity.characteristicType)"
             if let last = lastWarning[key], now.timeIntervalSince(last) < day {
                 continue
             }
@@ -33,8 +33,8 @@ actor NoisyEntityWarner: Log {
             log.warning("Noisy entity \(key): \(entity.rows) rows in 24 h")
             do {
                 try await notificationSender.sendNotification(
-                    title: "Noisy sensor: \(entity.serviceName)",
-                    message: "\(entity.placeId) / \(entity.serviceName) (\(entity.characteristicType)) stored \(entity.rows) rows in 24 h, "
+                    title: "Noisy sensor: \(entity.characteristicType)",
+                    message: "\(entity.level) \(entity.ownerId.uuidString) (\(entity.characteristicType)) stored \(entity.rows) rows in 24 h, "
                         + "more than \(StoragePolicy.noisyEntityRowsPerDay). Consider a write dead band in the value descriptor.",
                     id: "storage-noise-\(key)"
                 )

@@ -4,7 +4,6 @@
 //
 //  Created by Julian Kahnert on 03.08.24.
 //
-// swiftlint:disable force_unwrapping
 
 import Foundation
 
@@ -13,15 +12,24 @@ public extension Date {
         var calendar = Calendar.current
         calendar.timeZone = timeZone
         let components = calendar.dateComponents([.hour, .minute, .second], from: self)
-        let totalSeconds = Double(components.hour! * 3600 + components.minute! * 60 + components.second!)
+        guard let hour = components.hour, let minute = components.minute, let second = components.second else {
+            preconditionFailure("No time of day in \(components)")
+        }
+        let totalSeconds = Double(hour * 3600 + minute * 60 + second)
         return totalSeconds / 86400
     }
 
     func tomorrow() -> Date {
-        return Calendar.current.date(byAdding: DateComponents(day: 1), to: self)!
+        guard let date = Calendar.current.date(byAdding: DateComponents(day: 1), to: self) else {
+            preconditionFailure("No day after \(self)")
+        }
+        return date
     }
 
     func fourDaysAgo() -> Date {
-        return Calendar.current.date(byAdding: DateComponents(day: -4), to: self)!
+        guard let date = Calendar.current.date(byAdding: DateComponents(day: -4), to: self) else {
+            preconditionFailure("No day four days before \(self)")
+        }
+        return date
     }
 }

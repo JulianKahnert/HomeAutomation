@@ -24,6 +24,8 @@ import Testing
 @MainActor
 @Suite("Heating fireplace snapshots", .serialized)
 struct HeatingFireplaceSnapshotTests {
+    init() { SnapshotLanguage.pinEnglish() }
+
     private enum Device: String, CaseIterable {
         case iPhone, mac
         var layout: HeatingLayout { self == .iPhone ? .compact : .regular }
@@ -68,7 +70,7 @@ struct HeatingFireplaceSnapshotTests {
                 .background(Color(white: scheme == .dark ? 0.08 : 0.96))
                 .environment(\.colorScheme, scheme)
                 .environment(\.locale, Locale(identifier: "en_US"))
-                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
                 let view = NSHostingView(rootView: content)
                 view.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 assertSnapshot(of: view, as: .image(size: device.size, scale: 2), named: "\(device.rawValue)-\(scheme == .dark ? "dark" : "light")", testName: test)

@@ -39,6 +39,33 @@ struct FireplaceToolbarButton: View {
     }
 }
 
+/// The toolbar of the fireplaces: nothing without one, the flame of the one fireplace, a menu with one entry per
+/// fireplace when the configuration names several.
+struct FireplaceToolbar: View {
+    let fireplaces: [FireplaceInfo]
+    let toggle: (FireplaceInfo) -> Void
+
+    var body: some View {
+        switch fireplaces.count {
+        case 0:
+            EmptyView()
+        case 1:
+            FireplaceToolbarButton(isOn: fireplaces[0].state.isOn) { toggle(fireplaces[0]) }
+        default:
+            Menu {
+                ForEach(fireplaces) { fireplace in
+                    Button { toggle(fireplace) } label: {
+                        Label(fireplace.roomName, systemImage: fireplace.state.isOn ? "flame.fill" : "flame")
+                    }
+                }
+            } label: {
+                Label(String(localized: "Fireplace", bundle: .module), systemImage: fireplaces.contains { $0.state.isOn } ? "flame.fill" : "flame")
+                    .foregroundStyle(fireplaces.contains { $0.state.isOn } ? Color.orange : Color.primary)
+            }
+        }
+    }
+}
+
 extension View {
     /// The line under the navigation title; where the system has no subtitle (iOS before 26) it is left out.
     @ViewBuilder
@@ -71,6 +98,14 @@ enum FireplaceNotification {
     /// (tapping the notification, dismissing it).
     static func requestedState(forAction actionIdentifier: String) -> Bool? {
         actionIdentifier == Fireplace.switchOnActionId ? true : nil
+    }
+
+    /// The home and room of the fireplace a reminder push belongs to, from its collapse id
+    /// (`Fireplace.reminderNotificationId(for:)`); `nil` for any other id.
+    static func fireplace(inNotificationId id: String) -> (home: String, room: String)? {
+        guard id.hasPrefix(Fireplace.reminderNotificationPrefix) else { return nil }
+        let parts = id.dropFirst(Fireplace.reminderNotificationPrefix.count).split(separator: "|", maxSplits: 1).map(String.init)
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
     }
 }
 

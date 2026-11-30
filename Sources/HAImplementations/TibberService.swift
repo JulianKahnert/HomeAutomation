@@ -74,8 +74,10 @@ public actor TibberService: Log {
             if index + 1 < sortedPrices.count {
                 end = sortedPrices[index + 1].startsAt
             } else {
-                end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: start)!
-
+                guard let endOfDay = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: start) else {
+                    preconditionFailure("No end of the day for \(start)")
+                }
+                end = endOfDay
             }
             return TodayPrice(time: start...end, price: price.total)
         }

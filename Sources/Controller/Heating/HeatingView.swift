@@ -31,7 +31,7 @@ struct HeatingFeature: Sendable {
         var rooms: [HeatingOverviewRoom] = []
         /// The week heatmap of the overview endpoint.
         var heatmap: [HeatingHeatmapCell] = []
-        var selectedPlaceId: String?
+        var selectedRoomID: RoomID?
         var range: HeatingRange = .day
         var detail: HeatingRoomDetail?
         /// The pin (or "+n" group) whose reason is shown; `nil` for none.
@@ -42,26 +42,30 @@ struct HeatingFeature: Sendable {
         var error: String?
         /// Set when the detail of the selected room could not be loaded.
         var detailError: String?
-        /// The fireplace switch (glossary: fireplace mode); off until the server says otherwise.
-        var fireplace: FireplaceState = .off
+        /// The fireplaces the configuration names (glossary: fireplace mode); none until the server says otherwise.
+        var fireplaces: [FireplaceInfo] = []
+        /// The state the title shows: the one of the first fireplace that burns, off while none does.
+        var fireplace: FireplaceState { fireplaces.first { $0.state.isOn }?.state ?? .off }
         /// Set when switching the fireplace failed.
         var fireplaceError: String?
 
-        var selectedRoom: HeatingOverviewRoom? { rooms.first { $0.placeId == selectedPlaceId } }
+        var selectedRoom: HeatingOverviewRoom? { rooms.first { $0.roomID == selectedRoomID } }
     }
 
     enum Action: BindableAction, Sendable {
         case binding(BindingAction<State>)
         case detailResponse(Result<HeatingRoomDetail, Error>)
         case dismissFireplaceError
-        case fireplaceLoaded(Result<FireplaceState, Error>)
-        case fireplaceSwitched(Result<FireplaceState, Error>)
+        case fireplacesLoaded(Result<[FireplaceInfo], Error>)
+        case fireplaceSwitched(RoomID, Result<FireplaceState, Error>)
         case overviewResponse(Result<HeatingOverview, Error>)
         case refresh
         case selectPin(String?)
-        case selectRoom(String?)
-        /// The toolbar button, the push action "Kamin an?" and later the reminder push: switches the fireplace.
-        case setFireplace(Bool)
+        case selectRoom(RoomID?)
+        /// The toolbar button: switches the fireplace of a room.
+        case setFireplace(RoomID, Bool)
+        /// The push action "Kamin an?": the fireplace of the room the push named is switched on.
+        case switchFireplaceOn(home: String, room: String)
         case task
     }
 
@@ -80,45 +84,63 @@ struct HeatingFeature: Sendable {
                         await send(.overviewResponse(Result { try await serverClient.getHeatingOverview() }))
                     },
                     .run { send in
-                        await send(.fireplaceLoaded(Result { try await serverClient.getFireplace() }))
+                        await send(.fireplacesLoaded(Result { try await serverClient.getFireplaces() }))
                     }
                 )
 
-            case let .fireplaceLoaded(.success(fireplace)):
-                state.fireplace = fireplace
+            case let .fireplacesLoaded(.success(fireplaces)):
+                state.fireplaces = fireplaces
                 return .none
 
-            case .fireplaceLoaded(.failure):
+            case .fireplacesLoaded(.failure):
                 // The tab keeps what it knows; the overview shows the error when the server is away.
                 return .none
 
-            case let .setFireplace(isOn):
+            case let .switchFireplaceOn(home, room):
+                // The push names the fireplace by the names of home and room; the ids are the server's.
+                return .run { send in
+                    guard let fireplace = try await serverClient.getFireplaces().first(where: { $0.homeName == home && $0.roomName == room }) else { return }
+                    await send(.setFireplace(fireplace.roomID, true))
+                } catch: { error, send in
+                    await send(.fireplaceSwitched(RoomID(), .failure(error)))
+                }
+
+            case let .setFireplace(room, isOn):
                 // Always asks the server, even for the state the tab shows: the tab may be stale (the push action
                 // runs in a freshly started app) and the server ignores a repeated request. Shows the new state at
                 // once; the server's answer replaces it.
-                state.fireplace = isOn ? FireplaceState(isOn: true, since: date.now) : .off
+                if let index = state.fireplaces.firstIndex(where: { $0.roomID == room }) {
+                    let shown = state.fireplaces[index]
+                    state.fireplaces[index] = FireplaceInfo(roomID: shown.roomID,
+                                                            roomName: shown.roomName,
+                                                            homeName: shown.homeName,
+                                                            state: isOn ? FireplaceState(isOn: true, since: date.now) : .off)
+                }
                 state.fireplaceError = nil
                 return .run { send in
-                    await send(.fireplaceSwitched(Result { try await serverClient.setFireplace(isOn) }))
+                    await send(.fireplaceSwitched(room, Result { try await serverClient.setFireplace(room, isOn) }))
                 }
 
-            case let .fireplaceSwitched(.success(fireplace)):
-                state.fireplace = fireplace
+            case let .fireplaceSwitched(room, .success(fireplace)):
+                if let index = state.fireplaces.firstIndex(where: { $0.roomID == room }) {
+                    let shown = state.fireplaces[index]
+                    state.fireplaces[index] = FireplaceInfo(roomID: shown.roomID, roomName: shown.roomName, homeName: shown.homeName, state: fireplace)
+                }
                 return .none
 
-            case let .fireplaceSwitched(.failure(error)) where error as? ServerClientError == .busy:
+            case let .fireplaceSwitched(_, .failure(error)) where error as? ServerClientError == .busy:
                 // The server queued the switch and will still apply it: keep the shown state and look again soon.
                 return .run { send in
                     try await clock.sleep(for: .seconds(5))
-                    await send(.fireplaceLoaded(Result { try await serverClient.getFireplace() }))
+                    await send(.fireplacesLoaded(Result { try await serverClient.getFireplaces() }))
                 }
                 .cancellable(id: CancelID.fireplaceReload, cancelInFlight: true)
 
-            case let .fireplaceSwitched(.failure(error)):
+            case let .fireplaceSwitched(_, .failure(error)):
                 state.fireplaceError = error.localizedDescription
                 // Back to what the switch really says.
                 return .run { send in
-                    await send(.fireplaceLoaded(Result { try await serverClient.getFireplace() }))
+                    await send(.fireplacesLoaded(Result { try await serverClient.getFireplaces() }))
                 }
 
             case .dismissFireplaceError:
@@ -131,7 +153,7 @@ struct HeatingFeature: Sendable {
                 state.rooms = Self.sorted(overview.rooms)
                 state.heatmap = overview.heatmap
                 if state.selectedRoom == nil {
-                    state.selectedPlaceId = nil
+                    state.selectedRoomID = nil
                     state.detail = nil
                 }
                 return loadDetail(&state)
@@ -140,8 +162,8 @@ struct HeatingFeature: Sendable {
                 state.error = error.localizedDescription
                 return .none
 
-            case let .selectRoom(placeId):
-                state.selectedPlaceId = placeId
+            case let .selectRoom(roomID):
+                state.selectedRoomID = roomID
                 state.detail = nil
                 state.selectedPinId = nil
                 return loadDetail(&state)
@@ -171,14 +193,14 @@ struct HeatingFeature: Sendable {
     }
 
     private func loadDetail(_ state: inout State) -> Effect<Action> {
-        guard let placeId = state.selectedPlaceId else {
+        guard let roomID = state.selectedRoomID else {
             state.detailError = nil
             return .cancel(id: CancelID.detail)
         }
         let range = state.range
         state.detailError = nil
         return .run { send in
-            await send(.detailResponse(Result { try await serverClient.getHeatingRoom(placeId, range) }))
+            await send(.detailResponse(Result { try await serverClient.getHeatingRoom(roomID, range) }))
         }
         .cancellable(id: CancelID.detail, cancelInFlight: true)
     }
@@ -236,7 +258,7 @@ struct HeatingView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    FireplaceToolbarButton(isOn: store.fireplace.isOn) { store.send(.setFireplace(!store.fireplace.isOn)) }
+                    FireplaceToolbar(fireplaces: store.fireplaces) { store.send(.setFireplace($0.roomID, !$0.state.isOn)) }
                 }
             }
             .alert(String(localized: "Fireplace not switched", bundle: .module), isPresented: Binding(get: { store.fireplaceError != nil },
@@ -277,7 +299,7 @@ struct HeatingScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     overview
-                    if store.selectedPlaceId != nil {
+                    if store.selectedRoomID != nil {
                         detail
                     }
                     heatmap
@@ -297,7 +319,7 @@ struct HeatingScreen: View {
                 .frame(width: 420)
                 ScrollView {
                     Group {
-                        if store.selectedPlaceId == nil {
+                        if store.selectedRoomID == nil {
                             Text("Select a room on the left.", bundle: .module)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, minHeight: 200)
@@ -312,21 +334,25 @@ struct HeatingScreen: View {
     }
 
     private var overview: some View {
-        HeatingOverviewView(rooms: store.rooms, selectedPlaceId: store.selectedPlaceId,
+        HeatingOverviewView(rooms: store.rooms,
+                            selectedRoomID: store.selectedRoomID,
                             fireplaceOn: store.fireplace.isOn) {
             store.send(.selectRoom($0))
         }
     }
 
     private var heatmap: some View {
-        HeatingHeatmapView(rooms: store.rooms, cells: store.heatmap, selectedPlaceId: store.selectedPlaceId)
+        HeatingHeatmapView(rooms: store.rooms, cells: store.heatmap, selectedRoomID: store.selectedRoomID)
     }
 
     @ViewBuilder
     private var detail: some View {
         if let detail = store.detail {
-            HeatingRoomDetailView(detail: detail, range: $store.range, selectedPinId: store.selectedPinId,
-                                  onSelectPin: { store.send(.selectPin($0)) }, layout: layout,
+            HeatingRoomDetailView(detail: detail,
+                                  range: $store.range,
+                                  selectedPinId: store.selectedPinId,
+                                  onSelectPin: { store.send(.selectPin($0)) },
+                                  layout: layout,
                                   onClose: layout == .compact ? { store.send(.selectRoom(nil)) } : nil)
         } else if store.detailError != nil {
             ContentUnavailableView {

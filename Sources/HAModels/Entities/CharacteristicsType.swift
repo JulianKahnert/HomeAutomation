@@ -26,6 +26,10 @@ public enum CharacteristicsType: String, Sendable, Codable, CaseIterable {
     /// A server-owned deadline (a window's Fensterschließzeit, the fireplace question): none, running until a moment or
     /// overdue, read through `deadline`.
     case deadline
+    /// Whether the fireplace burns: a value of the room with the fireplace, set by the server and the app, no device behind it.
+    case fireplaceState
+    /// The open question "Ist der Kamin noch an?" as a deadline, at the room with the fireplace.
+    case fireplaceQuestion
 }
 
 public extension CharacteristicsType {
@@ -44,7 +48,7 @@ public extension CharacteristicsType {
             return true
         case .energyPrice:
             return false
-        case .batterySensor, .valve, .lock, .pmDensitySensor, .airQualitySensor, .deadline:
+        case .batterySensor, .valve, .lock, .pmDensitySensor, .airQualitySensor, .deadline, .fireplaceState, .fireplaceQuestion:
             return false
         }
     }
@@ -61,7 +65,20 @@ public extension CharacteristicsType {
         }
     }
 
+    /// The level a value of this type hangs on when the server itself owns it and no device reports it (glossary:
+    /// servereigener Wert): the fireplace on its room, the electricity price on the home. `nil` for every other type, which
+    /// hangs on a function. A query for it finds the value on that level; for a home-level type the room of the query does
+    /// not apply.
+    var serverOwnedLevel: PropertyOwner.Level? {
+        switch self {
+        case .fireplaceState, .fireplaceQuestion: return .room
+        case .energyPrice: return .home
+        default: return nil
+        }
+    }
+
     /// Whether the adapter sends reads of this type to the server (a resync yields them): subscribed or polled types.
+
     var isReported: Bool {
         isSubscribed || isPolled
     }

@@ -20,6 +20,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
          EntityStorageDbRepository(database: { self.db })
      }
 
+     var deviceDirectory: DeviceDirectoryDbStore {
+         DeviceDirectoryDbStore(database: { self.db })
+     }
+
      var homekitInventoryRepository: HomekitInventoryDbRepository {
          HomekitInventoryDbRepository(database: { self.db })
      }
@@ -60,7 +64,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
 
      var starActorSystem: StarActorSystem {
          get {
-             self.storage[StarActorSystemKey.self]!
+             guard let value = self.storage[StarActorSystemKey.self] else {
+                 preconditionFailure("StarActorSystemKey was not set before it was read")
+             }
+             return value
          }
          set {
              self.storage[StarActorSystemKey.self] = newValue
@@ -73,7 +80,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
 
      var homeManager: HomeManagable {
          get {
-             self.storage[HomeManagerKey.self]!
+             guard let value = self.storage[HomeManagerKey.self] else {
+                 preconditionFailure("HomeManagerKey was not set before it was read")
+             }
+             return value
          }
          set {
              self.storage[HomeManagerKey.self] = newValue
@@ -86,7 +96,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
 
      var automationService: AutomationService {
          get {
-             self.storage[AutomationServiceKey.self]!
+             guard let value = self.storage[AutomationServiceKey.self] else {
+                 preconditionFailure("AutomationServiceKey was not set before it was read")
+             }
+             return value
          }
          set {
              self.storage[AutomationServiceKey.self] = newValue
@@ -104,6 +117,35 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
          }
          set {
              self.storage[StorageReaderKey.self] = newValue
+         }
+     }
+
+     private struct FunctionDirectoryKey: StorageKey {
+         typealias Value = any FunctionDirectory
+     }
+
+     /// Where the API layer asks which properties a query fits now: the directory in memory, the same one the core
+     /// resolves the queries of the automations against. Empty until the server has an inventory.
+     var functionDirectory: any FunctionDirectory {
+         get {
+             self.storage[FunctionDirectoryKey.self] ?? EmptyFunctionDirectory()
+         }
+         set {
+             self.storage[FunctionDirectoryKey.self] = newValue
+         }
+     }
+
+     private struct DeviceCatalogKey: StorageKey {
+         typealias Value = DeviceCatalog
+     }
+
+     /// Where the API layer reads devices, their values and histories: directory and database, unless a test brings its own.
+     var deviceCatalog: DeviceCatalog {
+         get {
+             self.storage[DeviceCatalogKey.self] ?? DeviceCatalog(directory: deviceDirectory, store: entityStorageDbRepository, now: { Date() })
+         }
+         set {
+             self.storage[DeviceCatalogKey.self] = newValue
          }
      }
 
@@ -128,13 +170,12 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
      /// The API layer's only way to write into the core: commands enter the event loop through the event stream.
      var commandPort: any CommandPort {
          get {
-             self.storage[CommandPortKey.self] ?? EventFlowCommandPort(sink: homeEventSink, unknownEntities: { [self] entityIds in
-                 // A server-owned entity is not in HomeKit, so the adapter cannot confirm it (ADR-009); with nothing
-                 // else to check the adapter need not be online either.
-                 let homeKitEntityIds = entityIds.filter { !$0.isServerOwned }
-                 guard !homeKitEntityIds.isEmpty else { return [] }
-                 // The known entities, not their values: a sleeping battery device is known but cannot be read.
-                 return homeKitEntityIds.subtracting(try await homeManager.knownEntityIds())
+             self.storage[CommandPortKey.self] ?? EventFlowCommandPort(sink: homeEventSink, unmatchedQueries: { [self] queries in
+                 // Each query is resolved once against the directory in memory (the last inventory): one without a hit
+                 // is a device that is missing or named differently, not a state of the adapter's connection.
+                 var missing: [FunctionQuery] = []
+                 for query in queries where await functionDirectory.keys(matching: query).isEmpty { missing.append(query) }
+                 return missing
              })
          }
          set {
@@ -191,7 +232,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
 
      var homeEventReceiver: HomeEventReceiver {
          get {
-             self.storage[HomeEventReceiverKey.self]!
+             guard let value = self.storage[HomeEventReceiverKey.self] else {
+                 preconditionFailure("HomeEventReceiverKey was not set before it was read")
+             }
+             return value
          }
          set {
              self.storage[HomeEventReceiverKey.self] = newValue
@@ -204,7 +248,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
 
      var homeAutomationConfigService: HomeAutomationConfigService {
          get {
-             self.storage[HomeAutomationConfigControllerKey.self]!
+             guard let value = self.storage[HomeAutomationConfigControllerKey.self] else {
+                 preconditionFailure("HomeAutomationConfigControllerKey was not set before it was read")
+             }
+             return value
          }
          set {
              self.storage[HomeAutomationConfigControllerKey.self] = newValue
@@ -217,7 +264,10 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
 
      var authToken: String {
          get {
-             self.storage[AuthTokenKey.self]!
+             guard let value = self.storage[AuthTokenKey.self] else {
+                 preconditionFailure("AuthTokenKey was not set before it was read")
+             }
+             return value
          }
          set {
              self.storage[AuthTokenKey.self] = newValue

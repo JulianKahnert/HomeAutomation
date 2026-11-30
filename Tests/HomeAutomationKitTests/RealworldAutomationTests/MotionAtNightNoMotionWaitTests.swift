@@ -17,8 +17,8 @@ struct MotionAtNightNoMotionWaitTests {
     private let dimWait: Duration = .seconds(10)
     private let colorTemperatureDelay: Duration = .seconds(1)
 
-    private let motion = EveMotion(query: .init(placeId: "Kueche", name: "Motion"))
-    private let light = LightBulbDimmable(query: .init(placeId: "Kueche", name: "Light"))
+    private let motion = EveMotion(query: .init(room: "Kueche", device: "Motion"))
+    private let light = LightBulbDimmable(query: .init(room: "Kueche", device: "Light"))
     private let sleeper = ManualSleeper()
     private let homeManager = MockHomeAdapter()
 
@@ -34,11 +34,11 @@ struct MotionAtNightNoMotionWaitTests {
     }
 
     private func setMotion(_ motionDetected: Bool) {
-        homeManager.storageItems.append(EntityStorageItem(entityId: motion.motionSensorId, motionDetected: motionDetected))
+        homeManager.storageItems.append(EntityStorageItem(key: motion.motionSensorQuery.testKey, motionDetected: motionDetected))
     }
 
     private func start(motionDetected: Bool?) -> Task<Void, any Error> {
-        homeManager.storageItems.append(EntityStorageItem(entityId: light.switchId, isDeviceOn: true))
+        homeManager.storageItems.append(EntityStorageItem(key: light.switchQuery.testKey, isDeviceOn: true))
         if let motionDetected {
             setMotion(motionDetected)
         }

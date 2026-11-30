@@ -11,11 +11,11 @@ import Shared
 
 /// Identifies a cached command: one entry per `(entity, action kind)`.
 private struct CommandCacheKey: Hashable, Sendable {
-    let entityId: EntityId
+    let key: PropertyKey
     let actionName: String
 
     init(_ action: HomeManagableAction) {
-        self.entityId = action.entityId
+        self.key = action.key
         self.actionName = action.actionName
     }
 }
@@ -41,18 +41,18 @@ public actor CommandCache {
     /// Must only be called once the command actually reached the device. The entity has one state, so this
     /// replaces any cached command of the same entity (`turnOn` replaces `turnOff`).
     public func markExecuted(_ action: HomeManagableAction) async {
-        await forget(action.entityId)
+        await forget(action.key)
         await cache.insert(action, forKey: CommandCacheKey(action))
     }
 
-    /// Drops every cached command of `entityId`.
-    public func forget(_ entityId: EntityId) async {
-        for key in await cache.keys where key.entityId == entityId {
-            await cache.removeValue(forKey: key)
+    /// Drops every cached command of `key`.
+    public func forget(_ key: PropertyKey) async {
+        for cacheKey in await cache.keys where cacheKey.key == key {
+            await cache.removeValue(forKey: cacheKey)
         }
     }
 
-    /// Reset cached commands for `item.entityId` that the freshly observed device state contradicts.
+    /// Reset cached commands for `item.key` that the freshly observed device state contradicts.
     ///
     /// This lets the automation engine re-issue a command after the device has drifted away from
     /// what the server commanded. A state that *confirms* the last command (its own echo) is not
@@ -62,10 +62,10 @@ public actor CommandCache {
     @discardableResult
     public func invalidateContradictedCommands(for item: EntityStorageItem) async -> [HomeManagableAction] {
         var invalidatedActions: [HomeManagableAction] = []
-        for key in await cache.keys where key.entityId == item.entityId {
-            guard let cachedAction = await cache.value(forKey: key) else { continue }
+        for cacheKey in await cache.keys where cacheKey.key == item.key {
+            guard let cachedAction = await cache.value(forKey: cacheKey) else { continue }
             if cachedAction.isContradicted(by: item) {
-                await cache.removeValue(forKey: key)
+                await cache.removeValue(forKey: cacheKey)
                 invalidatedActions.append(cachedAction)
             }
         }

@@ -18,11 +18,11 @@ public struct RestartSystem: Automatable {
         self.time = time
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        return time.isEqual(event)
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        return time.isEqual(event, home: FunctionQuery.all(in: self).first?.home)
     }
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         log.debug("Shutting system down - it should be restarted by LaunchD")
         exit(1)
     }

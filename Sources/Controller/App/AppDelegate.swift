@@ -30,15 +30,16 @@ public final class AppDelegate: NSObject {
 extension AppDelegate: UNUserNotificationCenterDelegate {
     /// The action "Turn off radiators" of the push "Kamin an?": switches the fireplace on through the
     /// server. It does not open the app; the call finishes before the system suspends it again.
-    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let isOn = FireplaceNotification.requestedState(forAction: response.actionIdentifier) else { return }
-        await Self.store.send(.heating(.setFireplace(isOn))).finish()
+    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard FireplaceNotification.requestedState(forAction: response.actionIdentifier) == true,
+              let fireplace = FireplaceNotification.fireplace(inNotificationId: response.notification.request.identifier) else { return }
+        await Self.store.send(.heating(.switchFireplaceOn(home: fireplace.home, room: fireplace.room))).finish()
     }
 }
 
 extension AppDelegate: UIApplicationDelegate {
     public func application(_ application: UIApplication,
-                           didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+                            didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         logger.info("App launched (may be foreground or background)")
 
         // CRITICAL: Start token observation immediately, even if app launches in background.

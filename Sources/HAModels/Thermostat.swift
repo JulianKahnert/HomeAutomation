@@ -5,19 +5,17 @@
 
 import Foundation
 
-/// One thermostat valve device the adapter can read, named by its room, accessory and heating service.
-///
-/// Part of the adapter wire format: additive changes only.
+/// One thermostat valve device the server can read over Matter: the function behind its heating service, with the name
+/// of its device for logs. It identifies nothing by name, so a renamed or moved device is still the same thermostat.
 public struct Thermostat: Hashable, Sendable, Codable, CustomStringConvertible {
-    public let placeId: String
+    public let function: FunctionID
+    /// The name of the device, for logs only.
     public let name: String
-    public let characteristicsName: String?
 
-    public init(placeId: String, name: String, characteristicsName: String?) {
-        self.placeId = placeId
+    public init(function: FunctionID, name: String) {
+        self.function = function
         self.name = name
-        self.characteristicsName = characteristicsName
     }
 
-    public var description: String { "\(name) [\(placeId)]" }
+    public var description: String { "\(name) [\(function)]" }
 }

@@ -10,8 +10,19 @@ import Foundation
 import HAModels
 
 enum HeatingPreviewData {
+    /// A room id derived from the name, so the previews keep the same ids on every run.
+    static func roomID(named name: String) -> RoomID {
+        var bytes = [UInt8](name.utf8.prefix(16))
+        bytes += [UInt8](repeating: 0, count: 16 - bytes.count)
+        return RoomID(UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                                  bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15])))
+    }
+
+    static let livingRoomID = roomID(named: "Wohnzimmer")
+
     struct Room: Identifiable {
         let id: String
+        var roomID: RoomID { HeatingPreviewData.roomID(named: id) }
         let radiators: [String]
         /// Δ at "now"; `nil`: the room has no actual value (and had none since `lastIst`).
         let delta: Double?
@@ -27,7 +38,12 @@ enum HeatingPreviewData {
             let samples = stride(from: start, through: end, by: range.step).map { date in
                 sample(at: date)
             }
-            return HeatingRoomDetail(placeId: id, name: id, range: range, istSource: .thermostats(radiators), radiators: radiators, samples: samples,
+            return HeatingRoomDetail(roomID: roomID,
+                                     name: id,
+                                     range: range,
+                                     istSource: .thermostats(radiators),
+                                     radiators: radiators,
+                                     samples: samples,
                                      lastIst: delta == nil ? HeatingPreviewData.lastIstOfSilentRoom : end,
                                      events: clipped(events, to: start...end))
         }
@@ -67,8 +83,13 @@ enum HeatingPreviewData {
 
     static let calendar = HeatingOverviewBuilder.berlin
 
+    private static func previewDate(_ components: DateComponents) -> Date {
+        guard let date = calendar.date(from: components) else { preconditionFailure("Not a date: \(components)") }
+        return date
+    }
+
     /// 15.11.2026 22:40, the fixed "now" of the previews.
-    static let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 22, minute: 40))!
+    static let now = previewDate(DateComponents(year: 2026, month: 11, day: 15, hour: 22, minute: 40))
 
     /// The Δ of the design's mock: Bad OG far below plan (runs off the end), Schlafzimmer at plan (a grey pill),
     /// Esszimmer warm, Kaminzimmer without an actual value.
@@ -83,7 +104,7 @@ enum HeatingPreviewData {
 
     /// A moment of the last days: `day` of November 2026, `hour:minute` local.
     static func moment(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
-        calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+        previewDate(DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))
     }
 
     private static func event(_ source: HeatingEventSource, _ title: String, _ reason: String, _ start: Date, until end: Date? = nil) -> HeatingEvent {
@@ -110,7 +131,7 @@ enum HeatingPreviewData {
     ]
 
     /// 10.11.2026 14:40: the last actual value of the room without data.
-    static let lastIstOfSilentRoom = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 14, minute: 40))!
+    static let lastIstOfSilentRoom = previewDate(DateComponents(year: 2026, month: 11, day: 10, hour: 14, minute: 40))
 
     /// The plan target: 21 ° from 6 to 23 o'clock, 17,5 ° at night.
     static func plan(at date: Date) -> Double {
@@ -126,8 +147,13 @@ enum HeatingPreviewData {
     static func overviewRooms(following: Set<String>) -> [HeatingOverviewRoom] {
         rooms.map { room in
             let latest = room.detail(.twoHours).latest
-            return HeatingOverviewRoom(placeId: room.id, name: room.id, shortName: shortNames[room.id] ?? room.id, ist: latest?.ist, sollPlan: latest?.sollPlan,
-                                       istSource: .thermostats(room.radiators), followsFireplace: following.contains(room.id))
+            return HeatingOverviewRoom(roomID: room.roomID,
+                                       name: room.id,
+                                       shortName: shortNames[room.id] ?? room.id,
+                                       ist: latest?.ist,
+                                       sollPlan: latest?.sollPlan,
+                                       istSource: .thermostats(room.radiators),
+                                       followsFireplace: following.contains(room.id))
         }
     }
 
@@ -140,22 +166,25 @@ enum HeatingPreviewData {
     static let fireplaceRooms: Set<String> = ["Küche", "Kaminzimmer"]
 
     /// A store state with the fireplace rooms marked; the fireplace ends in one hour.
-    static func fireplaceState(on isOn: Bool, selected placeId: String? = nil) -> HeatingFeature.State {
-        var state = state(placeId)
+    static func fireplaceState(on isOn: Bool, selected roomName: String? = nil) -> HeatingFeature.State {
+        var state = state(roomName)
+        state.fireplaces = [FireplaceInfo(roomID: livingRoomID,
+                                          roomName: "Wohnzimmer",
+                                          homeName: "Zuhause",
+                                          state: isOn ? FireplaceState(isOn: true, since: now.addingTimeInterval(3_600 - Fireplace.maxDuration)) : .off)]
         state.rooms = HeatingFeature.sorted(overviewRooms(following: fireplaceRooms))
-        state.fireplace = isOn ? FireplaceState(isOn: true, since: now.addingTimeInterval(3_600 - Fireplace.maxDuration)) : .off
         return state
     }
 
     /// A store state with the overview loaded and `selected` open (none: only the overview).
-    static func state(_ placeId: String? = nil, range: HeatingRange = .day) -> HeatingFeature.State {
+    static func state(_ roomName: String? = nil, range: HeatingRange = .day) -> HeatingFeature.State {
         var state = HeatingFeature.State()
         state.rooms = HeatingFeature.sorted(overviewRooms)
         state.updatedAt = now
         state.heatmap = heatmap
-        state.selectedPlaceId = placeId
+        state.selectedRoomID = roomName.map { roomID(named: $0) }
         state.range = range
-        state.detail = placeId.flatMap { id in rooms.first { $0.id == id }?.detail(range) }
+        state.detail = roomName.flatMap { id in rooms.first { $0.id == id }?.detail(range) }
         return state
     }
 }

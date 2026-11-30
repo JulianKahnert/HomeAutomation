@@ -28,7 +28,7 @@ public struct EnergyLowPrice: Automatable {
         self.thresholdInEUR = thresholdInEUR
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         guard case let HomeEvent.time(date: date) = event else {
             return false
         }
@@ -40,20 +40,21 @@ public struct EnergyLowPrice: Automatable {
     static let maximumPriceAge: TimeInterval = 30 * 60
     private static let missingPrice = Disturbances<String>()
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         log.debug("Get price infos")
-        guard let current = await currentPrice(using: hm, now: Date()) else { return }
+        guard let current = await currentPrice(using: homeManager, now: Date()) else { return }
         guard let tibber = TibberService.shared else { return }
 
         let slots = try await tibber.getCheapestPricesToday(for: dailyActivationDuration)
-        await apply(cheapestSlots: slots, currentPrice: current, now: Date(), using: hm)
+        await apply(cheapestSlots: slots, currentPrice: current, now: Date(), using: homeManager)
     }
 
     /// The current price (state reported by the server's EnergyPriceJob), `nil` while none is known or the last report is
     /// too old: after a restart before the job ran, or while the source is down. Logs once per disturbance.
     func currentPrice(using homeManager: HomeManagable, now: Date) async -> Double? {
-        let price = try? await homeManager.getCurrentEntity(with: .electricityPrice).energyPriceInEURPerKWh
-        if let price, let reported = await homeManager.lastReport(of: .electricityPrice), now.timeIntervalSince(reported) <= Self.maximumPriceAge {
+        guard let home = switches.first?.switchQuery.home, let key = await homeManager.electricityPriceKey(of: home) else { return nil }
+        let price = await homeManager.currentEntity(with: key)?.energyPriceInEURPerKWh
+        if let price, let reported = await homeManager.lastReport(of: key), now.timeIntervalSince(reported) <= Self.maximumPriceAge {
             if await Self.missingPrice.recovered(name) {
                 log.info("The electricity price is known again", metadata: ["automation": "\(name)"])
             }
@@ -79,12 +80,12 @@ public struct EnergyLowPrice: Automatable {
         await setSwitches(on: shouldTurnOnSwitches, using: homeManager)
     }
 
-    private func setSwitches(on: Bool, using hm: HomeManagable) async {
+    private func setSwitches(on isOn: Bool, using homeManager: HomeManagable) async {
         for enerySwitch in switches {
-            if on {
-                await enerySwitch.turnOn(with: hm)
+            if isOn {
+                await enerySwitch.turnOn(with: homeManager)
             } else {
-                await enerySwitch.turnOff(with: hm)
+                await enerySwitch.turnOff(with: homeManager)
             }
         }
     }

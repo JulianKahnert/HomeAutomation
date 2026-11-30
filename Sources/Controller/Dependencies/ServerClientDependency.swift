@@ -48,7 +48,7 @@ struct ServerClientDependency: Sendable {
 
     /// Get entity history with optional time range and pagination
     var getEntityHistory: @Sendable (
-        _ entityId: EntityId,
+        _ key: PropertyKey,
         _ startDate: Date?,
         _ endDate: Date?,
         _ cursor: Date?,
@@ -56,26 +56,42 @@ struct ServerClientDependency: Sendable {
         _ includePrevious: Bool
     ) async throws -> EntityHistoryResponse
 
-    /// History of every entity in a room, newest first per entity
-    var getRoomHistory: @Sendable (_ placeId: String, _ startDate: Date?, _ endDate: Date?, _ includePrevious: Bool) async throws -> [EntityHistory]
-
     /// The overview of all heating rooms: actual, plan target and source per room
     var getHeatingOverview: @Sendable () async throws -> HeatingOverview
 
     /// The time grid of one heating room for a range
-    var getHeatingRoom: @Sendable (_ placeId: String, _ range: HeatingRange) async throws -> HeatingRoomDetail
+    var getHeatingRoom: @Sendable (_ roomID: RoomID, _ range: HeatingRange) async throws -> HeatingRoomDetail
 
-    /// The state of the fireplace switch
-    var getFireplace: @Sendable () async throws -> FireplaceState
+    /// The fireplaces the configuration names, each with its room and state
+    var getFireplaces: @Sendable () async throws -> [FireplaceInfo]
 
-    /// Switches the fireplace on or off; answers the state it will have
-    var setFireplace: @Sendable (_ isOn: Bool) async throws -> FireplaceState
+    /// Switches the fireplace of a room on or off; answers the state it will have
+    var setFireplace: @Sendable (_ room: RoomID, _ isOn: Bool) async throws -> FireplaceState
 
-    /// Answers "Ist der Kamin noch an?"; answers the state it will have
-    var answerFireplaceQuestion: @Sendable (_ stillOn: Bool) async throws -> FireplaceState
+    /// Answers "Ist der Kamin noch an?" for the fireplace of a room; answers the state it will have
+    var answerFireplaceQuestion: @Sendable (_ room: RoomID, _ stillOn: Bool) async throws -> FireplaceState
 
-    /// The server's location, used for sunrise and sunset
-    var getLocation: @Sendable () async throws -> Location
+    /// The locations of the homes, used for sunrise and sunset
+    var getHomeLocations: @Sendable () async throws -> [HomeLocation]
+
+    /// All devices with battery, room, zones and the reachability the server derived
+    var getDevices: @Sendable () async throws -> [DeviceListItem]
+
+    /// One device with its current properties and placements
+    var getDevice: @Sendable (_ id: UUID) async throws -> DeviceDetail
+
+    /// The device and function behind an entity key of an automation; `nil` when the server knows none
+
+    /// History of one property over its function (value kind = raw characteristic type), newest first
+    var getFunctionHistory: @Sendable (
+        _ functionId: UUID,
+        _ valueKind: String,
+        _ startDate: Date?,
+        _ endDate: Date?,
+        _ cursor: Date?,
+        _ limit: Int,
+        _ includePrevious: Bool
+    ) async throws -> EntityHistoryResponse
 }
 
 // MARK: - Dependency Key Implementation
@@ -113,11 +129,11 @@ extension ServerClientDependency: TestDependencyKey {
             ])
         },
         registerDevice: { _ in },
-        getEntityHistory: { entityId, _, _, _, _, _ in
+        getEntityHistory: { key, _, _, _, _, _ in
             // Generate realistic data based on entity type
             let items: [EntityHistoryItem]
 
-            if entityId.characteristicType == .lightSensor {
+            if key.type == .lightSensor {
                 // Realistic lux values for a 24-hour period (daytime cycle)
                 let now = Date()
                 items = [
@@ -159,7 +175,7 @@ extension ServerClientDependency: TestDependencyKey {
                     EntityHistoryItem(timestamp: now.addingTimeInterval(-86400 + 22 * 3600), valueKind: "lightSensor", value: .number(1.2)),
                     EntityHistoryItem(timestamp: now.addingTimeInterval(-86400 + 23 * 3600), valueKind: "lightSensor", value: .number(0.8))
                 ]
-            } else if entityId.characteristicType == .batterySensor {
+            } else if key.type == .batterySensor {
                 // Realistic battery percentage values (slowly decreasing)
                 let now = Date()
                 items = [
@@ -179,29 +195,37 @@ extension ServerClientDependency: TestDependencyKey {
 
             return EntityHistoryResponse(items: items, nextCursor: nil)
         },
-        getRoomHistory: { _, _, _, _ in [] },
         getHeatingOverview: { HeatingOverview(rooms: HeatingPreviewData.overviewRooms) },
-        getHeatingRoom: { placeId, range in
-            HeatingPreviewData.rooms.first { $0.id == placeId }?.detail(range) ?? HeatingPreviewData.rooms[0].detail(range)
+        getHeatingRoom: { roomID, range in
+            HeatingPreviewData.rooms.first { $0.roomID == roomID }?.detail(range) ?? HeatingPreviewData.rooms[0].detail(range)
         },
-        getFireplace: { .off },
-        setFireplace: { isOn in isOn ? FireplaceState(isOn: true, since: Date()) : .off },
-        answerFireplaceQuestion: { stillOn in stillOn ? FireplaceState(isOn: true, since: Date()) : .off },
-        getLocation: { Location(latitude: 52.5, longitude: 13.4) }
+        getFireplaces: { [FireplaceInfo(roomID: HeatingPreviewData.livingRoomID, roomName: "Wohnzimmer", homeName: "Zuhause", state: .off)] },
+        setFireplace: { _, isOn in isOn ? FireplaceState(isOn: true, since: Date()) : .off },
+        answerFireplaceQuestion: { _, stillOn in stillOn ? FireplaceState(isOn: true, since: Date()) : .off },
+        getHomeLocations: { [HomeLocation(home: "Zuhause", location: Location(latitude: 52.5, longitude: 13.4))] },
+        getDevices: { DevicePreviewData.devices },
+        getDevice: { id in DevicePreviewData.detail(id) },
+        getFunctionHistory: { _, valueKind, _, _, _, _, _ in
+            let now = Date()
+            let items = (0..<30).map { day in
+                EntityHistoryItem(timestamp: now.addingTimeInterval(Double(-day) * 86400), valueKind: valueKind, value: .number(Double(90 - day)))
+            }
+            return EntityHistoryResponse(items: items, nextCursor: nil)
+        }
     )
 
     private static let previewRuns = [
         AutomationRun(
             automationName: "Hallway Night Light",
             startedAt: Date().addingTimeInterval(-120),
-            trigger: AutomationTrigger(kind: .entityChange, entityId: nil, summary: "Motion · Eve Motion (Hallway)"),
+            trigger: AutomationTrigger(kind: .entityChange, key: nil, summary: "Motion · Eve Motion (Hallway)"),
             outcome: .running
         ),
         AutomationRun(
             automationName: "Evening Lights",
             startedAt: Date().addingTimeInterval(-3600),
             endedAt: Date().addingTimeInterval(-3590),
-            trigger: AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset"),
+            trigger: AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset"),
             outcome: .failed,
             errorDescription: "Ceiling Light (Living Room) not reachable"
         )
@@ -252,9 +276,9 @@ extension ServerClientDependency: DependencyKey {
         registerDevice: { token in
             try await client.register(token: token)
         },
-        getEntityHistory: { entityId, startDate, endDate, cursor, limit, includePrevious in
+        getEntityHistory: { key, startDate, endDate, cursor, limit, includePrevious in
             try await client.getEntityHistory(
-                entityId: entityId,
+                key: key,
                 startDate: startDate,
                 endDate: endDate,
                 cursor: cursor,
@@ -262,26 +286,38 @@ extension ServerClientDependency: DependencyKey {
                 includePrevious: includePrevious
             )
         },
-        getRoomHistory: { placeId, startDate, endDate, includePrevious in
-            try await client.getRoomHistory(placeId: placeId, startDate: startDate, endDate: endDate, includePrevious: includePrevious)
-        },
         getHeatingOverview: {
             try await client.getHeatingOverview()
         },
-        getHeatingRoom: { placeId, range in
-            try await client.getHeatingRoom(placeId: placeId, range: range)
+        getHeatingRoom: { roomID, range in
+            try await client.getHeatingRoom(roomID: roomID, range: range)
         },
-        getFireplace: {
-            try await client.getFireplace()
+        getFireplaces: {
+            try await client.getFireplaces()
         },
-        setFireplace: { isOn in
-            try await client.setFireplace(isOn: isOn)
+        setFireplace: { room, isOn in
+            try await client.setFireplace(room: room, isOn: isOn)
         },
-        answerFireplaceQuestion: { stillOn in
-            try await client.answerFireplaceQuestion(stillOn: stillOn)
+        answerFireplaceQuestion: { room, stillOn in
+            try await client.answerFireplaceQuestion(room: room, stillOn: stillOn)
         },
-        getLocation: {
-            try await client.getLocation()
+        getHomeLocations: {
+            try await client.getHomeLocations()
+        },
+        getDevices: {
+            try await client.getDevices()
+        },
+        getDevice: { id in
+            try await client.getDevice(id: id)
+        },
+        getFunctionHistory: { functionId, valueKind, startDate, endDate, cursor, limit, includePrevious in
+            try await client.getFunctionHistory(functionId: functionId,
+                                                valueKind: valueKind,
+                                                startDate: startDate,
+                                                endDate: endDate,
+                                                cursor: cursor,
+                                                limit: limit,
+                                                includePrevious: includePrevious)
         }
     )
 }

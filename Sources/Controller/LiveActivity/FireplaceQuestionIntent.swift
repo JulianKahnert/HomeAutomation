@@ -6,7 +6,9 @@
 import AppIntents
 import Dependencies
 import Foundation
+import HAModels
 import Logging
+import ServerClient
 
 /// The App Intents of the Controller module, for the `AppIntentsPackage` of the app and the widget extension.
 public struct ControllerAppIntents: AppIntentsPackage {}
@@ -20,17 +22,21 @@ public struct AnswerFireplaceQuestionIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Kamin-Frage beantworten"
     public static let isDiscoverable = false
 
+    @Parameter(title: "Raum")
+    public var roomId: String
+
     @Parameter(title: "Kamin noch an")
     public var stillOn: Bool
 
     public init() {}
 
-    public init(stillOn: Bool) {
+    public init(roomId: String, stillOn: Bool) {
+        self.roomId = roomId
         self.stillOn = stillOn
     }
 
     public func perform() async throws -> some IntentResult {
-        try await FireplaceQuestionAnswerer().answer(stillOn: stillOn)
+        try await FireplaceQuestionAnswerer().answer(roomId: roomId, stillOn: stillOn)
         return .result()
     }
 }
@@ -41,10 +47,11 @@ private struct FireplaceQuestionAnswerer {
     @Dependency(\.serverClient) var serverClient
     @Dependency(\.liveActivity) var liveActivity
 
-    func answer(stillOn: Bool) async throws {
+    func answer(roomId: String, stillOn: Bool) async throws {
+        guard let id = UUID(uuidString: roomId) else { throw ServerClientError.unexpected(status: 0) }
         logger.info("Answering the fireplace question", metadata: ["stillOn": "\(stillOn)"])
         do {
-            _ = try await serverClient.answerFireplaceQuestion(stillOn)
+            _ = try await serverClient.answerFireplaceQuestion(RoomID(id), stillOn)
         } catch {
             // The question stays, so the resident can answer again.
             logger.error("Failed to answer the fireplace question", metadata: ["error": "\(error)"])

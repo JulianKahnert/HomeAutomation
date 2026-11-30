@@ -7,40 +7,52 @@ import Fluent
 import Foundation
 import HAModels
 
-/// The directory of entities: one row per place, service and characteristic type. The changes of an
-/// entity reference it, so a change row carries no entity strings.
+/// The directory of properties: one row per level (a function, a room or a home) and characteristic type. The changes of
+/// a property reference it, so a change row carries no names. The level is one of three columns, exactly one set;
+/// `ownerId` is generated from them and carries the unique key with the characteristic type.
 final class EntityDbItem: Model, @unchecked Sendable {
     static let schema = "entities"
 
     @ID(key: .id)
     var id: UUID?
 
-    @Field(key: "placeId")
-    var placeId: String
-
-    @Field(key: "serviceName")
-    var serviceName: String
-
     @Field(key: "characteristicType")
     var characteristicType: String
 
-    /// The newest name seen for the entity.
-    @Field(key: "characteristicsName")
-    var characteristicsName: String?
-
-    /// When the entity last reported, an unchanged report included: written with each change and otherwise at most
-    /// every five minutes. `nil` for an entity that has not reported since this column exists.
+    /// When the property last reported, an unchanged report included: written with each change and otherwise at most
+    /// every five minutes. `nil` for a property that has not reported since this column exists.
     @OptionalField(key: "lastReport")
     var lastReport: Date?
 
+    /// The level the history hangs on (ADR-011), exactly one of the three: a function of a device, a room or a home.
+    @OptionalField(key: "functionId")
+    var functionId: UUID?
+
+    @OptionalField(key: "roomId")
+    var roomId: UUID?
+
+    @OptionalField(key: "homeId")
+    var homeId: UUID?
+
     init() { }
 
-    init(placeId: String, serviceName: String, characteristicType: String, characteristicsName: String?) {
-        self.placeId = placeId
-        self.serviceName = serviceName
-        self.characteristicType = characteristicType
-        self.characteristicsName = characteristicsName
+    init(key: PropertyKey) {
+        self.characteristicType = key.type.rawValue
         self.lastReport = nil
+        switch key.owner {
+        case .function(let id): functionId = id.raw
+        case .room(let id): roomId = id.raw
+        case .home(let id): homeId = id.raw
+        }
+    }
+
+    /// The key of the property; `nil` for a row of a type this server version does not know.
+    var key: PropertyKey? {
+        guard let type = CharacteristicsType(rawValue: characteristicType) else { return nil }
+        if let functionId { return PropertyKey(function: FunctionID(functionId), type: type) }
+        if let roomId { return PropertyKey(room: RoomID(roomId), type: type) }
+        if let homeId { return PropertyKey(home: HomeID(homeId), type: type) }
+        return nil
     }
 }
 
@@ -110,22 +122,20 @@ final class EntityChangeDbItem: Model, @unchecked Sendable {
 
 extension EntityStorageItem {
     /// The typed form of a stored change. A value the typed form cannot hold (a future HAP heating mode)
-    /// leaves the item without a value instead of failing the row.
+    /// leaves the item without a value instead of failing the row. `nil` for an entity without a level or of an unknown type.
     /// - Parameter withLastReport: Whether the item carries the entity's time of the last report: the later of
     ///   `entities.lastReport` and the change's own timestamp. That time belongs to the newest change only, so only the
     ///   readers of the current state set it.
     init?(entity: EntityDbItem, change: EntityChangeDbItem, withLastReport: Bool = false) {
-        guard let type = CharacteristicsType(rawValue: entity.characteristicType) else { return nil }
-        let entityId = EntityId(placeId: entity.placeId, name: entity.serviceName,
-                                characteristicsName: entity.characteristicsName, characteristic: type)
+        guard let key = entity.key else { return nil }
         let origin = Origin(rawValue: change.origin)
-        let shape = ValueDescriptor.descriptor(for: type).shape
+        let shape = ValueDescriptor.descriptor(for: key.type).shape
         // The stored time of the last report is throttled, so a newer change counts through its own timestamp.
         let lastReport = withLastReport ? max(entity.lastReport ?? change.timestamp, change.timestamp) : nil
-        if let value = change.value(shape: shape), let item = EntityStorageItem(entityId: entityId, timestamp: change.timestamp, value: value, origin: origin) {
+        if let value = change.value(shape: shape), let item = EntityStorageItem(key: key, timestamp: change.timestamp, value: value, origin: origin) {
             self = item
         } else {
-            self = EntityStorageItem(entityId: entityId, timestamp: change.timestamp, origin: origin)
+            self = EntityStorageItem(key: key, timestamp: change.timestamp, origin: origin)
         }
         self.lastReport = lastReport
     }

@@ -15,12 +15,33 @@ public struct Location: Sendable, Codable, Equatable {
     }
 }
 
-/// Where the current location comes from. A `Location` is its own fixed source; the server passes the config service,
-/// so a deploy with a new location counts at once instead of after a restart.
-public protocol LocationProviding: Sendable {
-    var currentLocation: Location { get async }
+/// The location of one home (glossary: Zuhause), named by the configuration at the home: weather, electricity price and
+/// sunrise of an automation follow the home it acts in.
+public struct HomeLocation: Sendable, Codable, Equatable {
+    public let home: HomeName
+    public let location: Location
+
+    public init(home: HomeName, location: Location) {
+        self.home = home
+        self.location = location
+    }
 }
 
+/// The configuration names no location for this home, so nothing that depends on the sun or the weather can run in it.
+public struct MissingLocation: Error, CustomStringConvertible {
+    public let home: HomeName
+    public init(home: HomeName) { self.home = home }
+    public var description: String { "The configuration names no location for the home '\(home)'" }
+}
+
+/// Where the location of a home comes from. The server passes the config service, so a deploy with a new location counts
+/// at once instead of after a restart.
+public protocol LocationProviding: Sendable {
+    /// The location of `home`; `nil` for a home the configuration does not name (there is no standard location).
+    func location(of home: HomeName) async -> Location?
+}
+
+/// A fixed location is the location of every home, for tests and previews.
 extension Location: LocationProviding {
-    public var currentLocation: Location { get async { self } }
+    public func location(of home: HomeName) async -> Location? { self }
 }

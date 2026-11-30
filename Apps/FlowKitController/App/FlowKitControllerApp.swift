@@ -11,7 +11,7 @@ import Shared
 import SwiftUI
 
 @main
-struct FlowKitApp {
+enum FlowKitApp {
     /// Entrypoint of the app
     static func main() {
 

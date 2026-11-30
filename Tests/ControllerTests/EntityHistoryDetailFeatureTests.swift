@@ -13,7 +13,7 @@ import Testing
 @Suite("EntityHistoryDetailFeature")
 struct EntityHistoryDetailFeatureTests {
     private let now = Date(timeIntervalSince1970: 1_000_000)
-    private let entity = EntityInfo(entityId: EntityId(placeId: "Bath", name: "Sensor", characteristicsName: nil, characteristic: .temperatureSensor))
+    private let entity = EntityInfo(key: PropertyKey(function: FunctionID(), type: .temperatureSensor), title: "Sensor (Bath)")
 
     /// Paging through actions let a late page reach a screen that was already popped (TCA
     /// "missing element" warning); every page has to arrive from one effect.

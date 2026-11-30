@@ -9,33 +9,33 @@ import Shared
 /// manufacturers than Eve may follow.
 open class RadiatorDevice: Codable, @unchecked Sendable, Log {
     /// `Active` of the HeaterCooler service: written `false` to switch the radiator off.
-    public let heatingId: EntityId
+    public let heatingQuery: FunctionQuery
     /// The heating threshold, the target temperature the radiator holds.
-    public let targetTemperatureId: EntityId
+    public let targetTemperatureQuery: FunctionQuery
 
-    /// The radiator's own temperature measurement (same device as `heatingId`).
-    public var temperatureId: EntityId { sibling(.temperatureSensor) }
-    /// The radiator's valve opening in percent (same device as `heatingId`).
-    public var valvePositionId: EntityId { sibling(.valvePosition) }
+    /// The radiator's own temperature measurement: another function of the same device as `heatingQuery`.
+    public var temperatureQuery: FunctionQuery { sibling(.temperatureSensor) }
+    /// The radiator's valve opening in percent (same device as `heatingQuery`).
+    public var valvePositionQuery: FunctionQuery { sibling(.valvePosition) }
 
-    private func sibling(_ characteristic: CharacteristicsType) -> EntityId {
-        EntityId(placeId: heatingId.placeId, name: heatingId.name, characteristicsName: nil, characteristic: characteristic)
+    private func sibling(_ characteristic: CharacteristicsType) -> FunctionQuery {
+        FunctionQuery(home: heatingQuery.home, room: heatingQuery.room, kind: characteristic, device: heatingQuery.device, function: nil)
     }
 
-    public init(heatingId: EntityId, targetTemperatureId: EntityId) {
-        self.heatingId = heatingId
-        self.targetTemperatureId = targetTemperatureId
+    public init(heatingQuery: FunctionQuery, targetTemperatureQuery: FunctionQuery) {
+        self.heatingQuery = heatingQuery
+        self.targetTemperatureQuery = targetTemperatureQuery
     }
 
     /// Sets the radiator active and writes its target temperature.
-    public func setTarget(_ celsius: Double, with hm: HomeManagable) async {
-        await hm.perform(.setHeating(heatingId, active: true))
-        await hm.perform(.setTargetTemperature(targetTemperatureId, celsius: celsius))
+    public func setTarget(_ celsius: Double, with homeManager: HomeManagable) async {
+        await homeManager.perform(.setHeating(heatingQuery, active: true))
+        await homeManager.perform(.setTargetTemperature(targetTemperatureQuery, celsius: celsius))
     }
 
     /// Writes the radiator off (`Active = 0`); frost and valve protection stay with the thermostat itself.
-    public func turnOff(with hm: HomeManagable) async {
-        await hm.perform(.setHeating(heatingId, active: false))
+    public func turnOff(with homeManager: HomeManagable) async {
+        await homeManager.perform(.setHeating(heatingQuery, active: false))
     }
 
 }

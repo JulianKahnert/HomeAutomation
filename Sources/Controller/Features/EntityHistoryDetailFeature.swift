@@ -18,7 +18,14 @@ struct EntityHistoryDetailFeature: Sendable {
 
     @ObservableState
     struct State: Equatable, Sendable {
-        let entity: EntityInfo
+        /// What the screen shows the history of: a property of a function (the ids of the directory) or, where only the
+        /// name key is known (the trigger of a run), an entity.
+        enum Subject: Equatable, Sendable {
+            case function(id: UUID, valueKind: CharacteristicsType, title: String)
+            case entity(EntityInfo)
+        }
+
+        let subject: Subject
         var historyItems: [EntityHistoryItem] = []
         var isLoading = false
         /// A reload keeps the shown items until its first page arrives, which replaces them.
@@ -28,6 +35,29 @@ struct EntityHistoryDetailFeature: Sendable {
 
         /// When the shown range ended: the moment of the last refresh.
         var rangeEnd: Date?
+
+        init(entity: EntityInfo) {
+            subject = .entity(entity)
+        }
+
+        init(functionId: UUID, valueKind: CharacteristicsType, title: String) {
+            subject = .function(id: functionId, valueKind: valueKind, title: title)
+        }
+
+        var characteristicType: CharacteristicsType {
+            switch subject {
+            case .function(_, let valueKind, _): valueKind
+            case .entity(let entity): entity.key.type
+            }
+        }
+
+        /// The name of the screen.
+        var title: String {
+            switch subject {
+            case .function(_, _, let title): title
+            case .entity(let entity): entity.displayName
+            }
+        }
 
         /// Whether any point of the history can be drawn: a state for the timeline, a number for the value chart.
         /// A text value (a window deadline) has history but nothing to plot.
@@ -152,7 +182,7 @@ struct EntityHistoryDetailFeature: Sendable {
         }
         state.replacesHistory = !clearing
 
-        let entityId = state.entity.entityId
+        let subject = state.subject
         let dateRange = state.dateRange
 
         // All pages in one effect: it is cancelled as a whole when the screen is popped or
@@ -160,14 +190,13 @@ struct EntityHistoryDetailFeature: Sendable {
         return .run { send in
             var cursor: Date?
             repeat {
-                let response = try await serverClient.getEntityHistory(
-                    entityId,
-                    dateRange.start,
-                    dateRange.end,
-                    cursor,
-                    1000,
-                    true
-                )
+                let response: EntityHistoryResponse
+                switch subject {
+                case .function(let id, let valueKind, _):
+                    response = try await serverClient.getFunctionHistory(id, valueKind.rawValue, dateRange.start, dateRange.end, cursor, 1000, true)
+                case .entity(let entity):
+                    response = try await serverClient.getEntityHistory(entity.key, dateRange.start, dateRange.end, cursor, 1000, true)
+                }
                 await send(.historyResponse(.success(response)))
                 cursor = response.nextCursor
             } while cursor != nil
@@ -228,7 +257,7 @@ struct EntityHistoryDetailView: View {
     }
 
     private var laneLabel: String {
-        switch store.entity.entityId.characteristicType {
+        switch store.characteristicType {
         case .contactSensor: String(localized: "Open", bundle: .module)
         case .motionSensor: String(localized: "Motion", bundle: .module)
         default: String(localized: "Switched on", bundle: .module)
@@ -240,13 +269,13 @@ struct EntityHistoryDetailView: View {
         let dateRange = store.state.dateRange
         let range = dateRange.start...dateRange.end
         let isBoolean = store.isBoolean
-        let isLux = store.entity.entityId.characteristicType == .lightSensor
+        let isLux = store.characteristicType == .lightSensor
 
         if isBoolean {
             TimelineChart(
                 lanes: [.init(
                     label: laneLabel,
-                    color: ChartPalette.color(for: store.entity.entityId.characteristicType),
+                    color: ChartPalette.color(for: store.characteristicType),
                     intervals: StateIntervals.intervals(items: store.historyItems, isActive: \.stateValue, from: dateRange.start, to: dateRange.end)
                 )],
                 domain: range
@@ -255,8 +284,8 @@ struct EntityHistoryDetailView: View {
             ValueChart(
                 points: store.historyItems.compactMap { item in item.primaryValue.map { (item.timestamp, $0) } },
                 domain: range,
-                color: ChartPalette.color(for: store.entity.entityId.characteristicType),
-                unit: store.entity.entityId.characteristicType == .lightSensor ? "lx" : "",
+                color: ChartPalette.color(for: store.characteristicType),
+                unit: store.characteristicType == .lightSensor ? "lx" : "",
                 isLogarithmic: isLux,
                 height: 240
             )
@@ -267,7 +296,7 @@ struct EntityHistoryDetailView: View {
     @ViewBuilder
     private var dailyChart: some View {
         let dateRange = store.state.dateRange
-        let type = store.entity.entityId.characteristicType
+        let type = store.characteristicType
         let days = DailyTotals.days(count: 7, endingAt: dateRange.end, calendar: .current)
         if type == .switcher {
             let intervals = StateIntervals.intervals(items: store.historyItems, isActive: \.isDeviceOn, from: dateRange.start, to: dateRange.end)

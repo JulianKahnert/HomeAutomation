@@ -58,7 +58,7 @@ struct ActivityFeedView: View {
 }
 
 #Preview("Runs") {
-    let trigger = AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset")
+    let trigger = AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset")
     NavigationStack {
         ActivityFeedView(store: Store(initialState: ActivityFeedFeature.State(runs: [
             AutomationRun(

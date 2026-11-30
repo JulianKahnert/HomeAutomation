@@ -32,11 +32,11 @@ private struct TestAutomation: Automatable {
 
     enum CodingKeys: CodingKey { case isActive, name, mode, recordsRuns, summaryDetail }
 
-    func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool { true }
+    func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool { true }
 
-    func triggerSummary(for event: HomeEvent, using hm: HomeManagable) async -> String? { summaryDetail }
+    func triggerSummary(for event: HomeEvent, using homeManager: HomeManagable) async -> String? { summaryDetail }
 
-    func execute(using hm: HomeManagable) async throws {
+    func execute(using homeManager: HomeManagable) async throws {
         onExecute?(AutomationRunContext.runId)
         switch mode {
         case .complete:
@@ -119,7 +119,7 @@ struct AutomationServiceTests {
         let service = try makeService(TestAutomation(name: "a", mode: .complete))
         try await service.setAutomationActive(with: "a", to: false)
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
 
         #expect(await repository.runs.isEmpty)
     }
@@ -127,20 +127,20 @@ struct AutomationServiceTests {
     @Test func completedRunRecordsTriggerAndEnd() async throws {
         let service = try makeService(TestAutomation(name: "a", mode: .complete))
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
 
         let run = try #require(await repository.nextFinishedRun())
         #expect(run.automationName == "a")
         #expect(run.outcome == .completed)
-        #expect(run.trigger == AutomationTrigger(kind: .sunrise, entityId: nil, summary: "Sunrise"))
+        #expect(run.trigger == AutomationTrigger(kind: .sunrise, key: nil, summary: "Sunrise (Zuhause)"))
         #expect(run.endedAt != nil)
     }
 
     @Test func secondTriggerSupersedesTheRunningRun() async throws {
         let service = try makeService(TestAutomation(name: "a", mode: .waitForCancellation))
 
-        await service.trigger(with: .sunrise)
-        await service.trigger(with: .sunset)
+        await service.trigger(with: .sunrise(testHome))
+        await service.trigger(with: .sunset(testHome))
 
         let run = try #require(await repository.nextFinishedRun())
         #expect(run.trigger.kind == .sunrise)
@@ -153,8 +153,8 @@ struct AutomationServiceTests {
         automation.lanePolicy = .skipWhileRunning
         let service = try makeService(automation)
 
-        await service.trigger(with: .sunrise)
-        await service.trigger(with: .sunset)
+        await service.trigger(with: .sunrise(testHome))
+        await service.trigger(with: .sunset(testHome))
         await service.stopAutomation(with: "a")
 
         let run = try #require(await repository.nextFinishedRun())
@@ -164,7 +164,8 @@ struct AutomationServiceTests {
     }
 
     @Test func builtInsJoinTheConfigAndKeepTheirActiveState() async throws {
-        let service = try AutomationService(using: homeManager, runs: repository,
+        let service = try AutomationService(using: homeManager,
+                                            runs: repository,
                                             automations: [TestAutomation(name: "a", mode: .complete)],
                                             builtIns: [DatabaseCleanup()])
         #expect(await service.automations.map(\.name) == ["a", DatabaseCleanup.defaultName])
@@ -179,7 +180,7 @@ struct AutomationServiceTests {
     @Test func stopViaServiceEndsTheRunAsStopped() async throws {
         let service = try makeService(TestAutomation(name: "a", mode: .waitForCancellation))
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await service.stopAutomation(with: "a")
 
         let run = try #require(await repository.nextFinishedRun())
@@ -189,15 +190,15 @@ struct AutomationServiceTests {
     @Test func aStopThatTheRunSwallowsDoesNotLabelALaterSupersededRunAsStopped() async throws {
         let service = try makeService(TestAutomation(name: "a", mode: .swallowCancellationOnce))
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
         await service.waitUntilIdle()
         await service.stopAutomation(with: "a")
         let first = try #require(await repository.nextFinishedRun())
         #expect(first.outcome == .completed)
 
-        await service.trigger(with: .sunset)
+        await service.trigger(with: .sunset(testHome))
         await service.waitUntilIdle()
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
 
         let second = try #require(await repository.nextFinishedRun())
         #expect(second.outcome == .superseded)
@@ -207,7 +208,7 @@ struct AutomationServiceTests {
     @Test func throwingExecuteEndsTheRunAsFailed() async throws {
         let service = try makeService(TestAutomation(name: "a", mode: .fail))
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
 
         let run = try #require(await repository.nextFinishedRun())
         #expect(run.outcome == .failed)
@@ -218,7 +219,7 @@ struct AutomationServiceTests {
         let (executed, continuation) = AsyncStream.makeStream(of: UUID?.self)
         let service = try makeService(TestAutomation(name: "a", mode: .complete, recordsRuns: false, onExecute: { continuation.yield($0) }))
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
 
         var iterator = executed.makeAsyncIterator()
         let runId = await iterator.next()
@@ -229,10 +230,10 @@ struct AutomationServiceTests {
     @Test func triggerSummaryOfTheAutomationIsAppended() async throws {
         let service = try makeService(TestAutomation(name: "a", mode: .complete, summaryDetail: "at 3 lx"))
 
-        await service.trigger(with: .sunset)
+        await service.trigger(with: .sunset(testHome))
 
         let run = try #require(await repository.nextFinishedRun())
-        #expect(run.trigger.summary == "Sunset · at 3 lx")
+        #expect(run.trigger.summary == "Sunset (Zuhause) · at 3 lx")
     }
 
     /// The time from "motion detected" to the first command must not depend on the database.
@@ -241,7 +242,7 @@ struct AutomationServiceTests {
         await repository.stallAdds()
         let service = try makeService(TestAutomation(name: "a", mode: .complete, onExecute: { continuation.yield($0) }))
 
-        let trigger = Task { await service.trigger(with: .sunrise) }
+        let trigger = Task { await service.trigger(with: .sunrise(testHome)) }
         let runId = await withTaskGroup(of: UUID?.self) { group in
             group.addTask {
                 var iterator = executed.makeAsyncIterator()
@@ -267,7 +268,7 @@ struct AutomationServiceTests {
         let (executed, continuation) = AsyncStream.makeStream(of: UUID?.self)
         let service = try makeService(TestAutomation(name: "a", mode: .complete, onExecute: { continuation.yield($0) }))
 
-        await service.trigger(with: .sunrise)
+        await service.trigger(with: .sunrise(testHome))
 
         var iterator = executed.makeAsyncIterator()
         let runId = try #require(await iterator.next())
@@ -295,7 +296,7 @@ private actor GatedAutomationRepository: AutomationRepository {
         gateWaiters = []
     }
 
-    func save(_ automations: [any Automatable], location: Location?) async throws {
+    func save(_ automations: [any Automatable], homes: [HomeLocation]?) async throws {
         let isFirst = !started
         started = true
         startWaiters.forEach { $0.resume() }

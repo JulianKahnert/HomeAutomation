@@ -13,7 +13,7 @@
 
 import Adapter
 import Foundation
-import HAModels
+import HAHomeKitModels
 @testable import StarActorSystem
 import Testing
 
@@ -49,59 +49,87 @@ struct GoldenThunkIDTests {
         ])
     }
 
-    /// Freezes the wire `target` strings of the 8 production receiver methods.
+    /// Freezes the wire `target` strings of the production receiver methods.
     ///
     /// FROZEN CONTRACT: the module name `Adapter` (and the actor/method names +
-    /// parameter types, including argument types from module `HAModels`) are
+    /// parameter types, including argument types from module `HAHomeKitModels`) are
     /// mangled into these identifiers. Renaming the module, the actors, the
     /// distributed methods, or their signatures changes the wire format and
     /// breaks already-deployed peers — if this test fails, that is the bug,
     /// not the constants.
+    ///
+    /// Re-frozen on purpose by ticket 005b (protocol version 4): the adapter link carries raw messages,
+    /// `process(reports:)` instead of `process(event:)` and `write`, `addToScene`, `read` and `setSubscriptions`
+    /// instead of `perform`, `getAllEntitiesLive`, `knownEntityIds`, `listThermostats` and `readThermostat`. The
+    /// target of `homeKitInventory` changed with the move of `HomeKitInventory` into `HAHomeKitModels` (ticket 005a).
     @Test("Golden thunk IDs for Adapter receiver actors")
     func receiverActorThunkIDs() async throws {
         let adapterSystem = StarActorSystem(name: "adapter", remoteCallTimeout: .seconds(5))
         let serverSystem = StarActorSystem(name: "server", remoteCallTimeout: .seconds(5))
 
-        let (_, eventContinuation) = AsyncStream.makeStream(of: HomeEvent.self)
+        let received = ReceivedReports()
         _ = serverSystem.makeActor(id: .homeEventReceiver) {
-            HomeEventReceiver(emit: { eventContinuation.yield($0) }, actorSystem: serverSystem)
+            HomeEventReceiver(report: { await received.append($0) }, actorSystem: serverSystem)
         }
+        let fake = FakeHomeKitAdapter()
         _ = adapterSystem.makeActor(id: .homeKitCommandReceiver) {
-            HomeKitCommandReceiver(actorSystem: adapterSystem, adapter: FakeHomeKitAdapter())
+            HomeKitCommandReceiver(actorSystem: adapterSystem, adapter: fake)
         }
 
         let (adapterConnection, serverConnection) = await InMemoryWireConnection.makePair(adapterSystem, serverSystem)
         let eventProxy = try HomeEventReceiver.resolve(id: .homeEventReceiver, using: adapterSystem)
         let commandProxy = try HomeKitCommandReceiver.resolve(id: .homeKitCommandReceiver, using: serverSystem)
 
-        let entityId = EntityId(placeId: "place", name: "name", characteristicsName: nil, characteristic: .switcher)
+        let address = HomeKitAddress(accessory: "A", service: "S", characteristic: "C")
+        let report = RawReport(address: address,
+                               type: "00000025-0000-1000-8000-0026BB765291",
+                               value: .bool(true),
+                               timestamp: Date(timeIntervalSince1970: 1000))
+        let write = RawWrite(characteristic: "C", value: .int(50))
+        let sceneEntry = RawSceneEntry(characteristic: "C", sceneName: "Night", value: .bool(false))
+        let matter = RawReadRequest.matterAttribute(MatterAttributeAddress(home: "H",
+                                                                           nodeID: "18446744073709551615",
+                                                                           endpointID: 1,
+                                                                           clusterID: 0x0201,
+                                                                           attributeID: 0x0010))
+        let subscriptions = SubscriptionList(types: ["00000025-0000-1000-8000-0026BB765291"])
 
         // adapter → server
-        try await eventProxy.process(event: .change(entity: EntityStorageItem(entityId: entityId)))
+        try await eventProxy.process(reports: [report])
+        try await eventProxy.inventoryDidChange()
         // server → adapter
-        _ = try await commandProxy.getAllEntitiesLive()
-        try await commandProxy.perform(.turnOn(entityId))
+        try await commandProxy.write([write])
+        try await commandProxy.addToScene(sceneEntry)
+        let characteristicAnswer = try await commandProxy.read(.characteristic(address))
+        let matterAnswer = try await commandProxy.read(matter)
+        try await commandProxy.setSubscriptions(subscriptions)
         try await commandProxy.trigger(scene: "some scene")
-        let thermostat = Thermostat(placeId: "place", name: "name", characteristicsName: nil)
-        _ = try await commandProxy.knownEntityIds()
-        _ = try await commandProxy.listThermostats()
-        _ = try await commandProxy.readThermostat(thermostat)
         _ = try await commandProxy.homeKitInventory()
+
+        // the messages arrive whole: the receiver on the other side got what was sent
+        #expect(await received.reports == [report])
+        #expect(await fake.writes == [write])
+        #expect(await fake.sceneEntries == [sceneEntry])
+        #expect(await fake.reads == [.characteristic(address), matter])
+        #expect(await fake.subscriptions == subscriptions)
+        #expect(characteristicAnswer == .list([.int(1), .string("x"), .data(Data([1, 2]))]))
+        #expect(matterAnswer == nil)
 
         let adapterTargets = try targets(sentOver: adapterConnection)
         let serverTargets = try targets(sentOver: serverConnection)
 
         #expect(adapterTargets == [
-            "$s7Adapter17HomeEventReceiverC7process5eventy8HAModels0bC0O_tYaKFTE"
+            "$s7Adapter17HomeEventReceiverC7process7reportsySay15HAHomeKitModels9RawReportVG_tYaKFTE",
+            "$s7Adapter17HomeEventReceiverC18inventoryDidChangeyyYaKFTE"
         ])
         #expect(serverTargets == [
-            "$s7Adapter22HomeKitCommandReceiverC18getAllEntitiesLiveSay8HAModels17EntityStorageItemVGyYaKFTE",
-            "$s7Adapter22HomeKitCommandReceiverC7performyy8HAModels0B15ManagableActionOYaKFTE",
+            "$s7Adapter22HomeKitCommandReceiverC5writeyySay06HAHomeC6Models8RawWriteVGYaKFTE",
+            "$s7Adapter22HomeKitCommandReceiverC10addToSceneyy06HAHomeC6Models03RawH5EntryVYaKFTE",
+            "$s7Adapter22HomeKitCommandReceiverC4ready06HAHomeC6Models8RawValueOSgAE0I11ReadRequestOYaKFTE",
+            "$s7Adapter22HomeKitCommandReceiverC4ready06HAHomeC6Models8RawValueOSgAE0I11ReadRequestOYaKFTE",
+            "$s7Adapter22HomeKitCommandReceiverC16setSubscriptionsyy06HAHomeC6Models16SubscriptionListVYaKFTE",
             "$s7Adapter22HomeKitCommandReceiverC7trigger5sceneySS_tYaKFTE",
-            "$s7Adapter22HomeKitCommandReceiverC14knownEntityIdsShy8HAModels0G2IdVGyYaKFTE",
-            "$s7Adapter22HomeKitCommandReceiverC15listThermostatsSay8HAModels10ThermostatVGyYaKFTE",
-            "$s7Adapter22HomeKitCommandReceiverC14readThermostatySay8HAModels17EntityStorageItemVGAE0G0VYaKFTE",
-            "$s7Adapter22HomeKitCommandReceiverC04homeC9Inventory8HAModels0bcG0VyYaKFTE"
+            "$s7Adapter22HomeKitCommandReceiverC04homeC9Inventory06HAHomeC6Models0bcG0VyYaKFTE"
         ])
     }
 
@@ -114,14 +142,28 @@ struct GoldenThunkIDTests {
     }
 }
 
+/// The reports the receiver on the server's side was given.
+private actor ReceivedReports {
+    private(set) var reports: [RawReport] = []
+    func append(_ new: [RawReport]) { reports += new }
+}
+
 /// Minimal `HomeKitAdapterable` fake — the thunk test only needs the calls to
-/// execute, not real HomeKit behavior.
-private struct FakeHomeKitAdapter: HomeKitAdapterable {
-    func getAllEntitiesLive() async -> [EntityStorageItem] { [] }
-    func perform(_ action: HomeManagableAction) async throws {}
+/// execute and to see what arrived, not real HomeKit behavior.
+private actor FakeHomeKitAdapter: HomeKitAdapterable {
+    private(set) var writes: [RawWrite] = []
+    private(set) var sceneEntries: [RawSceneEntry] = []
+    private(set) var reads: [RawReadRequest] = []
+    private(set) var subscriptions: SubscriptionList?
+
+    func write(_ writes: [RawWrite]) async throws { self.writes += writes }
+    func addToScene(_ entry: RawSceneEntry) async throws { sceneEntries.append(entry) }
+    func read(_ request: RawReadRequest) async throws -> RawValue? {
+        reads.append(request)
+        if case .characteristic = request { return .list([.int(1), .string("x"), .data(Data([1, 2]))]) }
+        return nil
+    }
+    func setSubscriptions(_ list: SubscriptionList) async throws { subscriptions = list }
     func trigger(scene sceneName: String) async throws {}
-    func knownEntityIds() async -> Set<EntityId> { [] }
-    func listThermostats() async throws -> [Thermostat] { [] }
-    func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] { [] }
     func homeKitInventory() async -> HomeKitInventory { HomeKitInventory(homes: []) }
 }

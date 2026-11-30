@@ -253,12 +253,12 @@ struct OverviewView: View {
             switch pathStore.case {
             case let .entity(entityStore):
                 EntityHistoryDetailView(store: entityStore)
-                    .navigationTitle(entityStore.entity.displayName)
+                    .navigationTitle(entityStore.title)
             case let .feed(feedStore):
                 ActivityFeedView(store: feedStore)
             case let .run(runStore):
-                RunDetailView(store: runStore) {
-                    OverviewPath.State.entity(EntityHistoryDetailFeature.State(entity: EntityInfo(entityId: $0)))
+                RunDetailView(store: runStore) { key, title in
+                    OverviewPath.State.entity(EntityHistoryDetailFeature.State(entity: EntityInfo(key: key, title: title)))
                 }
             }
         }

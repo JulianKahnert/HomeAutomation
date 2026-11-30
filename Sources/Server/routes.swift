@@ -36,7 +36,7 @@ func routes(_ app: Application) throws {
 
         // The command port validates the entities (unless skipped) and deploys in its turn in the event loop; its
         // errors answer as `CoreCommandError` says (422 unknown entities, 503 busy).
-        try await req.application.commandPort.deploy(configDTO.automations.map(\.automation), location: configDTO.location, skipValidation: skipValidation)
+        try await req.application.commandPort.deploy(configDTO.automations.map(\.automation), homes: configDTO.homes, skipValidation: skipValidation)
 
         return configDTO
     }

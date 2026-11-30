@@ -154,8 +154,8 @@ extension LiveActivityDependency: DependencyKey {
 /// Registers the update token of every activity of `Attributes`, the ones the server starts by push included.
 /// A newer activity ends the older ones of the same type, so one per type stays.
 private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attributes.Type,
-                                                                activityName: String,
-                                                                onToken: @escaping @Sendable (PushToken) async -> Void) async {
+                                                                 activityName: String,
+                                                                 onToken: @escaping @Sendable (PushToken) async -> Void) async {
     await withDiscardingTaskGroup { group in
         for await activity in Activity<Attributes>.activityUpdates {
             let totalActive = Activity<Attributes>.activities.count

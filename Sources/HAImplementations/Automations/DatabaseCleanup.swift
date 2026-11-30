@@ -37,21 +37,21 @@ public struct DatabaseCleanup: Automatable {
         }
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         !Self.steps(for: event).isEmpty
     }
 
-    public func triggerSummary(for event: HomeEvent, using hm: HomeManagable) async -> String? {
+    public func triggerSummary(for event: HomeEvent, using homeManager: HomeManagable) async -> String? {
         Self.steps(for: event).map(\.rawValue).joined(separator: ", ")
     }
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         let steps = AutomationRunContext.event.map { Self.steps(for: $0) } ?? StorageUpkeepStep.allCases
         let now = Date()
         var firstError: (any Error)?
         for step in steps {
             do {
-                try await hm.performStorageUpkeep(step, now: now)
+                try await homeManager.performStorageUpkeep(step, now: now)
             } catch {
                 log.error("Database upkeep step failed", metadata: ["step": "\(step.rawValue)", "error": "\(error)"])
                 firstError = firstError ?? error

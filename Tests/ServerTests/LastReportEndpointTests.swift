@@ -18,7 +18,7 @@ final class LastReportEndpointTests: XCTestCase {
     var app: Application!
     private let token = "last-report-test-token"
     private var homeManager: HomeManager!
-    private let switchId = EntityId(placeId: "Bad - OG", name: "Licht", characteristicsName: nil, characteristic: .switcher)
+    private let switchId = testKey(placeId: "Bad - OG", name: "Licht", characteristic: .switcher)
     private let changedAt = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() async throws {
@@ -26,22 +26,24 @@ final class LastReportEndpointTests: XCTestCase {
         app.environment.arguments = ["serve"]
         app.authToken = token
         app.authDisabled = false
-        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), persist: { _ in })
+        app.homeAutomationConfigService = HomeAutomationConfigService(persist: { _ in })
         app.automationService = try await makeAutomationService(automations: [])
         app.starActorSystem = StarActorSystem(name: "last-report-tests")
         let entityKey = UUID()
-        let entityRow: [String: any Sendable] = ["id": entityKey, "placeId": switchId.placeId, "serviceName": switchId.name,
-                                                 "characteristicType": switchId.characteristicType.rawValue,
-                                                 "characteristicsName": String?.none]
+        let entityRow: [String: any Sendable] = ["id": entityKey, "characteristicType": switchId.type.rawValue,
+                                                 "functionId": UUID?.some(switchId.owner.rawID), "roomId": UUID?.none, "homeId": UUID?.none,
+                                                 "lastReport": Date?.none]
         let changeRow: [String: any Sendable] = ["id": 1, "entityId": entityKey, "timestamp": changedAt,
                                                  "number": Double?.some(1), "text": String?.none, "origin": Origin.homekit.rawValue]
         app.databases.use(InMemoryDatabaseConfiguration(rows: [EntityDbItem.schema: [entityRow],
                                                                EntityChangeDbItem.schema: [changeRow]]),
-                          as: DatabaseID(string: "in-memory"), isDefault: true)
+                          as: DatabaseID(string: "in-memory"),
+                          isDefault: true)
         homeManager = await HomeManager(getAdapter: { nil },
                                         storageRepo: MemoryStorage(),
                                         notificationSender: SilentSender(),
-                                        location: Location(latitude: 52.52, longitude: 13.405))
+                                        location: Location(latitude: 52.52, longitude: 13.405),
+                                        directory: TestIDsDirectory())
         app.homeManager = homeManager
         try routes(app)
     }
@@ -54,7 +56,9 @@ final class LastReportEndpointTests: XCTestCase {
     private func get(_ path: String) async throws -> (HTTPStatus, Data) {
         var status: HTTPStatus = .internalServerError
         var body = Data()
-        try await app.test(.GET, path, beforeRequest: { req in
+        try await app.test(.GET,
+                           path,
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer \(token)")
         }, afterResponse: { res async in
             status = res.status
@@ -65,14 +69,14 @@ final class LastReportEndpointTests: XCTestCase {
 
     func testHealthListsTheLastReportPerSource() async throws {
         try await adapterIsUp()
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: changedAt, isDeviceOn: true))
-        let valve = EntityId(placeId: "Bad - OG", name: "Thermo", characteristicsName: nil, characteristic: .valve)
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: valve, timestamp: changedAt, valveOpen: true, origin: .job("ValveJob")))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: changedAt, isDeviceOn: true))
+        let valve = testKey(placeId: "Bad - OG", name: "Thermo", characteristic: .valve)
+        await homeManager.addEntityHistory(EntityStorageItem(key: valve, timestamp: changedAt, valveOpen: true, origin: .job("ValveJob")))
         let reports = await homeManager.lastReports()
 
         let (status, body) = try await get("/health")
 
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         let health = try JSONDecoder().decode(Health.self, from: body)
         XCTAssertEqual(Set(health.lastReports.keys), ["homekit", "ValveJob"])
         XCTAssertEqual(health.lastReports["homekit"], reports["homekit"]?.formatted(.iso8601))
@@ -84,7 +88,7 @@ final class LastReportEndpointTests: XCTestCase {
 
         let (status, body) = try await get("/health")
 
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         XCTAssertEqual(try JSONDecoder().decode(Health.self, from: body).lastReports, [:])
     }
 
@@ -93,7 +97,7 @@ final class LastReportEndpointTests: XCTestCase {
 
         let (status, body) = try await get("/health")
 
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         let health = try JSONDecoder().decode(Health.self, from: body)
         XCTAssertTrue(health.configComplete)
         XCTAssertEqual(health.skippedAutomations, 0)
@@ -103,11 +107,11 @@ final class LastReportEndpointTests: XCTestCase {
         try await adapterIsUp()
         var report = ConfigReadReport()
         report.skippedAutomations = [SkippedAutomation(type: "Broken", name: "Kaputt")]
-        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), readReport: report, persist: { _ in })
+        app.homeAutomationConfigService = HomeAutomationConfigService(readReport: report, persist: { _ in })
 
         let (status, body) = try await get("/health")
 
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         let health = try JSONDecoder().decode(Health.self, from: body)
         XCTAssertFalse(health.configComplete)
         XCTAssertEqual(health.skippedAutomations, 1)
@@ -117,11 +121,11 @@ final class LastReportEndpointTests: XCTestCase {
         // no adapter hello: the link is not up, so `/health` answers 503
         var report = ConfigReadReport()
         report.skippedAutomations = [SkippedAutomation(type: "Broken", name: "Kaputt")]
-        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), readReport: report, persist: { _ in })
+        app.homeAutomationConfigService = HomeAutomationConfigService(readReport: report, persist: { _ in })
 
         let (status, body) = try await get("/health")
 
-        XCTAssertEqual(status, .serviceUnavailable, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .serviceUnavailable, utf8Text(body))
         let health = try JSONDecoder().decode(UnhealthyAnswer.self, from: body)
         XCTAssertEqual(health.configComplete, false)
         XCTAssertEqual(health.skippedAutomations, 1)
@@ -130,14 +134,14 @@ final class LastReportEndpointTests: XCTestCase {
 
     func testHistoryCarriesTheStoredLastReportOnTheNewestChangeOnly() async throws {
         let lastReport = changedAt.addingTimeInterval(600)
-        let older = EntityStorageItem(entityId: switchId, timestamp: changedAt.addingTimeInterval(-3600), isDeviceOn: false)
-        let newest = EntityStorageItem(entityId: switchId, timestamp: changedAt, isDeviceOn: true, lastReport: lastReport)
+        let older = EntityStorageItem(key: switchId, timestamp: changedAt.addingTimeInterval(-3600), isDeviceOn: false)
+        let newest = EntityStorageItem(key: switchId, timestamp: changedAt, isDeviceOn: true, lastReport: lastReport)
         // no core: the answer comes from storage alone
         app.storageReader = MemoryStorage(seed: [older, newest])
 
-        let (status, body) = try await get("/entities/history?placeId=Bad%20-%20OG&name=Licht&characteristicType=switcher")
+        let (status, body) = try await get("/entities/history?level=function&id=\(switchId.owner.rawID.uuidString)&characteristicType=switcher")
 
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let history = try decoder.decode(History.self, from: body)
@@ -147,9 +151,9 @@ final class LastReportEndpointTests: XCTestCase {
     }
 
     func testTheNewestChangeCountsAsTheLastReportBeforeAnyStoredReport() async throws {
-        let (status, body) = try await get("/entities/history?placeId=Bad%20-%20OG&name=Licht&characteristicType=switcher")
+        let (status, body) = try await get("/entities/history?level=function&id=\(switchId.owner.rawID.uuidString)&characteristicType=switcher")
 
-        XCTAssertEqual(status, .ok, String(decoding: body, as: UTF8.self))
+        XCTAssertEqual(status, .ok, utf8Text(body))
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let history = try decoder.decode(History.self, from: body)

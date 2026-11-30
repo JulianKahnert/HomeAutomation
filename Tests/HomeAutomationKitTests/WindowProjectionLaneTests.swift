@@ -55,19 +55,20 @@ struct WindowProjectionLaneTests {
         manager = await HomeManager(getAdapter: { nil },
                                     storageRepo: MockStorageRepository(),
                                     notificationSender: sender,
-                                    location: Location(latitude: 52.52, longitude: 13.405))
+                                    location: Location(latitude: 52.52, longitude: 13.405),
+                                    directory: TestIDsDirectory())
         service = try AutomationService(using: manager, runs: InMemoryAutomationRunRepository(), automations: [WindowProjection()])
     }
 
-    private func deadlineId(_ name: String) -> EntityId {
-        .serverOwned(name: "Küche/\(name)", characteristic: .deadline)
+    private func deadlineId(_ name: String) -> PropertyKey {
+        FunctionQuery(home: testHome, room: "Küche", kind: .deadline, device: DeviceName(name)).testKey
     }
 
     /// Reports the deadline and hands the change to the service, like the event loop does.
     private func report(_ deadline: Deadline, _ name: String) async throws {
         let id = deadlineId(name)
         try await manager.report(id, value: .text(deadline.text))
-        let item = try #require(await manager.states(of: .deadline).first { $0.entityId == id })
+        let item = try #require(await manager.states(of: .deadline).first { $0.key == id })
         await service.trigger(with: .change(entity: item))
     }
 

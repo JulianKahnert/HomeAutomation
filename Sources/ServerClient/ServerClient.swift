@@ -65,7 +65,16 @@ public final class ServerClient: Sendable {
                                    type: automation._type,
                                    recordsRuns: automation.recordsRuns ?? true,
                                    lastRun: automation.lastRun.map(AutomationRun.init),
-                                   entities: (automation.entities ?? []).compactMap(EntityId.init))
+                                   properties: (automation.properties ?? []).compactMap { property in
+                                       UUID(uuidString: property.functionId).map {
+                                           AutomationProperty(functionId: $0,
+                                                              deviceId: property.deviceId.flatMap(UUID.init(uuidString:)),
+                                                              deviceName: property.deviceName,
+                                                              roomName: property.roomName,
+                                                              homeName: property.homeName,
+                                                              valueKind: property.valueKind)
+                                       }
+                                   })
             }
     }
 
@@ -83,13 +92,13 @@ public final class ServerClient: Sendable {
         return try ConfigState.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
-    /// The server's location from `GET /config`, which is not part of the OpenAPI spec because its
-    /// automations are polymorphic JSON; only `location` is decoded.
-    public func getLocation() async throws -> Location {
-        struct Config: Decodable { let location: Location }
+    /// The locations of the homes from `GET /config`, which is not part of the OpenAPI spec because its
+    /// automations are polymorphic JSON; only `homes` is decoded.
+    public func getHomeLocations() async throws -> [HomeLocation] {
+        struct Config: Decodable { let homes: [HomeLocation]? }
         let (data, response) = try await session.data(from: url.appending(path: "config"))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try JSONDecoder().decode(Config.self, from: data).location
+        return try JSONDecoder().decode(Config.self, from: data).homes ?? []
     }
 
     public func getRuns(automation name: String, startDate: Date? = nil, endDate: Date? = nil, limit: Int? = nil) async throws -> [AutomationRun] {
@@ -162,18 +171,17 @@ public final class ServerClient: Sendable {
     }
 
     public func getEntityHistory(
-        entityId: EntityId,
+        key: PropertyKey,
         startDate: Date? = nil,
         endDate: Date? = nil,
         cursor: Date? = nil,
         limit: Int = 100,
         includePrevious: Bool = false
     ) async throws -> EntityHistoryResponse {
-        let query = Operations.GetEntityHistory.Input.Query(
-            placeId: entityId.placeId,
-            name: entityId.name,
-            characteristicsName: entityId.characteristicsName,
-            characteristicType: entityId.characteristicType.rawValue,
+        let query = try Operations.GetEntityHistory.Input.Query(
+            level: try Self.apiLevel(key.owner.level),
+            id: key.owner.rawID.uuidString,
+            characteristicType: key.type.rawValue,
             startDate: startDate,
             endDate: endDate,
             cursor: cursor,
@@ -190,16 +198,49 @@ public final class ServerClient: Sendable {
         )
     }
 
-    /// History of every entity in `placeId`, newest first; entities of unknown characteristic types are skipped.
-    public func getRoomHistory(placeId: String, startDate: Date? = nil, endDate: Date? = nil, includePrevious: Bool = false) async throws -> [EntityHistory] {
-        let response = try await client.getRoomHistory(query: .init(placeId: placeId,
-                                                                    startDate: startDate,
-                                                                    endDate: endDate,
-                                                                    includePrevious: includePrevious))
-        return try response.ok.body.json.compactMap { history in
-            guard let entityId = EntityId(history.entityId) else { return nil }
-            return EntityHistory(entityId: entityId, items: history.items.map(EntityHistoryItem.init))
-        }
+    /// All devices with battery, room, zones and the reachability the server derived.
+    public func getDevices() async throws -> [DeviceListItem] {
+        try await client.getDevices().ok.body.json.compactMap(DeviceListItem.init)
+    }
+
+    /// One device with the current values of its properties and its placements.
+    public func getDevice(id: UUID) async throws -> DeviceDetail {
+        let body = try await client.getDevice(path: .init(deviceId: id.uuidString)).ok.body.json
+        guard let device = DeviceListItem(body.device) else { throw ServerClientError.unexpected(status: 0) }
+        return DeviceDetail(
+            device: device,
+            properties: body.properties.compactMap { property in
+                guard let functionId = UUID(uuidString: property.functionId) else { return nil }
+                return DeviceProperty(functionId: functionId,
+                                      functionName: property.functionName,
+                                      functionKind: property.functionKind,
+                                      valueKind: property.valueKind,
+                                      value: property.value.map(Value.init),
+                                      timestamp: property.timestamp)
+            },
+            placements: body.placements.compactMap { placement in
+                guard let roomId = UUID(uuidString: placement.roomId) else { return nil }
+                return DevicePlacementInfo(roomId: roomId, roomName: placement.roomName, from: placement.from, until: placement.until)
+            }
+        )
+    }
+
+    /// The history of one property over its function, newest first.
+    public func getFunctionHistory(
+        functionId: UUID,
+        valueKind: String,
+        startDate: Date? = nil,
+        endDate: Date? = nil,
+        cursor: Date? = nil,
+        limit: Int = 100,
+        includePrevious: Bool = false
+    ) async throws -> EntityHistoryResponse {
+        let response = try await client.getFunctionHistory(
+            path: .init(functionId: functionId.uuidString),
+            query: .init(characteristicType: valueKind, startDate: startDate, endDate: endDate, cursor: cursor, limit: limit, includePrevious: includePrevious)
+        )
+        let body = try response.ok.body.json
+        return EntityHistoryResponse(items: body.items.map(EntityHistoryItem.init), nextCursor: body.nextCursor)
     }
 
     /// The rooms of the heating overview: actual, plan target and source of the actual value per room.
@@ -207,47 +248,64 @@ public final class ServerClient: Sendable {
         let response = try await client.getHeatingOverview()
         let body = try response.ok.body.json
         return try HeatingOverview(rooms: body.rooms.map {
-            try HeatingOverviewRoom(placeId: $0.placeId, name: $0.name, shortName: $0.shortName, ist: $0.ist, sollPlan: $0.sollPlan, delta: $0.delta,
-                                istSource: HeatingIstSource($0.istSource), followsFireplace: $0.followsFireplace)
-        }, heatmap: body.heatmap.map {
-            HeatingHeatmapCell(placeId: $0.placeId, day: $0.day, segment: $0.segment, delta: $0.delta)
+            try HeatingOverviewRoom(roomID: RoomID(try Self.uuid($0.roomId)),
+                                    name: $0.name,
+                                    shortName: $0.shortName,
+                                    ist: $0.ist,
+                                    sollPlan: $0.sollPlan,
+                                    delta: $0.delta,
+                                istSource: HeatingIstSource($0.istSource),
+                                followsFireplace: $0.followsFireplace)
+        }, heatmap: try body.heatmap.map {
+            HeatingHeatmapCell(roomID: RoomID(try Self.uuid($0.roomId)), day: $0.day, segment: $0.segment, delta: $0.delta)
         })
     }
 
-    /// The state of the fireplace switch (glossary: fireplace mode).
-    public func getFireplace() async throws -> FireplaceState {
-        FireplaceState(try await client.getFireplace().ok.body.json)
+    /// The fireplaces the configuration names, each with the room it stands in and its state (glossary: fireplace mode).
+    public func getFireplaces() async throws -> [FireplaceInfo] {
+        try await client.getFireplaces().ok.body.json.compactMap(FireplaceInfo.init)
     }
 
-    /// Switches the fireplace on or off through the general route `PUT /entities/state`; answers the state it will
-    /// have. Asking for the state it already has changes nothing.
-    public func setFireplace(isOn: Bool) async throws -> FireplaceState {
-        let entityId = Components.Schemas.EntityId(Fireplace.stateId)
-        let response = try await client.setEntityState(body: .json(.init(entityId: entityId, value: .init(.bool(isOn)))))
+    /// Switches the fireplace of a room on or off through the general route `PUT /entities/state`; answers the state it
+    /// will have. Asking for the state it already has changes nothing.
+    public func setFireplace(room: RoomID, isOn: Bool) async throws -> FireplaceState {
+        let key = try Components.Schemas.PropertyKey(PropertyKey(room: room, type: .fireplaceState))
+        let response = try await client.setEntityState(body: .json(.init(key: key, value: .init(.bool(isOn)))))
         if case .serviceUnavailable = response { throw ServerClientError.busy }
         if case .undocumented(let status, _) = response { throw ServerClientError(undocumentedStatus: status) }
         return FireplaceState(try response.ok.body.json)
     }
 
-    /// Answers "Ist der Kamin noch an?": `false` switches the fireplace off, `true` sets the next question ahead.
-    /// The server ends the question's Live Activity on every device.
-    public func answerFireplaceQuestion(stillOn: Bool) async throws -> FireplaceState {
-        let response = try await client.answerFireplaceQuestion(body: .json(.init(stillOn: stillOn)))
+    /// Answers "Ist der Kamin noch an?" for the fireplace of a room: `false` switches it off, `true` sets the next
+    /// question ahead. The server ends the question's Live Activity on every device.
+    public func answerFireplaceQuestion(room: RoomID, stillOn: Bool) async throws -> FireplaceState {
+        let response = try await client.answerFireplaceQuestion(path: .init(roomId: room.raw.uuidString), body: .json(.init(stillOn: stillOn)))
         if case .serviceUnavailable = response { throw ServerClientError.busy }
         if case .undocumented(let status, _) = response { throw ServerClientError(undocumentedStatus: status) }
         return FireplaceState(try response.ok.body.json)
+    }
+
+    /// The level of a key as the spec names it; throws when the spec has no such level, instead of falling back to one.
+    fileprivate static func apiLevel<Level: RawRepresentable>(_ level: PropertyOwner.Level) throws -> Level where Level.RawValue == String {
+        guard let apiLevel = Level(rawValue: level.rawValue) else { throw InvalidResponseError(reason: "No such level: \(level)") }
+        return apiLevel
+    }
+
+    private static func uuid(_ text: String) throws -> UUID {
+        guard let id = UUID(uuidString: text) else { throw InvalidResponseError(reason: "No UUID: \(text)") }
+        return id
     }
 
     /// The time grid of a heating room (glossary: actual, plan target, Δ). Throws when the server answers
     /// 400 (unknown range) or 404 (no heating automation for the room).
-    public func getHeatingRoom(placeId: String, range: HeatingRange) async throws -> HeatingRoomDetail {
-        let response = try await client.getHeatingRoom(path: .init(placeId: placeId), query: .init(range: range.rawValue))
+    public func getHeatingRoom(roomID: RoomID, range: HeatingRange) async throws -> HeatingRoomDetail {
+        let response = try await client.getHeatingRoom(path: .init(roomId: roomID.raw.uuidString), query: .init(range: range.rawValue))
         let body = try response.ok.body.json
         guard let detailRange = HeatingRange(rawValue: body.range) else {
             throw InvalidResponseError(reason: "Unknown heating range \(body.range)")
         }
         let source = try HeatingIstSource(body.istSource)
-        return HeatingRoomDetail(placeId: body.placeId,
+        return HeatingRoomDetail(roomID: roomID,
                                  name: body.name,
                                  range: detailRange,
                                  istSource: source,
@@ -257,7 +315,7 @@ public final class ServerClient: Sendable {
                                  events: (body.events ?? []).compactMap { event in
                                      guard let source = HeatingEventSource(rawValue: event.source) else {
                                          // A source this app does not know is a newer server or a bug: never drop it silently.
-                                         Self.logger.warning("Dropped a heating event of an unknown source", metadata: ["source": "\(event.source)", "placeId": "\(body.placeId)"])
+                                         Self.logger.warning("Dropped a heating event of an unknown source", metadata: ["source": "\(event.source)", "roomId": "\(body.roomId)"])
                                          return nil
                                      }
                                      return HeatingEvent(source: source, title: event.title, reason: event.reason, start: event.start, end: event.end, pin: event.pin)
@@ -265,13 +323,9 @@ public final class ServerClient: Sendable {
     }
 }
 
-extension Components.Schemas.EntityId {
-    /// The wire form of an entity id: no characteristics name is the empty string.
-    init(_ entityId: EntityId) {
-        self.init(placeId: entityId.placeId,
-                  name: entityId.name,
-                  characteristicsName: entityId.characteristicsName ?? "",
-                  characteristicType: entityId.characteristicType.rawValue)
+extension Components.Schemas.PropertyKey {
+    init(_ key: PropertyKey) throws {
+        self.init(level: try ServerClient.apiLevel(key.owner.level), id: key.owner.rawID.uuidString, characteristicType: key.type.rawValue)
     }
 }
 
@@ -334,12 +388,20 @@ struct InvalidResponseError: Error {
     let reason: String
 }
 
-extension EntityId {
-    /// `nil` for a characteristic type this client does not know yet.
-    init?(_ entityId: Components.Schemas.EntityId) {
-        guard let characteristic = CharacteristicsType(rawValue: entityId.characteristicType) else { return nil }
-        let characteristicsName = entityId.characteristicsName?.isEmpty == false ? entityId.characteristicsName : nil
-        self.init(placeId: entityId.placeId, name: entityId.name, characteristicsName: characteristicsName, characteristic: characteristic)
+extension PropertyKey {
+    /// `nil` for a characteristic type or level this client does not know yet.
+    init?(_ payload: Components.Schemas.PropertyKey) {
+        guard let level = PropertyOwner.Level(rawValue: payload.level.rawValue), let id = UUID(uuidString: payload.id),
+              let type = CharacteristicsType(rawValue: payload.characteristicType) else { return nil }
+        self.init(owner: PropertyOwner(level: level, id: id), type: type)
+    }
+}
+
+extension FireplaceInfo {
+    /// `nil` for a room id that is no UUID.
+    init?(_ body: Components.Schemas.Fireplace) {
+        guard let id = UUID(uuidString: body.roomId) else { return nil }
+        self.init(roomID: RoomID(id), roomName: body.roomName, homeName: body.homeName, state: FireplaceState(body))
     }
 }
 
@@ -354,7 +416,7 @@ extension AutomationRun {
                   automationName: run.automationName,
                   startedAt: run.startedAt,
                   endedAt: run.endedAt,
-                  trigger: AutomationTrigger(kind: kind, entityId: run.trigger.entityId.flatMap(EntityId.init), summary: run.trigger.summary),
+                  trigger: AutomationTrigger(kind: kind, key: run.trigger.key.flatMap(PropertyKey.init), summary: run.trigger.summary),
                   outcome: outcome,
                   errorDescription: run.errorDescription)
     }
@@ -410,5 +472,25 @@ public struct ConfigState: Equatable, Sendable {
         }
         guard let isComplete = health.configComplete else { return nil }
         return ConfigState(isComplete: isComplete, skippedAutomations: health.skippedAutomations ?? 0)
+    }
+}
+
+extension DeviceListItem {
+    /// `nil` for an item whose ids do not parse.
+    init?(_ item: Components.Schemas.DeviceListItem) {
+        guard let id = UUID(uuidString: item.id), let homeId = UUID(uuidString: item.homeId) else { return nil }
+        self.init(id: id,
+                  name: item.name,
+                  category: item.category,
+                  functionKinds: item.functionKinds,
+                  homeId: homeId,
+                  homeName: item.homeName,
+                  roomId: item.roomId.flatMap(UUID.init(uuidString:)),
+                  roomName: item.roomName,
+                  zoneNames: item.zoneNames,
+                  hasBattery: item.hasBattery,
+                  batteryLevel: item.batteryLevel,
+                  isReachable: item.isReachable,
+                  lastSeen: item.lastSeen)
     }
 }

@@ -5,8 +5,6 @@
 //  Created by Julian Kahnert on 28.07.24.
 //
 
-// swiftlint:disable identifier_name
-
 import Foundation
 
 public struct RGB: Sendable, Hashable, Codable, Equatable {
@@ -52,53 +50,53 @@ public func componentsForColorTemperature(temperatureInKelvin: Float) -> RGB {
 }
 
 public func hsv(from rgb: RGB) -> (h: Float, s: Float, v: Float) {
-    let r = rgb.red
-    let g = rgb.green
-    let b = rgb.blue
+    let red = rgb.red
+    let green = rgb.green
+    let blue = rgb.blue
 
-    let min = r < g ? (r < b ? r : b) : (g < b ? g : b)
-    let max = r > g ? (r > b ? r : b) : (g > b ? g : b)
+    let min = red < green ? (red < blue ? red : blue) : (green < blue ? green : blue)
+    let max = red > green ? (red > blue ? red : blue) : (green > blue ? green : blue)
 
-    let v = max
+    let value = max
     let delta = max - min
 
     guard delta > 0.00001 else { return (h: 0, s: 0, v: max) }
-    guard max > 0 else { return (h: -1, s: 0, v: v) } // Undefined, achromatic grey
-    let s = delta / max
+    guard max > 0 else { return (h: -1, s: 0, v: value) } // Undefined, achromatic grey
+    let saturation = delta / max
 
-    let hue: (Float, Float) -> Float = { max, delta -> Float in
-        if r == max { return (g - b) / delta } // between yellow & magenta
-        else if g == max { return 2 + (b - r) / delta } // between cyan & yellow
-        else { return 4 + (r - g) / delta } // between magenta & cyan
+    let hueOf: (Float, Float) -> Float = { max, delta -> Float in
+        if red == max { return (green - blue) / delta } // between yellow & magenta
+        else if green == max { return 2 + (blue - red) / delta } // between cyan & yellow
+        else { return 4 + (red - green) / delta } // between magenta & cyan
     }
 
-    let h = hue(max, delta) * 60 // In degrees
+    let hue = hueOf(max, delta) * 60 // In degrees
 
-    return (h: (h < 0 ? h + 360 : h), s: s, v: v)
+    return (h: (hue < 0 ? hue + 360 : hue), s: saturation, v: value)
 }
 
 /// Converts HSV color space to RGB
 /// - Parameters:
-///   - h: Hue value (0...1), representing 0-360 degrees normalized
-///   - s: Saturation value (0...1)
-///   - v: Value/Brightness (0...1)
+///   - hue: Hue value (0...1), representing 0-360 degrees normalized
+///   - saturation: Saturation value (0...1)
+///   - value: Value/Brightness (0...1)
 /// - Returns: RGB color with components in 0...1 range
-public func rgb(h: Float, s: Float, v: Float) -> RGB {
-    let hi = Int(h * 6)
-    let f = h * 6 - Float(hi)
-    let p = v * (1 - s)
-    let q = v * (1 - f * s)
-    let t = v * (1 - (1 - f) * s)
+public func rgb(h hue: Float, s saturation: Float, v value: Float) -> RGB {
+    let sector = Int(hue * 6)
+    let fraction = hue * 6 - Float(sector)
+    let low = value * (1 - saturation)
+    let falling = value * (1 - fraction * saturation)
+    let rising = value * (1 - (1 - fraction) * saturation)
 
-    let (r, g, b): (Float, Float, Float)
-    switch hi {
-    case 0: (r, g, b) = (v, t, p)
-    case 1: (r, g, b) = (q, v, p)
-    case 2: (r, g, b) = (p, v, t)
-    case 3: (r, g, b) = (p, q, v)
-    case 4: (r, g, b) = (t, p, v)
-    default: (r, g, b) = (v, p, q)
+    let (red, green, blue): (Float, Float, Float)
+    switch sector {
+    case 0: (red, green, blue) = (value, rising, low)
+    case 1: (red, green, blue) = (falling, value, low)
+    case 2: (red, green, blue) = (low, value, rising)
+    case 3: (red, green, blue) = (low, falling, value)
+    case 4: (red, green, blue) = (rising, low, value)
+    default: (red, green, blue) = (value, low, falling)
     }
 
-    return RGB(red: r, green: g, blue: b)
+    return RGB(red: red, green: green, blue: blue)
 }

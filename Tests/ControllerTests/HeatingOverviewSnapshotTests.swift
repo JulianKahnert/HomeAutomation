@@ -22,6 +22,8 @@ import Testing
 @MainActor
 @Suite("Heating overview snapshots", .serialized)
 struct HeatingOverviewSnapshotTests {
+    init() { SnapshotLanguage.pinEnglish() }
+
     enum Device: String, CaseIterable {
         case iPhone, mac
         var layout: HeatingLayout { self == .iPhone ? .compact : .regular }
@@ -29,7 +31,7 @@ struct HeatingOverviewSnapshotTests {
     }
 
     private func room(_ name: String, ist: Double?, plan: Double = 21) -> HeatingOverviewRoom {
-        HeatingOverviewRoom(placeId: name, name: name, shortName: name, ist: ist, sollPlan: plan, istSource: .roomSensor("Eve Room"))
+        HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: name), name: name, shortName: name, ist: ist, sollPlan: plan, istSource: .roomSensor("Eve Room"))
     }
 
     private func render(_ content: some View, _ size: CGSize, _ scheme: ColorScheme, precision: Float = 0.988, name: String, test: String) {
@@ -38,7 +40,7 @@ struct HeatingOverviewSnapshotTests {
             .background(Color(white: scheme == .dark ? 0.08 : 0.96))
             .environment(\.colorScheme, scheme)
             .environment(\.locale, Locale(identifier: "en_US"))
-            .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+            .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
         let view = NSHostingView(rootView: styled)
         view.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         assertSnapshot(of: view, as: .image(size: size, scale: 2, precision: precision), named: "\(name)-\(scheme == .dark ? "dark" : "light")", testName: test)
@@ -76,10 +78,10 @@ struct HeatingOverviewSnapshotTests {
 
     @Test("two rooms with the same short label keep their own bar and selection")
     func sameShortLabel() {
-        let rooms = [HeatingOverviewRoom(placeId: "Bad - OG", name: "Bad OG", shortName: "Bad", ist: 19, sollPlan: 21, istSource: .roomSensor("Eve Room")),
-                     HeatingOverviewRoom(placeId: "Bad - EG", name: "Bad EG", shortName: "Bad", ist: 22, sollPlan: 21, istSource: .roomSensor("Eve Room"))]
+        let rooms = [HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: "Bad - OG"), name: "Bad OG", shortName: "Bad", ist: 19, sollPlan: 21, istSource: .roomSensor("Eve Room")),
+                     HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: "Bad - EG"), name: "Bad EG", shortName: "Bad", ist: 22, sollPlan: 21, istSource: .roomSensor("Eve Room"))]
         for scheme in [ColorScheme.light, .dark] {
-            let view = HeatingOverviewView(rooms: rooms, selectedPlaceId: "Bad - EG") { _ in }
+            let view = HeatingOverviewView(rooms: rooms, selectedRoomID: HeatingPreviewData.roomID(named: "Bad - EG")) { _ in }
                 .padding(16)
             render(view, CGSize(width: 402, height: 340), scheme, name: "iPhone", test: "overview-sameShortLabel")
         }
@@ -90,8 +92,9 @@ struct HeatingOverviewSnapshotTests {
         let rooms = HeatingFeature.sorted([room("Bad OG", ist: 16.5), room("Küche", ist: 22.4), room("Büro", ist: 20.7),
                                            room("Flur", ist: 23.5), room("Keller", ist: nil)])
         for scheme in [ColorScheme.light, .dark] {
-            let view = HeatingOverviewView(rooms: rooms, selectedPlaceId: "Büro",
-                                           hoveredPlaceId: "Küche") { _ in }
+            let view = HeatingOverviewView(rooms: rooms,
+                                           selectedRoomID: HeatingPreviewData.roomID(named: "Büro"),
+                                           hoveredRoomID: HeatingPreviewData.roomID(named: "Küche")) { _ in }
                 .padding(16)
             // The bubble's .regularMaterial blur renders differently on the CI runner's virtual GPU (7.6 % of the pixels).
             render(view, CGSize(width: 402, height: 340), scheme, precision: 0.92, name: "iPhone", test: "overview-bubble")

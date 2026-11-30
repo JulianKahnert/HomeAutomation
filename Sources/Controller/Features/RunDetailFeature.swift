@@ -43,14 +43,14 @@ struct RunDetailFeature: Sendable {
 struct RunDetailView<EntityDestination>: View {
     let store: StoreOf<RunDetailFeature>
     /// The stack element showing a device's history; the view sits in more than one stack.
-    let entityDestination: (EntityId) -> EntityDestination
+    let entityDestination: (PropertyKey, String) -> EntityDestination
 
     var body: some View {
         Form {
             Section {
                 LabeledContent(String(localized: "Automation", bundle: .module), value: store.run.automationName)
-                if let entityId = store.run.trigger.entityId {
-                    NavigationLink(state: entityDestination(entityId)) {
+                if let key = store.run.trigger.key {
+                    NavigationLink(state: entityDestination(key, store.run.trigger.summary)) {
                         LabeledContent(String(localized: "Trigger", bundle: .module), value: store.run.trigger.summary)
                     }
                 } else {
@@ -89,13 +89,13 @@ struct RunDetailView<EntityDestination>: View {
                 startedAt: Date().addingTimeInterval(-60),
                 endedAt: Date().addingTimeInterval(-46),
                 trigger: AutomationTrigger(kind: .entityChange,
-                                           entityId: EntityId(placeId: "Bathroom", name: "Eve Motion", characteristicsName: nil, characteristic: .motionSensor),
+                                           key: PropertyKey(function: FunctionID(), type: .motionSensor),
                                            summary: "Motion · Eve Motion (Bathroom)"),
                 outcome: .failed,
                 errorDescription: "Mirror Light (Bathroom) not reachable"
             ))) {
                 RunDetailFeature()
             }
-        ) { $0 }
+        ) { key, _ in key }
     }
 }

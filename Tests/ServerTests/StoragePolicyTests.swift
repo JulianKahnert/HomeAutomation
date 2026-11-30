@@ -115,7 +115,7 @@ struct StoragePolicyTests {
         let store = InMemoryJournalStore()
         let journal = Journal(store: store)
         let now = Date()
-        let trigger = AutomationTrigger(kind: .serverStart, entityId: nil, summary: "Server start")
+        let trigger = AutomationTrigger(kind: .serverStart, key: nil, summary: "Server start")
         let oldRun = AutomationRun(automationName: "Old", startedAt: now.addingTimeInterval(-31 * 86_400), trigger: trigger, outcome: .completed)
         let newRun = AutomationRun(automationName: "New", startedAt: now.addingTimeInterval(-29 * 86_400), trigger: trigger, outcome: .completed)
         try await store.add(oldRun)
@@ -143,8 +143,8 @@ struct StoragePolicyTests {
 
     @Test func warnsOncePerNoisyEntityAndDay() async throws {
         let store = RecordingRetentionStore(counts: [
-            EntityRowCount(placeId: "Kueche", serviceName: "Air", characteristicType: "carbonDioxideSensorId", rows: 2_300),
-            EntityRowCount(placeId: "Flur", serviceName: "Lux", characteristicType: "someFutureType", rows: 600)
+            EntityRowCount(level: "function", ownerId: UUID(), characteristicType: "carbonDioxideSensorId", rows: 2_300),
+            EntityRowCount(level: "function", ownerId: UUID(), characteristicType: "someFutureType", rows: 600)
         ])
         let sender = RecordingNotificationSender()
         let warner = NoisyEntityWarner(notificationSender: sender)
@@ -212,7 +212,7 @@ private actor RecordingRunDeleter: JournalStore {
     func addCommand(_ command: ActionLogItem) async throws {}
     func setCommandStatus(_ id: UUID, to status: ActionLogItem.Status) async throws {}
     func commands(limit: Int?, runId: UUID?) async throws -> [ActionLogItem] { [] }
-    func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] { [] }
+    func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] { [] }
     func lastHeatingWrites() async throws -> [ActionLogItem] { [] }
     func addPush(_ push: JournalPush) async throws {}
     func pushes(runId: UUID?) async throws -> [JournalPush] { [] }

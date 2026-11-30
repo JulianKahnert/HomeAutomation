@@ -110,9 +110,12 @@ struct FileLogHandler: LogHandler {
     }()
 
     func log(event: LogEvent) {
-        let prettyMetadata = event.metadata?.isEmpty ?? true
-        ? self.prettyMetadata
-        : self.prettify(self.metadata.merging(event.metadata!, uniquingKeysWith: { _, new in new }))
+        let prettyMetadata: String?
+        if let eventMetadata = event.metadata, !eventMetadata.isEmpty {
+            prettyMetadata = self.prettify(self.metadata.merging(eventMetadata, uniquingKeysWith: { _, new in new }))
+        } else {
+            prettyMetadata = self.prettyMetadata
+        }
 
         let fullMessage = prettyMetadata.map { "\($0) " } ?? ""
         let entry = LogEntry(

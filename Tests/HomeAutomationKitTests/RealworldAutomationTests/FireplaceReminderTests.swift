@@ -11,23 +11,27 @@ import Testing
 @Suite("FireplaceReminder automation")
 @HomeManagerActor
 struct FireplaceReminderTests {
-    private let sensor = EntityId(placeId: "Keller", name: "Raumsensor", characteristicsName: nil, characteristic: .temperatureSensor)
+    private let sensor = FunctionQuery(home: testHome, room: "Keller", kind: .temperatureSensor, device: "Raumsensor")
     private let homeManager = MockHomeAdapter()
+
+    init() {
+        homeManager.register(sensor)
+    }
     private let now = Date()
     private let minute: TimeInterval = 60
 
     private func reading(_ celsius: Double, minutesAgo: Double) -> EntityStorageItem {
-        EntityStorageItem(entityId: sensor, timestamp: now.addingTimeInterval(-minutesAgo * minute), temperatureInC: Measurement(value: celsius, unit: .celsius))
+        EntityStorageItem(key: sensor.testKey, timestamp: now.addingTimeInterval(-minutesAgo * minute), temperatureInC: Measurement(value: celsius, unit: .celsius))
     }
 
     /// Feeds the readings in order into the history and returns the newest as the change event.
     private func feed(_ readings: [EntityStorageItem]) -> HomeEvent {
         homeManager.storageItems.append(contentsOf: readings)
-        return .change(entity: readings.last!)
+        return .change(entity: readings.last.unwrapped)
     }
 
     private func reminder() -> FireplaceReminder {
-        FireplaceReminder(roomSensor: sensor)
+        FireplaceReminder(room: testFireplaceRoom, roomSensor: sensor)
     }
 
     @Test("A rise of the threshold within the window triggers")
@@ -60,11 +64,11 @@ struct FireplaceReminderTests {
 
     @Test("Another entity does not trigger")
     func otherEntity() async throws {
-        let other = EntityStorageItem(entityId: EntityId(placeId: "Keller", name: "Anderer", characteristicsName: nil, characteristic: .temperatureSensor),
+        let other = EntityStorageItem(key: testKey(placeId: "Keller", name: "Anderer", characteristicsName: nil, characteristic: .temperatureSensor),
                                       temperatureInC: Measurement(value: 30, unit: .celsius))
 
         #expect(try await !reminder().shouldTrigger(with: .change(entity: other), using: homeManager))
-        #expect(try await !reminder().shouldTrigger(with: .sunrise, using: homeManager))
+        #expect(try await !reminder().shouldTrigger(with: .sunrise(testHome), using: homeManager))
     }
 
     @Test("No push while the fireplace is already on")
@@ -91,7 +95,7 @@ struct FireplaceReminderTests {
         #expect(push.title == "Kamin an?")
         #expect(push.message == "Heizkörper ausschalten")
         #expect(push.category == Fireplace.notificationCategory)
-        #expect(push.id == Fireplace.reminderNotificationId)
+        #expect(push.id == Fireplace.reminderNotificationId(for: testFireplaceRoom))
         #expect(homeManager.performedActions.isEmpty)
     }
 
@@ -109,27 +113,27 @@ struct FireplaceReminderTests {
         let automation = reminder()
         let event = feed([reading(18.0, minutesAgo: 25), reading(20.0, minutesAgo: 0)])
 
-        homeManager.notificationDates[Fireplace.reminderNotificationId] = now.addingTimeInterval(-119 * minute)
+        homeManager.notificationDates[Fireplace.reminderNotificationId(for: testFireplaceRoom)] = now.addingTimeInterval(-119 * minute)
         #expect(try await !automation.shouldTrigger(with: event, using: homeManager))
 
-        homeManager.notificationDates[Fireplace.reminderNotificationId] = now.addingTimeInterval(-121 * minute)
+        homeManager.notificationDates[Fireplace.reminderNotificationId(for: testFireplaceRoom)] = now.addingTimeInterval(-121 * minute)
         #expect(try await automation.shouldTrigger(with: event, using: homeManager))
     }
 
     @Test("The rate limit follows the configured interval")
     func rateLimitFollowsConfiguration() async throws {
-        let automation = FireplaceReminder(roomSensor: sensor, minInterval: 600)
+        let automation = FireplaceReminder(room: testFireplaceRoom, roomSensor: sensor, minInterval: 600)
         let event = feed([reading(18.0, minutesAgo: 25), reading(20.0, minutesAgo: 0)])
 
-        homeManager.notificationDates[Fireplace.reminderNotificationId] = now.addingTimeInterval(-9 * minute)
+        homeManager.notificationDates[Fireplace.reminderNotificationId(for: testFireplaceRoom)] = now.addingTimeInterval(-9 * minute)
         #expect(try await !automation.shouldTrigger(with: event, using: homeManager))
-        homeManager.notificationDates[Fireplace.reminderNotificationId] = now.addingTimeInterval(-11 * minute)
+        homeManager.notificationDates[Fireplace.reminderNotificationId(for: testFireplaceRoom)] = now.addingTimeInterval(-11 * minute)
         #expect(try await automation.shouldTrigger(with: event, using: homeManager))
     }
 
     @Test("The end push of the fireplace does not count against the rate limit")
     func otherPushIgnored() async throws {
-        await homeManager.deliver(.push(title: "Kamin aus", message: "", id: Fireplace.notificationId))
+        await homeManager.deliver(.push(title: "Kamin aus", message: "", id: Fireplace.notificationId(for: testFireplaceRoom)))
         let event = feed([reading(18.0, minutesAgo: 25), reading(20.0, minutesAgo: 0)])
 
         #expect(try await reminder().shouldTrigger(with: event, using: homeManager))
@@ -137,16 +141,16 @@ struct FireplaceReminderTests {
 
     @Test("Threshold, window and rate limit are configurable and survive the configuration JSON")
     func codable() throws {
-        let custom = FireplaceReminder(roomSensor: sensor, riseInC: 2, window: 600, minInterval: 60)
+        let custom = FireplaceReminder(room: testFireplaceRoom, roomSensor: sensor, riseInC: 2, window: 600, minInterval: 60)
         let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: custom)))
 
         let result = try #require(decoded.automation as? FireplaceReminder)
         #expect(result.riseInC == 2)
         #expect(result.window == 600)
         #expect(result.minInterval == 60)
-        #expect(Set(result.getEntityIds()) == [sensor])
-        #expect(FireplaceReminder(roomSensor: sensor).riseInC == 1.0)
-        #expect(FireplaceReminder(roomSensor: sensor).window == 30 * 60)
-        #expect(FireplaceReminder(roomSensor: sensor).minInterval == 2 * 3600)
+        #expect(Set(result.getQueries()) == [sensor])
+        #expect(FireplaceReminder(room: testFireplaceRoom, roomSensor: sensor).riseInC == 1.0)
+        #expect(FireplaceReminder(room: testFireplaceRoom, roomSensor: sensor).window == 30 * 60)
+        #expect(FireplaceReminder(room: testFireplaceRoom, roomSensor: sensor).minInterval == 2 * 3600)
     }
 }

@@ -13,12 +13,12 @@ struct HeatingHeatmapView: View {
     /// The rooms in the order of the bars.
     let rooms: [HeatingOverviewRoom]
     let cells: [HeatingHeatmapCell]
-    let selectedPlaceId: String?
+    let selectedRoomID: RoomID?
     /// The cell whose value is shown; set by a tap, preset in previews.
     @State var selection: Selection?
 
     struct Selection: Equatable {
-        let placeId: String
+        let roomID: RoomID
         let day: Date
         let segment: Int
     }
@@ -26,10 +26,10 @@ struct HeatingHeatmapView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.locale) private var locale
 
-    init(rooms: [HeatingOverviewRoom], cells: [HeatingHeatmapCell], selectedPlaceId: String?, selection: Selection? = nil) {
+    init(rooms: [HeatingOverviewRoom], cells: [HeatingHeatmapCell], selectedRoomID: RoomID?, selection: Selection? = nil) {
         self.rooms = rooms
         self.cells = cells
-        self.selectedPlaceId = selectedPlaceId
+        self.selectedRoomID = selectedRoomID
         self._selection = State(initialValue: selection)
     }
 
@@ -37,8 +37,8 @@ struct HeatingHeatmapView: View {
 
     private var days: [Date] { Array(Set(cells.map(\.day))).sorted() }
 
-    private func cell(_ placeId: String, _ day: Date, _ segment: Int) -> HeatingHeatmapCell? {
-        cells.first { $0.placeId == placeId && $0.day == day && $0.segment == segment }
+    private func cell(_ roomID: RoomID, _ day: Date, _ segment: Int) -> HeatingHeatmapCell? {
+        cells.first { $0.roomID == roomID && $0.day == day && $0.segment == segment }
     }
 
     var body: some View {
@@ -55,7 +55,7 @@ struct HeatingHeatmapView: View {
                 ForEach(rooms) { room in
                     GridRow {
                         Text(room.shortName)
-                            .font(.caption.weight(room.placeId == selectedPlaceId ? .bold : .regular))
+                            .font(.caption.weight(room.roomID == selectedRoomID ? .bold : .regular))
                             .lineLimit(1)
                             // Truncates a long name instead of pushing the grid past the screen edge.
                             .frame(maxWidth: 96, alignment: .leading)
@@ -87,9 +87,9 @@ struct HeatingHeatmapView: View {
     }
 
     private func cellView(_ room: HeatingOverviewRoom, _ day: Date, _ segment: Int) -> some View {
-        let placeId = room.placeId
-        let value = cell(placeId, day, segment)?.delta
-        let isSelected = selection == Selection(placeId: placeId, day: day, segment: segment)
+        let roomID = room.roomID
+        let value = cell(roomID, day, segment)?.delta
+        let isSelected = selection == Selection(roomID: roomID, day: day, segment: segment)
         return Group {
             if let value {
                 RoundedRectangle(cornerRadius: 3).fill(Self.color(value, scheme: scheme))
@@ -103,9 +103,9 @@ struct HeatingHeatmapView: View {
             if isSelected { RoundedRectangle(cornerRadius: 3).strokeBorder(Color.primary, lineWidth: 1.5) }
         }
         .contentShape(Rectangle())
-        .onTapGesture { selection = isSelected ? nil : Selection(placeId: placeId, day: day, segment: segment) }
+        .onTapGesture { selection = isSelected ? nil : Selection(roomID: roomID, day: day, segment: segment) }
         #if os(macOS)
-        .onHover { if $0 { selection = Selection(placeId: placeId, day: day, segment: segment) } }
+        .onHover { if $0 { selection = Selection(roomID: roomID, day: day, segment: segment) } }
         #endif
         .accessibilityLabel(Self.accessibilityLabel(room.shortName, day, segment, value, locale: locale))
     }
@@ -120,8 +120,8 @@ struct HeatingHeatmapView: View {
     }
 
     private var selectionText: String? {
-        guard let selection, let room = rooms.first(where: { $0.placeId == selection.placeId }) else { return nil }
-        let value = cell(selection.placeId, selection.day, selection.segment)?.delta
+        guard let selection, let room = rooms.first(where: { $0.roomID == selection.roomID }) else { return nil }
+        let value = cell(selection.roomID, selection.day, selection.segment)?.delta
         return Self.accessibilityLabel(room.shortName, selection.day, selection.segment, value, locale: locale)
     }
 
@@ -135,7 +135,7 @@ struct HeatingHeatmapView: View {
 }
 
 #Preview("Week heatmap") {
-    HeatingHeatmapView(rooms: HeatingFeature.sorted(HeatingPreviewData.overviewRooms), cells: HeatingPreviewData.heatmap, selectedPlaceId: nil)
+    HeatingHeatmapView(rooms: HeatingFeature.sorted(HeatingPreviewData.overviewRooms), cells: HeatingPreviewData.heatmap, selectedRoomID: nil)
         .padding(16)
         .frame(width: 402)
 }

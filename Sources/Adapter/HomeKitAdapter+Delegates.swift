@@ -6,6 +6,7 @@
 //
 
 #if canImport(HomeKit)
+import HAHomeKitModels
 import HAModels
 import HomeKit
 import Logging
@@ -50,13 +51,27 @@ private extension HMHome {
         let allRooms = rooms + [roomForEntireHome()]
         var seen = Set<UUID>()
         let inventoryRooms = allRooms.filter { seen.insert($0.uniqueIdentifier).inserted }.map { room in
-            HomeKitInventory.Room(name: room.name, accessories: room.accessories.map { $0.inventory(values: values) })
+            HomeKitInventory.Room(name: room.name,
+                                  accessories: room.accessories.map { $0.inventory(values: values) },
+                                  uniqueIdentifier: room.uniqueIdentifier.uuidString)
         }
-        return HomeKitInventory.Home(name: name, rooms: inventoryRooms)
+        let inventoryZones = zones.map { zone in
+            HomeKitInventory.Zone(name: zone.name,
+                                  uniqueIdentifier: zone.uniqueIdentifier.uuidString,
+                                  roomIdentifiers: zone.rooms.map(\.uniqueIdentifier.uuidString))
+        }
+        return HomeKitInventory.Home(name: name, rooms: inventoryRooms, zones: inventoryZones, uniqueIdentifier: uniqueIdentifier.uuidString)
     }
 }
 
 private extension HMAccessory {
+    /// The serial number HomeKit has cached in the accessory information service; empty counts as none (the model does that).
+    var serialNumber: String? {
+        services.flatMap(\.characteristics)
+            .first { $0.characteristicType == HMCharacteristicTypeSerialNumber }?
+            .value as? String
+    }
+
     func inventory(values: [UUID: String]) -> HomeKitInventory.Accessory {
         HomeKitInventory.Accessory(
             name: name,
@@ -70,9 +85,14 @@ private extension HMAccessory {
                     typeDescription: service.localizedDescription,
                     name: service.name,
                     isPrimary: service.isPrimaryService,
-                    characteristics: service.characteristics.map { $0.inventory(value: values[$0.uniqueIdentifier]) }
+                    characteristics: service.characteristics.map { $0.inventory(value: values[$0.uniqueIdentifier]) },
+                    matterEndpointID: service.matterEndpointID.map { "\($0)" },
+                    uniqueIdentifier: service.uniqueIdentifier.uuidString
                 )
-            }
+            },
+            serialNumber: serialNumber,
+            matterNodeID: matterNodeID.map { "\($0)" },
+            uniqueIdentifier: uniqueIdentifier.uuidString
         )
     }
 }
@@ -89,10 +109,19 @@ extension HomeKitAdapter {
         // the stream will return all homes that are available (unfiltered)
         private let homesPublisher = AsyncCurrentValuePublisher<[HMHome]>()
 
-        // push new entity changes to subscribers
-        // this stream will only publish entities values, e.g. which are included in the entityIds
-        let entityStream: AsyncStream<EntityStorageItem>
-        private let entityStreamContinuation: AsyncStream<EntityStorageItem>.Continuation
+        // push the raw reports of characteristics to subscribers; nothing is filtered or interpreted
+        let reportStream: AsyncStream<RawReport>
+        private let reportStreamContinuation: AsyncStream<RawReport>.Continuation
+
+        /// One element whenever the homes changed in a way the inventory shows (a room change, an added or removed
+        /// accessory, a rename); the server then pulls the inventory at once instead of at the next daily refresh.
+        /// Buffers the newest one: a burst of callbacks is one change.
+        let inventoryChanges: AsyncStream<Void>
+        private let inventoryChangesContinuation: AsyncStream<Void>.Continuation
+
+        /// The characteristic types the server wants subscribed (upper case UUID text), see `setSubscriptions(_:)`.
+        private let subscriptionStore: SubscribedTypesStore
+        private let subscribedTypes: Mutex<Set<String>>
 
         /// The only path that runs `updateEntities()`. A single reachability flap makes HomeKit fire
         /// a burst of delegate callbacks, and each one would otherwise start a full rescan that
@@ -104,17 +133,15 @@ extension HomeKitAdapter {
         /// `NotificationResubscription`.
         private let resubscribeRequests = ResubscribeRequests()
 
-        #if canImport(Matter)
-        /// Eve Thermos paired over Matter report their valve position and temperature offset only there; the server asks for it, see `EveMatterValvePoller`.
-        private let eveMatterValvePoller = EveMatterValvePoller()
-        #endif
-
-        /// Reads battery level, temperature and humidity every `CharacteristicsType.pollInterval`, see `startPolling()`.
-        private var pollTask: Task<Void, Never>?
-
-        init(entityStream: AsyncStream<EntityStorageItem>, entityStreamContinuation: AsyncStream<EntityStorageItem>.Continuation) {
-            self.entityStream = entityStream
-            self.entityStreamContinuation = entityStreamContinuation
+        init(reportStream: AsyncStream<RawReport>,
+             reportStreamContinuation: AsyncStream<RawReport>.Continuation,
+             subscriptions: SubscribedTypesStore) {
+            self.reportStream = reportStream
+            self.reportStreamContinuation = reportStreamContinuation
+            self.subscriptionStore = subscriptions
+            (inventoryChanges, inventoryChangesContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+            // Without a stored list the adapter subscribes to nothing until the server sends one.
+            self.subscribedTypes = Mutex(subscriptions.load())
 
             manager = HMHomeManager()
             super.init()
@@ -124,13 +151,6 @@ extension HomeKitAdapter {
             manager.delegate = self
 
             startManagerResets()
-            startPolling()
-            #if canImport(Matter)
-            #endif
-        }
-
-        deinit {
-            pollTask?.cancel()
         }
 
         /// The longest the whole inventory may take (waiting for the homes and reading the values); it stays below
@@ -235,6 +255,7 @@ extension HomeKitAdapter {
             log.info("updateEntities() — processing \(allCharacteristics.count) characteristics")
 
             let resubscribeReasons = await resubscribeRequests.take()
+            let types = subscribedTypes.withLock { $0 }
 
             // subscribe all new characteristics
             var subscriptionChanges = 0
@@ -249,18 +270,10 @@ extension HomeKitAdapter {
 
                 accessory.delegate = self
 
-                let shouldSubscribe = characteristic.shouldSubscribe
-                let entityType = characteristic.entityCharacteristicType
-                let isDropped = characteristic.entityId == nil
-                // Most dropped characteristics are expected (firmware version, name, ...); a thermostat's
-                // are not, because their history silently stays empty.
-                let isUnexpectedDrop = isDropped
-                    && (HeatingControlCharacteristic.isHeatingService(characteristic.service?.serviceType) || entityType != nil)
+                let shouldSubscribe = types.contains(characteristic.characteristicType.uppercased())
                 // The type UUIDs identify characteristics HomeKit only calls "Custom", e.g. Eve's valve position.
-                log.log(level: isUnexpectedDrop ? .notice : .info, "Characteristic found", metadata: characteristic.logMetadata.merging([
-                    "entityType": "\(entityType.map { "\($0)" } ?? "nil")",
-                    "shouldSubscribe": "\(shouldSubscribe)",
-                    "dropped": "\(isDropped)"
+                log.debug("Characteristic found", metadata: characteristic.logMetadata.merging([
+                    "shouldSubscribe": "\(shouldSubscribe)"
                 ]) { _, new in new })
 
                 do {
@@ -282,13 +295,13 @@ extension HomeKitAdapter {
                 }
             }
 
-            // send all items initially that are subscribed or polled (the battery is read here, not subscribed)
-            await yieldReadings(of: homes.readableCharacteristics.filter(\.shouldReport), priority: .medium)
+            // send the values of all subscribed characteristics initially
+            await yieldReadings(of: homes.readableCharacteristics.filter { types.contains($0.characteristicType.uppercased()) }, priority: .medium)
 
             if let resubscribeReasons {
                 log.info("Resubscribed characteristic notifications", metadata: [
                     "reasons": "\(resubscribeReasons.joined(separator: ","))",
-                    "characteristics": "\(allCharacteristics.filter(\.shouldSubscribe).count)",
+                    "characteristics": "\(allCharacteristics.filter { types.contains($0.characteristicType.uppercased()) }.count)",
                     "failures": "\(subscriptionErrors)"
                 ])
             }
@@ -297,41 +310,28 @@ extension HomeKitAdapter {
             log.info("updateEntities() — completed in \(duration) (changes: \(subscriptionChanges), errors: \(subscriptionErrors))")
         }
 
-        /// Reads `characteristics` once each and yields the values onto the entity stream.
+        /// Reads `characteristics` once each and yields the values onto the report stream.
         private func yieldReadings(of characteristics: [HMCharacteristic], priority: TaskPriority) async {
-            let jobs: [@Sendable () async -> EntityStorageItem?] = characteristics.map { characteristic in
-                { await characteristic.getEntityStorageItem() }
+            let jobs: [@Sendable () async -> RawReport?] = characteristics.map { characteristic in
+                { await characteristic.rawReport() }
             }
             // Each reading goes on as soon as its read finished, not when the slowest read did.
-            await passOnAsCompleted(jobs, priority: priority) { item in
-                self.entityStreamContinuation.yield(item)
+            await passOnAsCompleted(jobs, priority: priority) { report in
+                self.reportStreamContinuation.yield(report)
             }
         }
 
-        /// Reads the polled characteristics (battery level, temperature, humidity) every `pollInterval`, in addition
-        /// to the read of every full resync. Notifications are unreliable for some standalone sensors and the battery
-        /// is not subscribed. The server keeps an unchanged value out of the history. The task ends with the manager.
-        private func startPolling() {
-            pollTask = Task(priority: .low) { [weak self] in
-                while !Task.isCancelled {
-                    do {
-                        try await Task.sleep(for: CharacteristicsType.pollInterval)
-                    } catch {
-                        return
-                    }
-                    guard let self else { return }
-                    await pollCharacteristics()
-                }
+        /// Keeps the list of types the server wants subscribed and applies it: new types are subscribed, types that
+        /// left the list are not any more, and the values of the subscribed ones are sent once.
+        func setSubscriptions(_ list: SubscriptionList) async {
+            subscriptionStore.save(list)
+            let types = Set(list.types.map { $0.uppercased() })
+            let changed = subscribedTypes.withLock { current in
+                defer { current = types }
+                return current != types
             }
-        }
-
-        private func pollCharacteristics() async {
-            let start = ContinuousClock.now
-            let homes = await homesPublisher.get()
-            let characteristics = homes.readableCharacteristics.filter(\.shouldPoll)
-            log.info("pollCharacteristics() — reading \(characteristics.count) characteristics")
-            await yieldReadings(of: characteristics, priority: .low)
-            log.info("pollCharacteristics() — completed in \(start.duration(to: .now))")
+            log.info("Subscription list set", metadata: ["types": "\(types.count)", "changed": "\(changed)"])
+            await updateEntitiesNow()
         }
 
         private func update(homes: [HMHome], resubscribeReason: String? = nil, releasesRetiredManager: Bool = false) {
@@ -340,7 +340,7 @@ extension HomeKitAdapter {
                 home.delegate = self
             }
 
-            // `homesPublisher` stays immediate: `getAllEntitiesLive()` and `perform(_:)` read the
+            // `homesPublisher` stays immediate: `read(_:)` and `write(_:)` read the
             // homes through it, and its first value unblocks callers that are already waiting.
             Task {
                 await homesPublisher.send(homes)
@@ -370,24 +370,6 @@ extension HomeKitAdapter {
                     resetManager()
                 }
             }
-        }
-
-        func listThermostats() async throws -> [Thermostat] {
-            #if canImport(Matter)
-            let homes = await homesPublisher.get()
-            return await eveMatterValvePoller.thermostats(in: homes)
-            #else
-            return []
-            #endif
-        }
-
-        func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] {
-            #if canImport(Matter)
-            let homes = await homesPublisher.get()
-            return try await eveMatterValvePoller.read(thermostat, homes: homes)
-            #else
-            throw OptionalError.notFound
-            #endif
         }
 
         @MainActor
@@ -422,13 +404,62 @@ extension HomeKitAdapter.HomeKitHomeManager: HMHomeManagerDelegate {
 
 extension HomeKitAdapter.HomeKitHomeManager: HMHomeDelegate {
     func home(_ home: HMHome, didAdd accessory: HMAccessory) {
-        log.info("home:didAdd accessory \(accessory.name)")
+        log.info("home:didAdd accessory", metadata: ["accessory": "\(accessory.name)"])
         update(homes: manager.homes)
+        inventoryChangesContinuation.yield()
     }
 
     func home(_ home: HMHome, didRemove accessory: HMAccessory) {
-        log.info("home:didRemove accessory \(accessory.name)")
+        log.info("home:didRemove accessory", metadata: ["accessory": "\(accessory.name)"])
         update(homes: manager.homes)
+        inventoryChangesContinuation.yield()
+    }
+
+    /// The accessory moved to another room: the server's directory ends its placement and begins a new one.
+    func home(_ home: HMHome, didUpdate room: HMRoom, for accessory: HMAccessory) {
+        log.info("home:didUpdate room for accessory", metadata: ["accessory": "\(accessory.name)", "room": "\(room.name)"])
+        update(homes: manager.homes)
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didAdd room: HMRoom) {
+        log.info("home:didAdd room", metadata: ["room": "\(room.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didRemove room: HMRoom) {
+        log.info("home:didRemove room", metadata: ["room": "\(room.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didUpdateNameFor room: HMRoom) {
+        log.info("home:didUpdateNameFor room", metadata: ["room": "\(room.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func homeDidUpdateName(_ home: HMHome) {
+        log.info("homeDidUpdateName", metadata: ["home": "\(home.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didAdd zone: HMZone) {
+        log.info("home:didAdd zone", metadata: ["zone": "\(zone.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didRemove zone: HMZone) {
+        log.info("home:didRemove zone", metadata: ["zone": "\(zone.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didAdd room: HMRoom, to zone: HMZone) {
+        log.info("home:didAdd room to zone", metadata: ["room": "\(room.name)", "zone": "\(zone.name)"])
+        inventoryChangesContinuation.yield()
+    }
+
+    func home(_ home: HMHome, didRemove room: HMRoom, from zone: HMZone) {
+        log.info("home:didRemove room from zone", metadata: ["room": "\(room.name)", "zone": "\(zone.name)"])
+        inventoryChangesContinuation.yield()
     }
 
     func home(_ home: HMHome, didEncounterError error: any Error, for accessory: HMAccessory) {
@@ -444,8 +475,9 @@ extension HomeKitAdapter.HomeKitHomeManager: HMHomeDelegate {
 
 extension HomeKitAdapter.HomeKitHomeManager: HMAccessoryDelegate {
     func accessoryDidUpdateName(_ accessory: HMAccessory) {
-        log.info("accessory:accessoryDidUpdateName(HMAccessory) \(accessory.name)")
+        log.info("accessory:accessoryDidUpdateName(HMAccessory)", metadata: ["accessory": "\(accessory.name)"])
         update(homes: manager.homes)
+        inventoryChangesContinuation.yield()
 
     }
     func accessoryDidUpdateReachability(_ accessory: HMAccessory) {
@@ -462,18 +494,12 @@ extension HomeKitAdapter.HomeKitHomeManager: HMAccessoryDelegate {
         update(homes: manager.homes)
     }
     func accessory(_ accessory: HMAccessory, service: HMService, didUpdateValueFor characteristic: HMCharacteristic) {
-        // Every characteristic of a thermostat accessory, its "Custom" ones in separate services included.
-        if accessory.services.contains(where: { HeatingControlCharacteristic.isHeatingService($0.serviceType) }) {
-            log.debug("Heating characteristic value updated", metadata: characteristic.logMetadata.merging([
-                "value": "\(characteristic.value.map { "\($0)" } ?? "nil")"
-            ]) { _, new in new })
-        }
         Task {
             // The notification carries the value: no second read, which a sleepy battery sensor may fail.
-            let item = await characteristic.getEntityStorageItem(readingFirst: false)
-            log.info("home:didUpdateValueFor accessory [\(accessory.room?.name ?? "") @ \(characteristic.service?.name ?? "")] changed characteristic [\(characteristic.localizedDescription)]")
-            guard let item else { return }
-            self.entityStreamContinuation.yield(item)
+            let report = await characteristic.rawReport(readingFirst: false)
+            log.debug("Characteristic updated", metadata: ["room": "\(accessory.room?.name ?? "")", "service": "\(characteristic.service?.name ?? "")", "characteristic": "\(characteristic.localizedDescription)"])
+            guard let report else { return }
+            self.reportStreamContinuation.yield(report)
         }
     }
     func accessory(_ accessory: HMAccessory, didUpdateAssociatedServiceTypeFor: HMService) {

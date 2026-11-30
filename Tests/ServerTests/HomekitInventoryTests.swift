@@ -4,6 +4,7 @@
 //
 
 import Foundation
+@testable import HAHomeKitModels
 @testable import HAModels
 @testable import Server
 import Synchronization
@@ -184,6 +185,23 @@ struct HomekitInventoryTests {
         try await waitUntil { count.withLock { $0 } >= 2 }
         task.cancel()
         continuation.finish()
+        await task.value
+    }
+
+    @Test("A change the adapter reports pulls the inventory at once, a burst of them once")
+    func aReportedChangeRefreshes() async throws {
+        let count = Mutex(0)
+        let sync = HomekitInventorySync(fetch: { count.withLock { $0 += 1 }; return Self.sample }, store: { _, _ in })
+        let (handshakes, handshake) = AsyncStream.makeStream(of: Void.self)
+        let (changes, change) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let task = Task { await sync.run(handshakes: handshakes, changes: changes, settle: .milliseconds(20), interval: .seconds(3600)) }
+
+        for _ in 0 ..< 3 { change.yield() }
+        try await waitUntil { count.withLock { $0 } >= 1 }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(count.withLock { $0 } == 1, "a burst of changes is one pull, and no handshake was needed")
+        task.cancel()
+        handshake.finish()
         await task.value
     }
 

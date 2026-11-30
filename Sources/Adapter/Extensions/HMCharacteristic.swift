@@ -6,7 +6,7 @@
 //
 
 #if canImport(HomeKit)
-import HAModels
+import HAHomeKitModels
 import HomeKit
 import Logging
 
@@ -37,50 +37,34 @@ extension HMCharacteristic: @retroactive Comparable {
         return properties.contains(HMCharacteristicPropertySupportsEventNotification)
     }
 
-    /// - Parameter readingFirst: `false` builds the item from the value the characteristic already holds, e.g. the one a notification delivered.
-    func getEntityStorageItem(readingFirst: Bool = true) async -> EntityStorageItem? {
-        let timestamp = Date() // since we have no better date when this changed, so we use this date here
+    var isWritable: Bool {
+        return properties.contains(HMCharacteristicPropertyWritable)
+    }
 
-        guard let entityId else {
-            // Classified once per setup in the `Characteristic found` log; this runs on every refresh.
-            homeKitLogger.debug("Skipped characteristic without entity id", metadata: logMetadata)
+    /// The address of the characteristic: the identifiers of its accessory, service and itself.
+    var address: HomeKitAddress? {
+        guard let service, let accessory = service.accessory else { return nil }
+        return HomeKitAddress(accessory: accessory.uniqueIdentifier.uuidString,
+                              service: service.uniqueIdentifier.uuidString,
+                              characteristic: uniqueIdentifier.uuidString)
+    }
+
+    /// The characteristic as the raw report the adapter passes on, nothing filtered or interpreted.
+    /// - Parameter readingFirst: `false` packs the value the characteristic already holds, e.g. the one a notification delivered.
+    func rawReport(readingFirst: Bool = true) async -> RawReport? {
+        let timestamp = Date() // since we have no better date when this changed, so we use this date here
+        guard let address else {
+            // The back-reference can be transiently nil while HomeKit re-builds its object graph.
+            homeKitLogger.debug("Skipped characteristic without address", metadata: logMetadata)
             return nil
         }
         guard isReadable else {
             homeKitLogger.error("Characteristic is not readable", metadata: logMetadata)
             return nil
         }
-        let type = entityId.characteristicType
-        let context = HomeKitValueMapping.Context(
-            characteristicType: characteristicType,
-            minimumValue: metadata?.minimumValue?.doubleValue,
-            maximumValue: metadata?.maximumValue?.doubleValue
-        )
         do {
             if readingFirst { try await readValue() }
-            // Taken right after the read: the sibling reads below must not mix a later hue with an earlier saturation.
-            let raw = value
-            var context = context
-            if type == .color {
-                (context.saturation, context.brightness) = try await colorSiblingValues(reading: readingFirst)
-            }
-            // The checked init only refuses a value its descriptor rejects, which the mapping tests rule out.
-            guard let mapped = HomeKitValueMapping.value(type, raw: raw, context: context),
-                  let item = EntityStorageItem(entityId: entityId, timestamp: timestamp, value: mapped) else {
-                if type == .heatingMode || type == .valvePosition {
-                    homeKitLogger.warning("Unusable heating characteristic value, stored as nil", metadata: logMetadata.merging(["rawValue": "\(String(describing: raw))"]) { _, new in new })
-                } else {
-                    assertionFailure("\(type) characteristic value is not valid - value: \(String(describing: raw)), min: \(String(describing: metadata?.minimumValue)), max: \(String(describing: metadata?.maximumValue))")
-                }
-                return EntityStorageItem(entityId: entityId, timestamp: timestamp)
-            }
-            if type.isHeatingRelated {
-                homeKitLogger.debug("Read heating characteristic", metadata: logMetadata.merging([
-                    "entityType": "\(type)",
-                    "value": "\(mapped)"
-                ]) { _, new in new })
-            }
-            return item
+            return RawReport(address: address, type: characteristicType, value: RawValue(homeKitValue: value), timestamp: timestamp)
         } catch {
             // this might occur when e.g. the IKEA hub or a device is not available
             homeKitLogger.warning("Error while getting characteristic data - \(self.service?.accessory?.room?.name ?? "")@\(self.service?.accessory?.name ?? "") - \(self)\n\(error)")
@@ -101,40 +85,6 @@ extension HMCharacteristic: @retroactive Comparable {
         ]
     }
 
-    /// The `Saturation` and `Brightness` values of the service, which a colour is made of together with the hue.
-    private func colorSiblingValues(reading: Bool) async throws -> (saturation: Any?, brightness: Any?) {
-        var saturation: Any?
-        var brightness: Any?
-        for characteristic in service?.characteristics ?? [] {
-            if characteristic.characteristicType == HMCharacteristicTypeSaturation {
-                if reading { try await characteristic.readValue() }
-                saturation = characteristic.value
-            } else if characteristic.characteristicType == HMCharacteristicTypeBrightness {
-                if reading { try await characteristic.readValue() }
-                brightness = characteristic.value
-            }
-        }
-        return (saturation, brightness)
-    }
-
-    var entityId: EntityId? {
-        guard let placeId = service?.accessory?.room?.name,
-              let name = service?.accessory?.name,
-              let characteristicType = entityCharacteristicType else { return nil }
-        return EntityId(placeId: placeId, name: name, characteristicsName: service?.name, characteristic: characteristicType)
-    }
-
-    var shouldSubscribe: Bool {
-        // false if we don't know the characteristic
-        entityCharacteristicType?.isSubscribed ?? false
-    }
-
-    /// Our type for this characteristic, or `nil`; unlike `entityCharacteristicType` quiet about unmapped ones.
-    var mappedCharacteristicType: CharacteristicsType? {
-        HomeKitCharacteristic(characteristicType: characteristicType)?
-            .toCharacteristicsType(serviceType: service?.serviceType, isBoolFormat: metadata?.format == HMCharacteristicMetadataFormatBool)
-    }
-
     /// One read of the value as text for the inventory; `nil` when the read fails.
     func inventoryValue() async -> String? {
         do {
@@ -146,38 +96,22 @@ extension HMCharacteristic: @retroactive Comparable {
         }
     }
 
-    /// The characteristic as an entry of the inventory.
+    /// The characteristic as an entry of the inventory. What it maps to is for the server to say.
     func inventory(value: String?) -> HomeKitInventory.Characteristic {
         HomeKitInventory.Characteristic(
             type: characteristicType,
             typeDescription: localizedDescription,
             isReadable: isReadable,
             isNotifiable: isNotifiable,
-            isWritable: properties.contains(HMCharacteristicPropertyWritable),
-            mappedType: mappedCharacteristicType,
-            value: value
+            isWritable: isWritable,
+            value: value,
+            uniqueIdentifier: uniqueIdentifier.uuidString,
+            format: metadata?.format,
+            units: metadata?.units,
+            minimumValue: metadata?.minimumValue?.doubleValue,
+            maximumValue: metadata?.maximumValue?.doubleValue,
+            stepValue: metadata?.stepValue?.doubleValue
         )
-    }
-
-    /// Whether a resync yields this characteristic's value to the server: it is subscribed or polled.
-    var shouldReport: Bool {
-        entityCharacteristicType?.isReported ?? false
-    }
-
-    /// Whether the periodic poll reads this characteristic.
-    var shouldPoll: Bool {
-        entityCharacteristicType?.isPolled ?? false
-    }
-
-    private static let skippableCharacteristics = Set(["Active", "Camera Operating Mode Indicator", "Charging State", "Configured Name", "Cooling Threshold Temperature", "Current Heater Cooler State", "Current Heating Cooling State", "Custom", "Event Snapshots Active", "Firmware Version", "Hardware Version", "In Use", "Is Configured", "Label Index", "Lock Mechanism Current State", "Lock Mechanism Target State", "Lock Physical Controls", "Manufacturer", "Model", "Mute", "Name", "Night Vision", "Outlet In Use", "Program Mode", "Recording Audio Active", "Remaining Duration", "Saturation", "Serial Number", "Set Duration", "Software Version", "Status Active", "Status Fault", "Status Low Battery", "Temperature Display Units", "Valve Type", "Volatile Organic Compound Density", "Volume", "Programmable Switch Event", "Smoke Detected", "Leak Detected", "Status Tampered"])
-    var entityCharacteristicType: CharacteristicsType? {
-        guard let homeKitCharacteristic = HomeKitCharacteristic(characteristicType: characteristicType) else {
-            guard !Self.skippableCharacteristics.contains(localizedDescription) else { return nil }
-            homeKitLogger.warning("Failed to get entity characteristic type", metadata: logMetadata)
-            assertionFailure()
-            return nil
-        }
-        return homeKitCharacteristic.toCharacteristicsType(serviceType: service?.serviceType, isBoolFormat: metadata?.format == HMCharacteristicMetadataFormatBool)
     }
 }
 #endif

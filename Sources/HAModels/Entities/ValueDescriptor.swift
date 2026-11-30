@@ -197,8 +197,10 @@ public struct ValueDescriptor: Sendable, Equatable {
             return number()
         case .energyPrice:
             return number()
-        case .deadline:
+        case .deadline, .fireplaceQuestion:
             return structured(shape: .textWithNumber, constraint: .deadlineText)
+        case .fireplaceState:
+            return bool(isSettableFromApp: true)
         case .color:
             return structured(shape: .text, constraint: .colorText)
         }

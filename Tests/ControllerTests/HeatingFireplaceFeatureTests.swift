@@ -12,11 +12,16 @@ import Testing
 import UserNotifications
 
 private final class Calls: @unchecked Sendable {
-    private let lock = NSLock()
-    private var entries: [Bool] = []
+    struct Call: Equatable {
+        let room: RoomID
+        let isOn: Bool
+    }
 
-    func append(_ entry: Bool) { lock.withLock { entries.append(entry) } }
-    var all: [Bool] { lock.withLock { entries } }
+    private let lock = NSLock()
+    private var entries: [Call] = []
+
+    func append(_ room: RoomID, _ isOn: Bool) { lock.withLock { entries.append(Call(room: room, isOn: isOn)) } }
+    var all: [Call] { lock.withLock { entries } }
 }
 
 @MainActor
@@ -25,35 +30,46 @@ struct HeatingFireplaceFeatureTests {
     private struct Failure: Error, Equatable {}
 
     private let start = Date(timeIntervalSince1970: 1_000_000)
+    private let living = HeatingPreviewData.roomID(named: "Wohnzimmer")
+    private let cabin = HeatingPreviewData.roomID(named: "Hütte")
 
-    private func store(initial: FireplaceState = .off, loaded: FireplaceState = .off,
-                       switching: @escaping @Sendable (Bool) async throws -> FireplaceState,
+    private func info(_ room: RoomID, _ name: String, _ state: FireplaceState) -> FireplaceInfo {
+        FireplaceInfo(roomID: room, roomName: name, homeName: "Zuhause", state: state)
+    }
+
+    private func livingInfo(_ state: FireplaceState) -> FireplaceInfo { info(living, "Wohnzimmer", state) }
+
+    private func store(initial: [FireplaceInfo],
+                       loaded: [FireplaceInfo]? = nil,
+                       switching: @escaping @Sendable (RoomID, Bool) async throws -> FireplaceState,
                        calls: Calls = Calls()) -> TestStoreOf<HeatingFeature> {
         var state = HeatingFeature.State()
-        state.fireplace = initial
+        state.fireplaces = initial
         let now = start
+        let loaded = loaded ?? initial
         return TestStore(initialState: state) {
             HeatingFeature()
         } withDependencies: {
             $0.date = .constant(now)
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
-            $0.serverClient.getFireplace = { loaded }
-            $0.serverClient.setFireplace = { isOn in
-                calls.append(isOn)
-                return try await switching(isOn)
+            $0.serverClient.getFireplaces = { loaded }
+            $0.serverClient.setFireplace = { room, isOn in
+                calls.append(room, isOn)
+                return try await switching(room, isOn)
             }
         }
     }
 
-    @Test("loading the tab reads the fireplace state from the server")
+    @Test("loading the tab reads the fireplaces from the server")
     func loadsState() async {
         let burning = FireplaceState(isOn: true, since: start.addingTimeInterval(-3_600))
-        let store = store(loaded: burning, switching: { _ in .off })
+        let store = store(initial: [], loaded: [livingInfo(burning)], switching: { _, _ in .off })
         store.exhaustivity = .off
 
         await store.send(.task)
-        await store.receive(\.fireplaceLoaded.success)
+        await store.receive(\.fireplacesLoaded.success)
 
+        #expect(store.state.fireplaces == [livingInfo(burning)])
         #expect(store.state.fireplace == burning)
     }
 
@@ -61,71 +77,181 @@ struct HeatingFireplaceFeatureTests {
     func switchOn() async {
         let answer = FireplaceState(isOn: true, since: start.addingTimeInterval(2))
         let calls = Calls()
-        let store = store(switching: { _ in answer }, calls: calls)
+        let store = store(initial: [livingInfo(.off)], switching: { _, _ in answer }, calls: calls)
 
-        await store.send(.setFireplace(true)) {
-            $0.fireplace = FireplaceState(isOn: true, since: self.start)
+        await store.send(.setFireplace(living, true)) {
+            $0.fireplaces = [self.livingInfo(FireplaceState(isOn: true, since: self.start))]
         }
-        await store.receive(\.fireplaceSwitched.success) {
-            $0.fireplace = answer
+        await store.receive(\.fireplaceSwitched) {
+            $0.fireplaces = [self.livingInfo(answer)]
         }
 
-        #expect(calls.all == [true])
+        #expect(calls.all == [.init(room: living, isOn: true)])
     }
 
     @Test("switching off asks the server and shows off")
     func switchOff() async {
         let calls = Calls()
-        let store = store(initial: FireplaceState(isOn: true, since: start), switching: { _ in .off }, calls: calls)
+        let store = store(initial: [livingInfo(FireplaceState(isOn: true, since: start))], switching: { _, _ in .off }, calls: calls)
 
-        await store.send(.setFireplace(false)) { $0.fireplace = .off }
-        await store.receive(\.fireplaceSwitched.success)
+        await store.send(.setFireplace(living, false)) { $0.fireplaces = [self.livingInfo(.off)] }
+        await store.receive(\.fireplaceSwitched)
 
-        #expect(calls.all == [false])
+        #expect(calls.all == [.init(room: living, isOn: false)])
     }
 
     @Test("asking for the state the tab shows still asks the server, which may know better")
     func staleTab() async {
         let calls = Calls()
         let answer = FireplaceState(isOn: true, since: start.addingTimeInterval(-60))
-        let store = store(initial: FireplaceState(isOn: true, since: start), switching: { _ in answer }, calls: calls)
+        let store = store(initial: [livingInfo(FireplaceState(isOn: true, since: start))], switching: { _, _ in answer }, calls: calls)
 
-        await store.send(.setFireplace(true))
-        await store.receive(\.fireplaceSwitched.success) { $0.fireplace = answer }
+        await store.send(.setFireplace(living, true))
+        await store.receive(\.fireplaceSwitched) { $0.fireplaces = [self.livingInfo(answer)] }
 
-        #expect(calls.all == [true])
+        #expect(calls.all == [.init(room: living, isOn: true)])
     }
 
     @Test("a failed switch shows the error and goes back to what the switch says")
     func failure() async {
-        let truth = FireplaceState.off
-        let store = store(loaded: truth, switching: { _ in throw Failure() })
+        let truth = [livingInfo(.off)]
+        let store = store(initial: truth, loaded: truth, switching: { _, _ in throw Failure() })
 
-        await store.send(.setFireplace(true)) {
-            $0.fireplace = FireplaceState(isOn: true, since: start)
+        await store.send(.setFireplace(living, true)) {
+            $0.fireplaces = [self.livingInfo(FireplaceState(isOn: true, since: self.start))]
         }
-        await store.receive(\.fireplaceSwitched.failure) {
+        await store.receive(\.fireplaceSwitched) {
             $0.fireplaceError = Failure().localizedDescription
         }
-        await store.receive(\.fireplaceLoaded.success) { $0.fireplace = truth }
+        await store.receive(\.fireplacesLoaded.success) { $0.fireplaces = truth }
         await store.send(.dismissFireplaceError) { $0.fireplaceError = nil }
     }
 
     @Test("a busy server keeps the shown state and reloads after a short delay")
     func busy() async {
         let clock = TestClock()
-        let applied = FireplaceState(isOn: true, since: start.addingTimeInterval(3))
-        let store = store(loaded: applied, switching: { _ in throw ServerClientError.busy })
+        let applied = [livingInfo(FireplaceState(isOn: true, since: start.addingTimeInterval(3)))]
+        let store = store(initial: [livingInfo(.off)], loaded: applied, switching: { _, _ in throw ServerClientError.busy })
         store.dependencies.continuousClock = clock
 
-        await store.send(.setFireplace(true)) {
-            $0.fireplace = FireplaceState(isOn: true, since: start)
+        await store.send(.setFireplace(living, true)) {
+            $0.fireplaces = [self.livingInfo(FireplaceState(isOn: true, since: self.start))]
         }
-        await store.receive(\.fireplaceSwitched.failure)
+        await store.receive(\.fireplaceSwitched)
         await clock.advance(by: .seconds(5))
-        await store.receive(\.fireplaceLoaded.success) {
-            $0.fireplace = applied
+        await store.receive(\.fireplacesLoaded.success) {
+            $0.fireplaces = applied
         }
+    }
+
+    // MARK: Two fireplaces
+
+    @Test("two fireplaces keep their own state; switching one on leaves the other alone")
+    func twoFireplacesKeepTheirOwnState() async {
+        let cabinBurning = FireplaceState(isOn: true, since: start.addingTimeInterval(-600))
+        let answer = FireplaceState(isOn: true, since: start.addingTimeInterval(2))
+        let calls = Calls()
+        let store = store(initial: [livingInfo(.off), info(cabin, "Hütte", cabinBurning)], switching: { _, _ in answer }, calls: calls)
+
+        await store.send(.setFireplace(living, true)) {
+            $0.fireplaces = [self.livingInfo(FireplaceState(isOn: true, since: self.start)), self.info(self.cabin, "Hütte", cabinBurning)]
+        }
+        await store.receive(\.fireplaceSwitched) {
+            $0.fireplaces = [self.livingInfo(answer), self.info(self.cabin, "Hütte", cabinBurning)]
+        }
+
+        #expect(calls.all == [.init(room: living, isOn: true)])
+    }
+
+    @Test("switching one of two burning fireplaces off leaves the other burning, and the title keeps the one that burns")
+    func switchingOneOffLeavesTheOther() async {
+        let livingBurning = FireplaceState(isOn: true, since: start.addingTimeInterval(-3_600))
+        let cabinBurning = FireplaceState(isOn: true, since: start.addingTimeInterval(-600))
+        let store = store(initial: [livingInfo(livingBurning), info(cabin, "Hütte", cabinBurning)], switching: { _, _ in .off })
+
+        #expect(store.state.fireplace == livingBurning)
+        await store.send(.setFireplace(living, false)) {
+            $0.fireplaces = [self.livingInfo(.off), self.info(self.cabin, "Hütte", cabinBurning)]
+        }
+        await store.receive(\.fireplaceSwitched)
+
+        #expect(store.state.fireplaces.map(\.state.isOn) == [false, true])
+        #expect(store.state.fireplace == cabinBurning)
+    }
+
+    @Test("with no fireplace burning the title shows off")
+    func titleIsOffWithoutAFire() {
+        var state = HeatingFeature.State()
+        state.fireplaces = [livingInfo(.off), info(cabin, "Hütte", .off)]
+
+        #expect(state.fireplace == .off)
+    }
+
+    @Test("the push action looks the fireplace up by the names of home and room and switches that one on")
+    func pushSwitchesOnTheNamedFireplace() async {
+        let calls = Calls()
+        let answer = FireplaceState(isOn: true, since: start.addingTimeInterval(2))
+        let store = store(initial: [livingInfo(.off), info(cabin, "Hütte", .off)], switching: { _, _ in answer }, calls: calls)
+        store.exhaustivity = .off
+
+        await store.send(.switchFireplaceOn(home: "Zuhause", room: "Hütte"))
+        await store.receive(\.setFireplace)
+        await store.receive(\.fireplaceSwitched)
+
+        #expect(calls.all == [.init(room: cabin, isOn: true)])
+        #expect(store.state.fireplaces.map(\.state.isOn) == [false, true])
+    }
+
+    @Test("a push for a fireplace the server does not list switches nothing")
+    func pushForAnUnknownFireplace() async {
+        let calls = Calls()
+        let store = store(initial: [livingInfo(.off)], switching: { _, _ in .off }, calls: calls)
+        store.exhaustivity = .off
+
+        await store.send(.switchFireplaceOn(home: "Zuhause", room: "Keller"))
+        await store.finish()
+
+        #expect(calls.all.isEmpty)
+    }
+
+    // MARK: Toolbar and push
+
+    @Test("the notification id of a reminder names home and room, and the app reads them back")
+    func notificationIdParsing() {
+        let room = FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Wohnzimmer"))
+        let id = Fireplace.reminderNotificationId(for: room)
+
+        let parsed = FireplaceNotification.fireplace(inNotificationId: id)
+        #expect(parsed?.home == "Zuhause")
+        #expect(parsed?.room == "Wohnzimmer")
+    }
+
+    @Test("every fireplace has its own reminder id")
+    func notificationIdsDiffer() {
+        let one = FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationId(for: FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Wohnzimmer"))))
+        let two = FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationId(for: FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Hütte"))))
+
+        #expect(one?.room == "Wohnzimmer")
+        #expect(two?.room == "Hütte")
+    }
+
+    @Test("an id that is no reminder, or names no room, parses to nothing")
+    func notificationIdRejectsOthers() {
+        let room = FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Wohnzimmer"))
+
+        #expect(FireplaceNotification.fireplace(inNotificationId: Fireplace.notificationId(for: room)) == nil)
+        #expect(FireplaceNotification.fireplace(inNotificationId: "window-open") == nil)
+        #expect(FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationPrefix) == nil)
+        #expect(FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationPrefix + "Zuhause") == nil)
+    }
+
+    @Test("a name with a space or a dash survives the id")
+    func notificationIdKeepsOddNames() {
+        let room = FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Bad - OG"))
+        let parsed = FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationId(for: room))
+
+        #expect(parsed?.home == "Zuhause")
+        #expect(parsed?.room == "Bad - OG")
     }
 
     @Test("the subtitle says when the server asks whether the fireplace still burns, and is empty while it is off")

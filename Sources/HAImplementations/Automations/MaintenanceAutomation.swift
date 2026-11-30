@@ -19,11 +19,11 @@ public struct MaintenanceAutomation: Automatable {
         self.time = time
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        return time.isEqual(event)
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        return time.isEqual(event, home: FunctionQuery.all(in: self).first?.home)
     }
 
     // Retention lives in the built-in `DatabaseCleanup` automation only; the type stays so existing
     // configs still decode.
-    public func execute(using hm: HomeManagable) async throws {}
+    public func execute(using homeManager: HomeManagable) async throws {}
 }

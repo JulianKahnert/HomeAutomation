@@ -19,6 +19,7 @@ public enum AnyAutomation: Codable, Sendable {
     case healthCheck(HealthCheck)
     case maintenanceAutomation(MaintenanceAutomation)
     case motionAtNight(MotionAtNight)
+    case queryValues(QueryValues)
     case restartSystem(RestartSystem)
     case roomHeating(RoomHeating)
     case setLightProperties(SetLightProperties)
@@ -37,6 +38,7 @@ public enum AnyAutomation: Codable, Sendable {
         case .fireplaceReminder(let fireplaceReminder): return fireplaceReminder
         case .fireplaceTimeout(let fireplaceTimeout): return fireplaceTimeout
         case .motionAtNight(let motionAtNight): return motionAtNight
+        case .queryValues(let queryValues): return queryValues
         case .turnOnForDuration(let turnOnForDuration): return turnOnForDuration
         #if canImport(WeatherKit)
         case .gardenWatering(let gardenWatering): return gardenWatering
@@ -71,6 +73,8 @@ public enum AnyAutomation: Codable, Sendable {
             return .maintenanceAutomation(maintenanceAutomation)
         } else if let motionAtNight = automation as? MotionAtNight {
             return .motionAtNight(motionAtNight)
+        } else if let queryValues = automation as? QueryValues {
+            return .queryValues(queryValues)
         } else if let restartSystem = automation as? RestartSystem {
             return .restartSystem(restartSystem)
         } else if let roomHeating = automation as? RoomHeating {

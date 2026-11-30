@@ -56,6 +56,10 @@ extension CharacteristicsType {
             return String(localized: "Electricity price", bundle: .module)
         case .deadline:
             return String(localized: "Deadline", bundle: .module)
+        case .fireplaceState:
+            return String(localized: "Fireplace", bundle: .module)
+        case .fireplaceQuestion:
+            return String(localized: "Fireplace question", bundle: .module)
         }
     }
 

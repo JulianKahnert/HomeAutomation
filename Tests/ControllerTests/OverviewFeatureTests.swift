@@ -18,7 +18,7 @@ struct OverviewFeatureTests {
         AutomationRun(
             automationName: "Night Light",
             startedAt: Date(timeIntervalSince1970: 0),
-            trigger: AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset"),
+            trigger: AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset"),
             outcome: outcome,
             errorDescription: error
         )

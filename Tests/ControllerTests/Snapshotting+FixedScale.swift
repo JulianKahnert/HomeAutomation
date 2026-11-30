@@ -38,7 +38,7 @@ extension Snapshotting where Value == NSView, Format == NSImage {
                     colorSpaceName: .calibratedRGB,
                     bytesPerRow: 0,
                     bitsPerPixel: 0
-                )!.retagging(with: .sRGB)!
+                ).unwrapped.retagging(with: .sRGB).unwrapped
                 bitmap.size = size
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 let image = NSImage(size: size)
@@ -50,9 +50,16 @@ extension Snapshotting where Value == NSView, Format == NSImage {
 }
 /// Text layout (hyphenation, line breaks) follows the process's preferred languages, which on a
 /// developer Mac are the system's (e.g. German) and on the CI runner English. Pinning English in the
-/// argument domain before the first render makes both lay out the same.
+/// argument domain before the first text layout makes both lay out the same.
+///
+/// The pin has to come before any view of the process is laid out, not only before the first
+/// `assertSnapshot`: the suites run in parallel in no fixed order, and one that lays out a view first
+/// locks the process into the system language. Every snapshot with long text then hyphenates
+/// differently ("Room-Heating" instead of "RoomHeating", about 4 % of the pixels) and ~30 snapshots
+/// fail until a rerun happens to order the suites differently. Each snapshot suite therefore calls
+/// this in its `init()`.
 @MainActor
-private enum SnapshotLanguage {
+enum SnapshotLanguage {
     private static var isPinned = false
 
     static func pinEnglish() {

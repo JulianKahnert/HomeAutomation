@@ -34,7 +34,7 @@ struct AutomationInfoDisplayTests {
         info.lastRun = AutomationRun(
             automationName: "a",
             startedAt: Date(timeIntervalSince1970: 0),
-            trigger: AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset"),
+            trigger: AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset"),
             outcome: .completed
         )
         #expect(info.subtitle.hasPrefix("last "))

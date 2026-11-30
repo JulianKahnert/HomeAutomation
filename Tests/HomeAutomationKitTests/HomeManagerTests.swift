@@ -117,7 +117,7 @@ private distributed actor FakeEntityAdapter: EntityAdapterable {
         []
     }
 
-    distributed func knownEntityIds() async throws -> Set<EntityId> { [] }
+    distributed func read(kinds: [CharacteristicsType]) async throws -> [EntityStorageItem] { [] }
 
     distributed func perform(_ action: HomeManagableAction) async throws {
         try await probe.perform(action)
@@ -159,13 +159,14 @@ private final class RecordingLogHandler: LogHandler, @unchecked Sendable {
 
 struct HomeManagerTests {
 
-    private let switchId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .switcher)
+    private let switchId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .switcher)
 
     /// - Parameter retryTicks: Defaults to a stream that finishes right away, so retries only happen
     ///   in the tests that drive them.
     private func makeHomeManager(probe: AdapterProbe,
                                  storageRepo: any StorageRepository = MockStorageRepository(),
-                                 onReportedChange: @escaping @Sendable (EntityStorageItem) -> Void = { _ in },
+                                 directory: any FunctionDirectory = TestIDsDirectory(),
+                                 onReportedChange: @escaping @Sendable (Reading) -> Void = { _ in },
                                  retryTicks: AsyncStream<Void> = AsyncStream { _ in },
                                  persistRetryDelays: [Duration] = [.zero, .zero],
                                  journal: Journal = Journal(store: InMemoryJournalStore()),
@@ -175,6 +176,7 @@ struct HomeManagerTests {
                                  storageRepo: storageRepo,
                                  notificationSender: MockNotificationSender(),
                                  location: Location(latitude: 0, longitude: 0),
+                                 directory: directory,
                                  journal: journal,
                                  onReportedChange: onReportedChange,
                                  retryTicks: retryTicks,
@@ -191,8 +193,8 @@ struct HomeManagerTests {
 
     // MARK: - server-owned entities
 
-    private let holidayId = EntityId.serverOwned(name: "holiday", characteristic: .switcher)
-    private let priceId = EntityId.serverOwned(name: "price", characteristic: .temperatureSensor)
+    private let holidayId = PropertyKey.serverOwned(name: "holiday", characteristic: .switcher)
+    private let priceId = PropertyKey.serverOwned(name: "price", characteristic: .temperatureSensor)
 
     @Test("A report tells whether the state changed and a repeated value changes nothing and keeps the timestamp")
     func reportTellsWhetherItChanged() async throws {
@@ -226,7 +228,7 @@ struct HomeManagerTests {
     @Test("The new state holds before the changed event is handed on")
     func stateHoldsBeforeTheEvent() async throws {
         let seen = Mutex<[EntityStorageItem]>([])
-        let homeManager = await makeHomeManager(probe: AdapterProbe(), onReportedChange: { item in seen.withLock { $0.append(item) } })
+        let homeManager = await makeHomeManager(probe: AdapterProbe(), onReportedChange: { reading in seen.withLock { $0.append(reading.item) } })
 
         try await homeManager.report(holidayId, value: .bool(true))
         try await homeManager.report(holidayId, value: .bool(true))
@@ -244,7 +246,7 @@ struct HomeManagerTests {
         // the emit order shows up in at least one of them.
         for round in 0..<100 {
             let seen = Mutex<[Bool?]>([])
-            let homeManager = await makeHomeManager(probe: AdapterProbe(), onReportedChange: { item in seen.withLock { $0.append(item.isDeviceOn) } })
+            let homeManager = await makeHomeManager(probe: AdapterProbe(), onReportedChange: { reading in seen.withLock { $0.append(reading.item.isDeviceOn) } })
             let id = holidayId
 
             let turnedOn = Task { try await homeManager.report(id, value: .bool(true)) }
@@ -279,7 +281,7 @@ struct HomeManagerTests {
     @Test("A report carries its origin and is no sign of life for HomeKit")
     func reportIsNoSignOfLife() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .accessDenied()))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         await homeManager.perform(.turnOff(switchId))
         #expect(await homeManager.homeKitHealth() != .healthy)
 
@@ -293,7 +295,7 @@ struct HomeManagerTests {
     // MARK: - older reports
 
     private func report(_ isOn: Bool, at offset: TimeInterval, origin: Origin = .homekit) -> EntityStorageItem {
-        var item = EntityStorageItem(entityId: switchId, timestamp: Date(timeIntervalSince1970: 1_000_000 + offset), isDeviceOn: isOn)
+        var item = EntityStorageItem(key: switchId, timestamp: Date(timeIntervalSince1970: 1_000_000 + offset), isDeviceOn: isOn)
         item.origin = origin
         return item
     }
@@ -393,16 +395,16 @@ struct HomeManagerTests {
     @Test("The facade reads all states of one value kind")
     func statesOfOneKind() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
-        let guestsId = EntityId.serverOwned(name: "guests", characteristic: .switcher)
+        let guestsId = PropertyKey.serverOwned(name: "guests", characteristic: .switcher)
         try await homeManager.report(holidayId, value: .bool(true))
         try await homeManager.report(guestsId, value: .bool(false))
         try await homeManager.report(priceId, value: .number(0.3))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
 
-        let switches = await homeManager.states(of: .switcher).map(\.entityId)
+        let switches = await homeManager.states(of: .switcher).map(\.key)
 
         #expect(Set(switches) == [holidayId, guestsId, switchId])
-        #expect(await homeManager.states(of: .temperatureSensor).map(\.entityId) == [priceId])
+        #expect(await homeManager.states(of: .temperatureSensor).map(\.key) == [priceId])
     }
 
     @Test("A refused report throws: an entity that is not server-owned, a value that does not fit")
@@ -419,14 +421,14 @@ struct HomeManagerTests {
     @Test("The home manager lists the adapter's thermostats and reads one per call")
     func readsOneThermostatPerCall() async throws {
         let probe = AdapterProbe()
-        let bath = Thermostat(placeId: "bath", name: "Thermo", characteristicsName: nil)
-        let valve = EntityId(placeId: "bath", name: "Thermo", characteristicsName: nil, characteristic: .valvePosition)
-        await probe.setThermostats([bath: [EntityStorageItem(entityId: valve, valvePositionPercent: 40)]])
+        let bath = Thermostat(function: FunctionID(), name: "Thermo")
+        let valve = testKey(placeId: "bath", name: "Thermo", characteristicsName: nil, characteristic: .valvePosition)
+        await probe.setThermostats([bath: [EntityStorageItem(key: valve, valvePositionPercent: 40)]])
         let homeManager = await makeHomeManager(probe: probe)
 
         #expect(try await homeManager.listThermostats() == [bath])
         #expect(try await homeManager.readThermostat(bath).first?.valvePositionPercent == 40)
-        let asleep = Thermostat(placeId: "kitchen", name: "Thermo", characteristicsName: nil)
+        let asleep = Thermostat(function: FunctionID(), name: "Thermo")
         await #expect(throws: FakeAdapterError.self) { try await homeManager.readThermostat(asleep) }
     }
 
@@ -494,7 +496,7 @@ struct HomeManagerTests {
 
     // MARK: - heating writes
 
-    private let radiator = EntityId(placeId: "Kitchen", name: "Radiator", characteristicsName: nil, characteristic: .targetTemperature)
+    private let radiator = testKey(placeId: "Kitchen", name: "Radiator", characteristicsName: nil, characteristic: .targetTemperature)
 
     @Test("A radiator write with a reason lands in the journal with its value and is the last command of the radiator")
     func heatingWriteIsRecorded() async throws {
@@ -511,7 +513,9 @@ struct HomeManagerTests {
         let recorded = try #require(await journal.lastHeatingWrites().first)
         #expect(recorded.reason == .plan)
         #expect(recorded.targetTemperatureInC == 21.0)
-        #expect(await homeManager.lastHeatingWrite(of: radiator)?.targetTemperatureInC == 21.0)
+        #expect(await homeManager.lastHeatingWrite(of: radiator.function.unwrapped)?.targetTemperatureInC == 21.0)
+        #expect(await homeManager.lastHeatingWrite(ofAny: [FunctionID(UUID()), radiator.function.unwrapped])?.targetTemperatureInC == 21.0)
+        #expect(await homeManager.lastHeatingWrite(ofAny: [FunctionID(UUID())]) == nil)
     }
 
     @Test("A command without a reason, a duplicate and a failed write are not recorded")
@@ -537,7 +541,7 @@ struct HomeManagerTests {
         }
         await failing.flush()
         #expect(await failing.lastHeatingWrites().isEmpty)
-        #expect(await failingManager.lastHeatingWrite(of: radiator) == nil)
+        #expect(await failingManager.lastHeatingWrite(of: radiator.function.unwrapped) == nil)
     }
 
     @Test("A slow command that fails does not queue a retry over a newer command of its entity")
@@ -612,12 +616,12 @@ struct HomeManagerTests {
         let lines = handler.recorded.filter { $0.message == "Command" }
         #expect(lines.count == 3)
         #expect(lines.allSatisfy { $0.level == .info })
-        #expect(lines[0].metadata["entity"] == "\(radiator)")
+        #expect(lines[0].metadata["key"] == "\(radiator)")
         #expect(lines[0].metadata["action"] == "\(HomeManagableAction.setTargetTemperature(radiator, celsius: 19).actionName)")
         #expect(lines[0].metadata["reason"] == "plan")
         #expect(lines[0].metadata["run"] == "\(runId.uuidString)")
         #expect(lines[1].metadata["reason"] == "none")
-        #expect(lines[1].metadata["entity"] == "\(switchId)")
+        #expect(lines[1].metadata["key"] == "\(switchId)")
         #expect(lines[1].metadata["cacheHit"] == "false")
         #expect(lines[2].metadata["cacheHit"] == "true")
     }
@@ -693,13 +697,13 @@ struct HomeManagerTests {
 
     @Test("Failed commands for different characteristics of one device are retried independently")
     func retriesAreKeyedPerCharacteristic() async {
-        let brightnessId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .brightness)
-        let colorTemperatureId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .colorTemperature)
+        let brightnessId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .brightness)
+        let colorTemperatureId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .colorTemperature)
         let (ticks, tickContinuation) = AsyncStream<Void>.makeStream(of: Void.self)
         let probe = AdapterProbe(failure: .unreachable)
         let homeManager = await makeHomeManager(probe: probe, retryTicks: ticks)
 
-        // the characteristic is part of the EntityId, so these occupy separate retry slots
+        // the characteristic is part of the PropertyKey, so these occupy separate retry slots
         await homeManager.perform(.setBrightness(brightnessId, 0.4))
         await homeManager.perform(.setColorTemperature(colorTemperatureId, 0.6))
         #expect(await probe.startedPerforms == 2)
@@ -732,7 +736,7 @@ struct HomeManagerTests {
         let probe = AdapterProbe(failure: .unreachable)
         let homeManager = await makeHomeManager(probe: probe, retryTicks: ticks)
 
-        let brightnessId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .brightness)
+        let brightnessId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .brightness)
 
         await homeManager.perform(.turnOff(switchId))   // fails and is queued
         await homeManager.perform(.setBrightness(brightnessId, 0.4))   // fails and is queued, another entity
@@ -750,20 +754,25 @@ struct HomeManagerTests {
     func queuedOffIsReplacedByTheClosing() async throws {
         let (ticks, tickContinuation) = AsyncStream<Void>.makeStream(of: Void.self)
         let probe = AdapterProbe(failure: .unreachable)
-        let homeManager = await makeHomeManager(probe: probe, retryTicks: ticks)
-        let thermo = Radiator(query: .init(placeId: "Kitchen", name: "Thermo"))
-        let window = WindowContactSensor(query: .init(placeId: "Kitchen", name: "Window"))
+        let thermo = Radiator(query: .init(room: "Kitchen", device: "Thermo"))
+        let window = WindowContactSensor(query: .init(room: "Kitchen", device: "Window"))
+        let homeManager = await makeHomeManager(probe: probe, directory: testDirectory(thermo, window), retryTicks: ticks)
         let plan = HeatingPlan([.init(weekdays: [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday], switchPoints: [SwitchPoint(hour: 6, targetInC: 21)])])
-        let room = RoomHeating("heating-kitchen", placeId: "Kitchen", radiators: [thermo], contacts: [.window(window)],
+        let room = RoomHeating("heating-kitchen",
+                               home: testHome,
+                               room: "Kitchen",
+                               radiators: [thermo],
+                               contacts: [.window(window)],
                                configuration: HeatingConfiguration(standardPlan: plan))
 
         // the window has been open past its delay: the off fails and waits for its retry
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: window.contactSensorId, timestamp: Date().addingTimeInterval(-600), isContactOpen: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: window.contactSensorQuery.testKey, timestamp: Date().addingTimeInterval(-600), isContactOpen: true))
         try await room.execute(using: homeManager, now: Date(), sleep: { _ in })
-        #expect(await homeManager.queuedRetry(of: thermo.heatingId) == .setHeating(thermo.heatingId, active: false))
+        #expect(await homeManager.queuedRetry(of: thermo.heatingQuery.testKey) == .setHeating(thermo.heatingQuery.testKey, active: false))
+        #expect(await homeManager.queuedRetry(ofAny: [switchId, thermo.heatingQuery.testKey]) == .setHeating(thermo.heatingQuery.testKey, active: false))
 
         // the window closes before the retry went through
-        let closed = EntityStorageItem(entityId: window.contactSensorId, timestamp: Date(), isContactOpen: false)
+        let closed = EntityStorageItem(key: window.contactSensorQuery.testKey, timestamp: Date(), isContactOpen: false)
         await homeManager.addEntityHistory(closed)
         #expect(try await room.shouldTrigger(with: .change(entity: closed), using: homeManager))
         try await room.execute(using: homeManager, now: Date(), sleep: { _ in })
@@ -775,8 +784,8 @@ struct HomeManagerTests {
             Self.setHeatingActions(await probe.performedActions).count == 3
         }
         let heating = Self.setHeatingActions(await probe.performedActions)
-        #expect(heating == [.setHeating(thermo.heatingId, active: false), .setHeating(thermo.heatingId, active: true), .setHeating(thermo.heatingId, active: true)])
-        #expect(await homeManager.queuedRetry(of: thermo.heatingId) == nil)
+        #expect(heating == [.setHeating(thermo.heatingQuery.testKey, active: false), .setHeating(thermo.heatingQuery.testKey, active: true), .setHeating(thermo.heatingQuery.testKey, active: true)])
+        #expect(await homeManager.queuedRetry(of: thermo.heatingQuery.testKey) == nil)
     }
 
     // MARK: - fireplace
@@ -785,15 +794,15 @@ struct HomeManagerTests {
     func fireplaceRepeatedOnKeepsStart() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
 
-        #expect(try await homeManager.report(Fireplace.stateId, value: .bool(true), origin: .app))
-        let since = try #require(try await Fireplace.state(with: homeManager).since)
+        #expect(try await homeManager.report(testFireplaceRoom.stateQuery.testKey, value: .bool(true), origin: .app))
+        let since = try #require(try await Fireplace.state(of: TestIDs.shared.roomID(home: testHome, room: testFireplaceRoom.room), with: homeManager).since)
         await eventually("the clock moved past the start") { Date() > since }
-        #expect(try await homeManager.report(Fireplace.stateId, value: .bool(true), origin: .app) == false)
+        #expect(try await homeManager.report(testFireplaceRoom.stateQuery.testKey, value: .bool(true), origin: .app) == false)
 
-        #expect(try await Fireplace.state(with: homeManager) == FireplaceState(isOn: true, since: since))
-        #expect(try await homeManager.report(Fireplace.stateId, value: .bool(false), origin: .server))
-        #expect(try await Fireplace.state(with: homeManager) == .off)
-        #expect(try await homeManager.getCurrentEntity(with: Fireplace.stateId).origin == .server)
+        #expect(try await Fireplace.state(of: TestIDs.shared.roomID(home: testHome, room: testFireplaceRoom.room), with: homeManager) == FireplaceState(isOn: true, since: since))
+        #expect(try await homeManager.report(testFireplaceRoom.stateQuery.testKey, value: .bool(false), origin: .server))
+        #expect(try await Fireplace.state(of: TestIDs.shared.roomID(home: testHome, room: testFireplaceRoom.room), with: homeManager) == .off)
+        #expect(try await homeManager.getCurrentEntity(with: testFireplaceRoom.stateQuery.testKey).origin == .server)
     }
 
     // MARK: - entity history
@@ -802,7 +811,7 @@ struct HomeManagerTests {
     func unknownEntityCountsAsChange() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)))
     }
 
     @Test("A replay that only differs in timestamp is not a change")
@@ -810,16 +819,16 @@ struct HomeManagerTests {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
         let timestamp = Date()
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: timestamp, isDeviceOn: true)))
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: timestamp.addingTimeInterval(30), isDeviceOn: true)) == false)
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: timestamp, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: timestamp.addingTimeInterval(30), isDeviceOn: true)) == false)
     }
 
     @Test("A new value is a change")
     func newValueIsAChange() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)))
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: false)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: false)))
     }
 
     @Test("A value-identical replay is not written to storage")
@@ -828,9 +837,9 @@ struct HomeManagerTests {
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
         let timestamp = Date()
 
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: timestamp, isDeviceOn: true))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: timestamp.addingTimeInterval(30), isDeviceOn: true))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: timestamp.addingTimeInterval(60), isDeviceOn: false))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: timestamp, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: timestamp.addingTimeInterval(30), isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: timestamp.addingTimeInterval(60), isDeviceOn: false))
         // The replay never reaches the serial queue and the queue is FIFO, so once the third
         // event is saved the counts are final.
         await storage.waitForAdds(2)
@@ -846,9 +855,9 @@ struct HomeManagerTests {
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
         let timestamp = Date().addingTimeInterval(-3 * 3600)
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: timestamp, isDeviceOn: true)))
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: Date(), isDeviceOn: true)) == false)
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: Date(), isDeviceOn: false)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: timestamp, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: Date(), isDeviceOn: true)) == false)
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: Date(), isDeviceOn: false)))
         await storage.waitForAdds(2)
 
         #expect(await storage.added.map(\.isDeviceOn) == [true, false])
@@ -857,11 +866,11 @@ struct HomeManagerTests {
     @Test("A replay is a sign of life for HomeKit")
     func replayCountsAsSignOfLife() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .accessDenied()))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         await homeManager.perform(.turnOff(switchId))
         #expect(await homeManager.homeKitHealth() != .healthy)
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)) == false)
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)) == false)
 
         #expect(await homeManager.homeKitHealth() == .healthy)
     }
@@ -869,11 +878,11 @@ struct HomeManagerTests {
     @Test("A change of another origin is no sign of life for HomeKit", arguments: [Origin.server, Origin.job("valves")])
     func foreignOriginIsNoSignOfLife(origin: Origin) async {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .accessDenied()))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         await homeManager.perform(.turnOff(switchId))
         #expect(await homeManager.homeKitHealth() != .healthy)
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: false, origin: origin)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: false, origin: origin)))
 
         #expect(await homeManager.homeKitHealth() != .healthy)
     }
@@ -882,11 +891,11 @@ struct HomeManagerTests {
     func replayRefreshesLastReport() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
         let changed = Date(timeIntervalSinceNow: -3_600)
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: changed, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: changed, isDeviceOn: true))
         let first = try #require(await homeManager.lastReport(of: switchId))
 
         await eventually("the clock moved past the first report") { Date() > first }
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: Date(), isDeviceOn: true)) == false)
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: Date(), isDeviceOn: true)) == false)
 
         let state = try await homeManager.getCurrentEntity(with: switchId)
         #expect(state.timestamp == changed)
@@ -895,7 +904,7 @@ struct HomeManagerTests {
 
     @Test("After a restart the last report time is unknown until the first report")
     func lastReportUnknownAfterRestart() async throws {
-        let storage = MockStorageRepository(items: [EntityStorageItem(entityId: switchId, timestamp: Date(timeIntervalSinceNow: -60), isDeviceOn: true)])
+        let storage = MockStorageRepository(items: [EntityStorageItem(key: switchId, timestamp: Date(timeIntervalSinceNow: -60), isDeviceOn: true)])
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
         await homeManager.loadCurrentStates(timeout: .seconds(5))
 
@@ -903,15 +912,15 @@ struct HomeManagerTests {
         #expect(await homeManager.lastReport(of: switchId) == nil)
         #expect(await homeManager.lastReports().isEmpty)
 
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         #expect(await homeManager.lastReport(of: switchId) != nil)
     }
 
     @Test("The last report is kept per reporting source")
     func lastReportPerSource() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true, origin: .job("valves")))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true, origin: .job("valves")))
 
         let reports = await homeManager.lastReports()
         #expect(Set(reports.keys) == ["homekit", "valves"])
@@ -920,20 +929,20 @@ struct HomeManagerTests {
     @Test("A replay is dropped whatever its origin", arguments: [Origin.homekit, Origin.server, Origin.job("valves")])
     func replayIsDroppedWhateverItsOrigin(origin: Origin) async {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true, origin: origin)) == false)
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true, origin: origin)) == false)
     }
 
     @Test("A replay that contradicts the last command lets the command be sent again")
     func replayIsCheckedAgainstLastCommand() async {
         let probe = AdapterProbe()
         let homeManager = await makeHomeManager(probe: probe)
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         await homeManager.perform(.turnOff(switchId))
 
         // the light is still on: the command did not take
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)) == false)
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)) == false)
         await homeManager.perform(.turnOff(switchId))
 
         #expect(await probe.startedPerforms == 2)
@@ -941,13 +950,13 @@ struct HomeManagerTests {
 
     @Test("The current state comes from the last report, the stored state loaded at start for an entity not yet reported")
     func currentStateComesFromLastReport() async throws {
-        let stored = EntityStorageItem(entityId: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: false)
+        let stored = EntityStorageItem(key: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: false)
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: MockStorageRepository(items: [stored]))
         await homeManager.loadCurrentStates(timeout: .seconds(2))
 
         #expect(try await homeManager.getCurrentEntity(with: switchId).isDeviceOn == false)
 
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
 
         #expect(try await homeManager.getCurrentEntity(with: switchId).isDeviceOn == true)
     }
@@ -956,9 +965,9 @@ struct HomeManagerTests {
     func replayKeepsTimestampOfChange() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe())
         let changed = Date(timeIntervalSince1970: 1_000)
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: changed, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: changed, isDeviceOn: true))
 
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: Date(timeIntervalSince1970: 2_000), isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, timestamp: Date(timeIntervalSince1970: 2_000), isDeviceOn: true))
 
         #expect(try await homeManager.getCurrentEntity(with: switchId).timestamp == changed)
     }
@@ -968,48 +977,48 @@ struct HomeManagerTests {
     @Test("After a restart a replay of a stored value is no change and is not stored again")
     func replayAfterRestartIsNotAChange() async {
         let storage = RecordingStorageRepository()
-        let lampId = EntityId(placeId: "room", name: "lamp", characteristicsName: nil, characteristic: .switcher)
+        let lampId = testKey(placeId: "room", name: "lamp", characteristicsName: nil, characteristic: .switcher)
         let beforeRestart = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
-        await beforeRestart.addEntityHistory(EntityStorageItem(entityId: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true))
+        await beforeRestart.addEntityHistory(EntityStorageItem(key: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true))
         await storage.waitForAdds(1)
 
         let afterRestart = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
         await afterRestart.loadCurrentStates(timeout: .seconds(2))
 
-        #expect(await afterRestart.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)) == false)
+        #expect(await afterRestart.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)) == false)
         // a later change of another entity is stored after the replay would have been
-        await afterRestart.addEntityHistory(EntityStorageItem(entityId: lampId, isDeviceOn: true))
+        await afterRestart.addEntityHistory(EntityStorageItem(key: lampId, isDeviceOn: true))
         await storage.waitForAdds(2)
-        #expect(await storage.added.map(\.entityId) == [switchId, lampId])
+        #expect(await storage.added.map(\.key) == [switchId, lampId])
     }
 
     @Test("After a restart a value that differs from the stored one is a change")
     func changedValueAfterRestartIsAChange() async {
-        let stored = EntityStorageItem(entityId: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true)
+        let stored = EntityStorageItem(key: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true)
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: MockStorageRepository(items: [stored]))
         await homeManager.loadCurrentStates(timeout: .seconds(2))
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: false)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: false)))
     }
 
     @Test("After a restart an entity without a stored state is a change on its first report")
     func unknownEntityAfterRestartIsAChange() async {
-        let stored = EntityStorageItem(entityId: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true)
+        let stored = EntityStorageItem(key: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true)
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: MockStorageRepository(items: [stored]))
         await homeManager.loadCurrentStates(timeout: .seconds(2))
-        let newLamp = EntityId(placeId: "room", name: "new lamp", characteristicsName: nil, characteristic: .switcher)
+        let newLamp = testKey(placeId: "room", name: "new lamp", characteristicsName: nil, characteristic: .switcher)
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: newLamp, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: newLamp, isDeviceOn: true)))
     }
 
     @Test("When the load fails, the server starts with no remembered states")
     func failedLoadStartsCold() async throws {
         let storage = RecordingStorageRepository(load: .failing)
-        try await storage.add(EntityStorageItem(entityId: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true))
+        try await storage.add(EntityStorageItem(key: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true))
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
         await homeManager.loadCurrentStates(timeout: .seconds(2))
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)))
     }
 
     @Test("When the load exceeds its time limit, the server starts with no remembered states, also once it answers late",
@@ -1018,7 +1027,7 @@ struct HomeManagerTests {
         let query = ManualSleeper()
         let timer = ManualSleeper()
         let storage = RecordingStorageRepository(load: .held(query))
-        try await storage.add(EntityStorageItem(entityId: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true))
+        try await storage.add(EntityStorageItem(key: switchId, timestamp: Date().addingTimeInterval(-3600), isDeviceOn: true))
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
         let load = Task { await homeManager.loadCurrentStates(timeout: .seconds(10), sleep: { try await timer.sleep(for: $0) }) }
         _ = await query.nextSleep()
@@ -1030,21 +1039,21 @@ struct HomeManagerTests {
         query.wake()
         await storage.waitForLateLoadAnswer()
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)))
     }
 
     @Test("A burst of events is persisted one at a time and in order")
     func burstIsPersistedSerially() async {
         let storage = RecordingStorageRepository(addDuration: .milliseconds(2))
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
-        let entityIds = (0..<50).map { EntityId(placeId: "room", name: "light \($0)", characteristicsName: nil, characteristic: .switcher) }
+        let entityIds = (0..<50).map { testKey(placeId: "room", name: "light \($0)", characteristicsName: nil, characteristic: .switcher) }
 
         for entityId in entityIds {
-            await homeManager.addEntityHistory(EntityStorageItem(entityId: entityId, isDeviceOn: true))
+            await homeManager.addEntityHistory(EntityStorageItem(key: entityId, isDeviceOn: true))
         }
         await storage.waitForAdds(entityIds.count)
 
-        #expect(await storage.added.map(\.entityId) == entityIds)
+        #expect(await storage.added.map(\.key) == entityIds)
         #expect(await storage.maxConcurrentCalls == 1)
     }
 
@@ -1053,7 +1062,7 @@ struct HomeManagerTests {
         let storage = RecordingStorageRepository(failingAdds: 2)
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
 
-        #expect(await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true)))
+        #expect(await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true)))
         await storage.waitForAdds(1)
 
         #expect(await storage.added.map(\.isDeviceOn) == [true])
@@ -1065,8 +1074,8 @@ struct HomeManagerTests {
         let storage = RecordingStorageRepository(failingAdds: 3)
         let homeManager = await makeHomeManager(probe: AdapterProbe(), storageRepo: storage)
 
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: false))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: false))
         await storage.waitForAdds(1)
 
         #expect(await storage.added.map(\.isDeviceOn) == [false])
@@ -1078,20 +1087,20 @@ struct HomeManagerTests {
     @Test("A command refused with Code=80 marks HomeKit degraded until the next event")
     func accessDeniedCommandDegradesHealth() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .accessDenied()))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         #expect(await homeManager.homeKitHealth() == .healthy)
 
         await homeManager.perform(.turnOff(switchId))
         #expect(await homeManager.homeKitHealth() == .degraded(reason: "HomeKit refuses access (HMErrorDomain Code=80)"))
 
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: false))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: false))
         #expect(await homeManager.homeKitHealth() == .healthy)
     }
 
     @Test("A command that fails for another reason leaves HomeKit healthy")
     func otherCommandFailureKeepsHealth() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .unreachable))
-        await homeManager.addEntityHistory(EntityStorageItem(entityId: switchId, isDeviceOn: true))
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
 
         await homeManager.perform(.turnOff(switchId))
 
@@ -1127,9 +1136,9 @@ private actor RecordingStorageRepository: StorageRepository {
         self.load = load
     }
 
-    func getCurrent(_ entityId: EntityId) async throws -> EntityStorageItem? {
+    func getCurrent(_ key: PropertyKey) async throws -> EntityStorageItem? {
         lookups += 1
-        return await track { added.last { $0.entityId == entityId } }
+        return await track { added.last { $0.key == key } }
     }
 
     func getAllCurrent() async throws -> [EntityStorageItem] {
@@ -1145,7 +1154,7 @@ private actor RecordingStorageRepository: StorageRepository {
             loadAnswerWaiter?.resume()
             loadAnswerWaiter = nil
         }
-        return Array(Dictionary(added.map { ($0.entityId, $0) }, uniquingKeysWith: { _, newer in newer }).values)
+        return Array(Dictionary(added.map { ($0.key, $0) }, uniquingKeysWith: { _, newer in newer }).values)
     }
 
     /// Waits until a held `getAllCurrent` answered.
@@ -1168,15 +1177,19 @@ private actor RecordingStorageRepository: StorageRepository {
         }
     }
 
-    func getHistory(for entityId: EntityId, startDate: Date?, endDate: Date?, cursor: Date?, limit: Int) async throws -> [EntityStorageItem] {
+    func getHistory(for key: PropertyKey, startDate: Date?, endDate: Date?, cursor: Date?, limit: Int) async throws -> [EntityStorageItem] {
         []
     }
 
-    func getAllEntityIds() async throws -> [EntityId] {
+    func getHistory(forAny keys: [PropertyKey], startDate: Date?, limit: Int) async throws -> [EntityStorageItem] {
         []
     }
 
-    func recordLastReport(of entityId: EntityId, at date: Date) async throws {}
+    func getAllKeys() async throws -> [PropertyKey] {
+        []
+    }
+
+    func recordLastReport(of key: PropertyKey, at date: Date) async throws {}
 
     func waitForAdds(_ count: Int, timeout: Duration = .seconds(30), sourceLocation: SourceLocation = #_sourceLocation) async {
         let deadline = ContinuousClock.now + timeout

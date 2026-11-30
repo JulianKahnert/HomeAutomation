@@ -13,15 +13,19 @@ import Shared
 
 /// Stores the Open-Meteo weather of the configured location once an hour as one `weatherHours` row
 /// per hour, so heating data can be compared with the weather, and reports the current hour's temperature
-/// as the server-owned entity ``entityId`` with the origin of this job.
+/// as the outdoor temperature of the home (a `.temperatureSensor` on the home) with the origin of this job. It runs per
+/// home: each home has the location the configuration names at it (a home without one is skipped), and homes of one
+/// location share the weather rows.
 struct OutdoorTemperatureJob: ScheduledJob, Log {
-    /// The outdoor temperature as state; the window projection and automations read it from here.
-    static let entityId = EntityId.outdoorTemperature
-
     let location: any LocationProviding
     let hours: any WeatherHourStoring
-    /// Reports a value of a server-owned entity (`HomeManagable.report`).
-    var report: @Sendable (EntityId, Value, Origin) async throws -> Bool = { _, _, _ in true }
+    /// The homes of the directory; with none nothing is fetched.
+    var homes: @Sendable () async -> [HomeName] = { [] }
+    /// The outdoor temperature property of a home (`HomeManagable.outdoorTemperatureKey(of:)`); the window projection and
+    /// automations read it from there.
+    var outdoorKey: @Sendable (HomeName) async -> PropertyKey? = { _ in nil }
+    /// Reports a value of a server-owned property (`HomeManagable.report`).
+    var report: @Sendable (PropertyKey, Value, Origin) async throws -> Bool = { _, _, _ in true }
     var fetch: @Sendable (URL) async throws -> Data = { url in
         try await URLSession.shared.data(from: url).0
     }
@@ -62,13 +66,34 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
     func recordOnce(now: Date = Date()) async throws -> [WeatherHour] {
         // Read per run: the weather follows a deploy with a new location; rows are keyed by location, so hours of the
         // old one are never mixed in.
-        let location = await self.location.currentLocation
+        let homes = await homes()
+        var stored: [WeatherHour] = []
+        var byLocation: [String: [WeatherHour]] = [:]
+        for home in homes {
+            guard let location = await self.location.location(of: home) else {
+                log.warning("No outdoor temperature for a home without a location in the config", metadata: ["home": "\(home)"])
+                continue
+            }
+            let locationKey = Self.locationKey(for: location)
+            let hours: [WeatherHour]
+            if let known = byLocation[locationKey] {
+                hours = known
+            } else {
+                hours = try await fetchAndStore(location, now: now)
+                byLocation[locationKey] = hours
+                stored += hours
+            }
+            if let current = Self.currentTemperature(in: hours, at: now), let key = await outdoorKey(home) {
+                _ = try await report(key, .number(current), .job(name))
+            }
+        }
+        return stored
+    }
+
+    private func fetchAndStore(_ location: Location, now: Date) async throws -> [WeatherHour] {
         let data = try await fetch(try Self.url(for: location))
         let hours = try Self.parse(data, locationKey: Self.locationKey(for: location), fetchedAt: now)
         try await self.hours.upsert(hours)
-        if let current = Self.currentTemperature(in: hours, at: now) {
-            _ = try await report(Self.entityId, .number(current), .job(name))
-        }
         return hours
     }
 

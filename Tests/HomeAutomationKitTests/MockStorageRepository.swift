@@ -22,12 +22,12 @@ final class MockStorageRepository: StorageRepository, @unchecked Sendable {
         self.storedItems = items
     }
 
-    func getCurrent(_ entityId: EntityId) async throws -> EntityStorageItem? {
-        return items.last { $0.entityId == entityId }
+    func getCurrent(_ key: PropertyKey) async throws -> EntityStorageItem? {
+        return items.last { $0.key == key }
     }
 
     func getAllCurrent() async throws -> [EntityStorageItem] {
-        Array(Dictionary(items.map { ($0.entityId, $0) }, uniquingKeysWith: { _, newer in newer }).values)
+        Array(Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { _, newer in newer }).values)
     }
 
     func add(_ item: EntityStorageItem) async throws {
@@ -35,13 +35,14 @@ final class MockStorageRepository: StorageRepository, @unchecked Sendable {
     }
 
     func getHistory(
-        for entityId: EntityId,
+        for key: PropertyKey,
         startDate: Date?,
         endDate: Date?,
         cursor: Date?,
         limit: Int
     ) async throws -> [EntityStorageItem] {
-        var filtered = items.filter { $0.entityId == entityId }
+        lock.withLock { singleCalls += 1 }
+        var filtered = items.filter { $0.key == key }
 
         if let startDate {
             filtered = filtered.filter { $0.timestamp >= startDate }
@@ -58,23 +59,37 @@ final class MockStorageRepository: StorageRepository, @unchecked Sendable {
         return Array(filtered.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
     }
 
+    /// How often the history of several properties was asked for at once, and how often of one.
+    var batchHistoryCalls: Int { lock.withLock { batchCalls } }
+    var singleHistoryCalls: Int { lock.withLock { singleCalls } }
+    private var batchCalls = 0
+    private var singleCalls = 0
+
+    func getHistory(forAny keys: [PropertyKey], startDate: Date?, limit: Int) async throws -> [EntityStorageItem] {
+        lock.withLock { batchCalls += 1 }
+        let wanted = Set(keys)
+        var filtered = items.filter { wanted.contains($0.key) }
+        if let startDate { filtered = filtered.filter { $0.timestamp >= startDate } }
+        return Array(filtered.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
+    }
+
     /// The times of the last report that were handed to the storage, in order.
-    var lastReportWrites: [(entityId: EntityId, date: Date)] {
+    var lastReportWrites: [(key: PropertyKey, date: Date)] {
         lock.withLock { writtenLastReports }
     }
-    private var writtenLastReports: [(entityId: EntityId, date: Date)] = []
+    private var writtenLastReports: [(key: PropertyKey, date: Date)] = []
 
-    func recordLastReport(of entityId: EntityId, at date: Date) async throws {
-        lock.withLock { writtenLastReports.append((entityId, date)) }
+    func recordLastReport(of key: PropertyKey, at date: Date) async throws {
+        lock.withLock { writtenLastReports.append((key, date)) }
     }
 
-    func getAllEntityIds() async throws -> [EntityId] {
-        var seen = Set<EntityId>()
-        var uniqueEntityIds: [EntityId] = []
+    func getAllKeys() async throws -> [PropertyKey] {
+        var seen = Set<PropertyKey>()
+        var uniqueEntityIds: [PropertyKey] = []
 
-        for item in items where !seen.contains(item.entityId) {
-            seen.insert(item.entityId)
-            uniqueEntityIds.append(item.entityId)
+        for item in items where !seen.contains(item.key) {
+            seen.insert(item.key)
+            uniqueEntityIds.append(item.key)
         }
 
         return uniqueEntityIds

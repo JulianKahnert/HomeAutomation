@@ -16,7 +16,7 @@ struct LocationSourceTests {
     private let response = Data(#"{"hourly":{"time":["2026-11-14T11:00"],"temperature_2m":[7.9]}}"#.utf8)
 
     private func service() -> HomeAutomationConfigService {
-        HomeAutomationConfigService(location: oldLocation, persist: { _ in })
+        HomeAutomationConfigService(homes: [HomeLocation(home: "Zuhause", location: oldLocation)], persist: { _ in })
     }
 
     @Test func aDeployChangesTheHomeManagersLocationWithoutRestart() async throws {
@@ -26,18 +26,18 @@ struct LocationSourceTests {
                                             notificationSender: SilentSender(),
                                             location: configService)
         let automations = try AutomationService(using: homeManager, runs: NoRuns(), automations: [], repository: configService)
-        #expect(await homeManager.getLocation() == oldLocation)
+        #expect(await homeManager.getLocation(of: "Zuhause") == oldLocation)
 
-        try await automations.deploy([], location: newLocation)
+        try await automations.deploy([], homes: [HomeLocation(home: "Zuhause", location: newLocation)])
 
-        #expect(await homeManager.getLocation() == newLocation)
+        #expect(await homeManager.getLocation(of: "Zuhause") == newLocation)
     }
 
     @Test func theOutdoorTemperatureJobFetchesAndKeysTheNewLocationAfterTheDeploy() async throws {
         let configService = service()
         let urls = URLs()
         let hours = Hours()
-        var job = OutdoorTemperatureJob(location: configService, hours: hours)
+        var job = OutdoorTemperatureJob(location: configService, hours: hours, homes: { ["Zuhause"] })
         let data = response
         job.fetch = { url in
             await urls.add(url)
@@ -45,7 +45,7 @@ struct LocationSourceTests {
         }
 
         try await job.recordOnce()
-        try await configService.save([], location: newLocation)
+        try await configService.save([], homes: [HomeLocation(home: "Zuhause", location: newLocation)])
         try await job.recordOnce()
 
         let fetched = await urls.all.map(\.absoluteString)
@@ -56,10 +56,10 @@ struct LocationSourceTests {
 
     @Test func theClockJobUsesTheNewLocationAfterTheDeploy() async throws {
         // Midnight sun: at 70N in June the sun never sets, at 0N it does; the location decides if an event is possible.
-        let configService = HomeAutomationConfigService(location: oldLocation, persist: { _ in })
+        let configService = service()
         let (stream, continuation) = AsyncStream<HomeInput>.makeStream()
         let sink = HomeEventSink(continuation: continuation, gauge: EventLoopGauge())
-        let job = ClockJob(location: configService, homeEventSink: sink)
+        let job = ClockJob(location: configService, homes: { ["Zuhause"] }, homeEventSink: sink)
         // The next sunrise at the new location, found minute by minute.
         let start = Date(timeIntervalSince1970: 1_794_614_400) // 2026-11-14T00:00Z
         let minutes = (0..<1440).map { start.addingTimeInterval(Double($0) * 60) }
@@ -69,7 +69,7 @@ struct LocationSourceTests {
         let newRise = try #require(sunrise(at: newLocation))
         #expect(sunrise(at: oldLocation) != newRise)
 
-        try await configService.save([], location: newLocation)
+        try await configService.save([], homes: [HomeLocation(home: "Zuhause", location: newLocation)])
         try await job.run(plannedAt: newRise)
         continuation.finish()
 

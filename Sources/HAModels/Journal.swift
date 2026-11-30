@@ -40,9 +40,9 @@ public protocol JournalStore: AutomationRunRepository {
     func setCommandStatus(_ id: UUID, to status: ActionLogItem.Status) async throws
     /// Newest first.
     func commands(limit: Int?, runId: UUID?) async throws -> [ActionLogItem]
-    /// The executed radiator commands (those with a reason) to the radiators of room `placeId` in
+    /// The executed radiator commands (those with a reason) to the given radiators (their functions) in
     /// `startDate ..< endDate` (open ends allowed), oldest first.
-    func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem]
+    func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem]
     /// The newest executed radiator command of every radiator, whatever its characteristic; the server loads them at start.
     func lastHeatingWrites() async throws -> [ActionLogItem]
     func addPush(_ push: JournalPush) async throws

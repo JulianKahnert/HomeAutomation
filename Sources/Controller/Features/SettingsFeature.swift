@@ -14,6 +14,8 @@ import SwiftUI
 
 @Reducer
 enum SettingsPath {
+    case batteries(BatteryListFeature)
+    case device(DeviceDetailFeature)
     case logs(LogViewerFeature)
 }
 
@@ -35,6 +37,10 @@ struct SettingsFeature: Sendable {
         var windowContentState: WindowContentState?
         var isLoadingWindowStates: Bool = false
         var error: String?
+        /// The devices for the short text of the battery row; empty until the server answered.
+        var devices: [DeviceListItem] = []
+        var hasLoadedDevices = false
+        @Shared(.batteryThreshold) var batteryThreshold: Int = 30
 
         // Server URL editing state
         var isEditingServerURL: Bool = false
@@ -54,6 +60,7 @@ struct SettingsFeature: Sendable {
         case toggleLiveActivities(Bool)
         case refreshWindowStates
         case windowStatesResponse(Result<WindowContentState, Error>)
+        case devicesResponse(Result<[DeviceListItem], Error>)
         case requestPushAuthorization
         case dismissError
         case path(StackActionOf<SettingsPath>)
@@ -76,6 +83,7 @@ struct SettingsFeature: Sendable {
                 return .run { send in
                     await send(.requestPushAuthorization)
                     await send(.refreshWindowStates)
+                    await send(.devicesResponse(Result { try await serverClient.getDevices() }))
                 }
 
             case .editServerURL:
@@ -175,6 +183,23 @@ struct SettingsFeature: Sendable {
                 state.error = nil
                 return .none
 
+            case let .devicesResponse(.success(devices)):
+                state.devices = devices
+                state.hasLoadedDevices = true
+                return .none
+
+            case .devicesResponse(.failure):
+                // The row simply shows no short text.
+                return .none
+
+            case let .path(.element(_, action: .batteries(.delegate(.deviceSelected(device))))):
+                state.path.append(.device(DeviceDetailFeature.State(
+                    deviceId: device.id,
+                    title: device.name,
+                    focus: .init(functionId: nil, valueKind: CharacteristicsType.batterySensor.rawValue)
+                )))
+                return .none
+
             case .path:
                 return .none
 
@@ -211,6 +236,16 @@ struct SettingsView: View {
                 #endif
 
                 Section(String(localized: "Diagnostics", bundle: .module)) {
+                    NavigationLink(state: SettingsPath.State.batteries(BatteryListFeature.State())) {
+                        LabeledContent {
+                            if store.hasLoadedDevices {
+                                Text(BatteryRules.summary(store.devices, threshold: store.batteryThreshold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        } label: {
+                            Label(String(localized: "Batteries", bundle: .module), systemImage: "battery.50")
+                        }
+                    }
                     NavigationLink(state: SettingsPath.State.logs(LogViewerFeature.State())) {
                         Label(String(localized: "App Logs", bundle: .module), systemImage: "doc.text.magnifyingglass")
                     }
@@ -225,6 +260,10 @@ struct SettingsView: View {
             }
         } destination: { pathStore in
             switch pathStore.case {
+            case let .batteries(batteryStore):
+                BatteryListView(store: batteryStore)
+            case let .device(deviceStore):
+                DeviceDetailView(store: deviceStore)
             case let .logs(logStore):
                 LogViewerFeatureView(store: logStore)
             }

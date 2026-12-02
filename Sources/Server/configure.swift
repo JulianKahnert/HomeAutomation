@@ -139,17 +139,12 @@ public func configure(_ app: Application) async throws {
     // Run migrations automatically
     try await app.autoMigrate()
 
-    // The move of the histories needs the database and nothing else: no adapter connection, no jobs, and above all not
-    // the writes the server does at its start (`markRunningAsInterrupted`).
-    if app.environment.arguments.dropFirst().first == HistoryMoveCommand.name {
-        app.asyncCommands.use(HistoryMoveCommand(), as: HistoryMoveCommand.name)
-        return
-    }
-    // The same for the import of an inventory file: database only.
-    if app.environment.arguments.dropFirst().first == InventoryImportCommand.name {
-        app.asyncCommands.use(InventoryImportCommand(), as: InventoryImportCommand.name)
-        return
-    }
+    // The one-off commands need the database and nothing else: no adapter connection, no jobs, no automations and above
+    // all not the writes the server does at its start (`markRunningAsInterrupted`). Whatever the runtime starts keeps
+    // using the database while the command ends and the application shuts down ("Core not configured").
+    app.asyncCommands.use(HistoryMoveCommand(), as: HistoryMoveCommand.name)
+    app.asyncCommands.use(InventoryImportCommand(), as: InventoryImportCommand.name)
+    guard startsRuntime(arguments: app.environment.arguments) else { return }
 
     // MARK: - configure APNS
 
@@ -362,11 +357,14 @@ public func configure(_ app: Application) async throws {
     }
     let scheduler = Scheduler(jobs: scheduledJobs)
     app.scheduler = scheduler
-    Task.detached {
+    // Both end with the application: a command that ends right after `configure` (`migrate`) shuts the application
+    // down, and a task still reading `app.db` then runs into the cleared storage ("Core not configured").
+    let schedulerTask = Task.detached {
         await scheduler.run()
     }
+    app.lifecycle.use(CancelOnShutdown(task: schedulerTask))
 
-    Task.detached {
+    let jobsTask = Task.detached {
         await withTaskGroup(of: Void.self) { group in
             for job in jobs {
                 group.addTask {
@@ -376,6 +374,7 @@ public func configure(_ app: Application) async throws {
             await group.waitForAll()
         }
     }
+    app.lifecycle.use(CancelOnShutdown(task: jobsTask))
 
     // Once per process start; the stream buffers it until the event processing job runs.
     app.homeEventSink.yield(.serverStarted)
@@ -386,6 +385,12 @@ public func configure(_ app: Application) async throws {
     try routes(app)
 
     app.logger.notice("StarActorSystem server ready, waiting for adapter on /adapter/v1")
+}
+
+/// `serve` (also the default without a command, or with only options) runs the server; every other command is a one-off.
+func startsRuntime(arguments: [String]) -> Bool {
+    guard let command = arguments.dropFirst().first else { return true }
+    return command == "serve" || command.hasPrefix("-")
 }
 
 /// The server cannot send pushes without these, so a missing value stops it at startup.

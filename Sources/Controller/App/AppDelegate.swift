@@ -27,6 +27,9 @@ public final class AppDelegate: NSObject {
 }
 
 #if os(iOS)
+// @preconcurrency: UNUserNotificationCenter and UNNotificationResponse are non-Sendable and cannot cross into this
+// main-actor method (NonSendableInAsyncConformanceOrOverride). The runtime then checks main-actor isolation dynamically.
+// TODO: drop it once the SDK annotates the delegate; try again with each new Xcode release.
 extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
     /// The action "Turn off radiators" of the push "Kamin an?": switches the fireplace on through the
     /// server. It does not open the app; the call finishes before the system suspends it again.

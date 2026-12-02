@@ -34,4 +34,5 @@ print("""
 
 """)
 print(section("HomeKitCharacteristicType", prefix: "HMCharacteristicType", kind: "characteristic"))
-print(section("HomeKitServiceType", prefix: "HMServiceType", kind: "service"))
+// The section ends with a newline already; the file ends with exactly one.
+print(section("HomeKitServiceType", prefix: "HMServiceType", kind: "service"), terminator: "")

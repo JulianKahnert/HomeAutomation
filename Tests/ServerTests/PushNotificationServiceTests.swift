@@ -23,6 +23,7 @@ private final class FakeAPNSClient: APNSClientProtocol, Sendable {
 
     private let behaviors: [String: Behavior]
     private let sent = Mutex<[String]>([])
+    private let collapse = Mutex<[String]>([])
     private let gate = AsyncStream<Void>.makeStream()
 
     init(_ behaviors: [String: Behavior] = [:]) {
@@ -31,10 +32,13 @@ private final class FakeAPNSClient: APNSClientProtocol, Sendable {
 
     var sentTokens: [String] { sent.withLock { $0 } }
 
+    var collapseIDs: [String] { collapse.withLock { $0 } }
+
     func openGate() { gate.continuation.finish() }
 
     func send(_ request: APNSRequest<some APNSMessage>) async throws -> APNSResponse {
         sent.withLock { $0.append(request.deviceToken) }
+        if let id = request.collapseID { collapse.withLock { $0.append(id) } }
         switch behaviors[request.deviceToken] {
         case .none:
             return APNSResponse(apnsID: UUID(), apnsUniqueID: nil)
@@ -144,6 +148,22 @@ final class PushNotificationServiceTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
         XCTAssertEqual(client.sentTokens, ["a", "b"])
         XCTAssertTrue(tables.deletions.isEmpty)
+    }
+
+    func testCollapseIDsStayWithinAppleLimitAndAreStable() async throws {
+        let long = "storage-noise-warning|\(UUID().uuidString)|temperature-sensor-level"
+        XCTAssertGreaterThan(long.utf8.count, 64)
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "a")], client: client)
+        for id in [long, long, "short-id", String(repeating: "ä", count: 40)] {
+            try await service.sendNotification(title: "t", message: "m", id: id, category: nil)
+        }
+        let ids = client.collapseIDs
+        XCTAssertEqual(ids.count, 4)
+        XCTAssertTrue(ids.allSatisfy { $0.utf8.count <= 64 }, "\(ids)")
+        XCTAssertEqual(ids[0], ids[1])
+        XCTAssertEqual(ids[2], "short-id")
+        XCTAssertNotEqual(PushNotifcationService.collapseID(for: long), PushNotifcationService.collapseID(for: long + "x"))
     }
 
     func testDefaultRequestDeadlineIsTenSeconds() {

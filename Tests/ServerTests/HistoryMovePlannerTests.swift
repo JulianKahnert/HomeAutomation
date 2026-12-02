@@ -197,6 +197,40 @@ struct HistoryMovePlannerTests {
         #expect(named.plan.assignments.contains { $0.entity.name == "outdoor" && $0.how == .serverOwned })
     }
 
+    @Test("The valve and the offset of a Matter thermostat have no characteristic in HomeKit: they go to its heating service")
+    func matterThermostatProperties() async throws {
+        let valve = Fixture.entity("Schlafzimmer", "Eve Thermo", .valvePosition, service: "Thermo", changes: 700)
+        let offset = Fixture.entity("Schlafzimmer", "Eve Thermo", .temperatureCalibration, service: "Thermo", changes: 4)
+        let (plan, directory) = try await plan(extra: [valve, offset])
+
+        let thermo = try function(named: "Thermo", of: "Eve Thermo", in: directory)
+        for entity in [valve, offset] {
+            let assignment = try #require(plan.assignments.first { $0.entity.id == entity.id })
+            #expect(assignment.target == .function(thermo.id))
+            #expect(assignment.how == .direct)
+        }
+        #expect(plan.orphanedFunctions.isEmpty || !plan.orphanedFunctions.contains { $0.entities.contains { $0.id == valve.id } })
+    }
+
+    @Test("A dropped loser of a conflict still gets its ended placement in the room it stood in")
+    func droppedLoserKeepsItsPlacement() async throws {
+        // The sensor stood in the bedroom before the hallway: that row has the older last value and loses the property.
+        let loser = Fixture.entity("Schlafzimmer", "Temperatur Sensor", .temperatureSensor, service: "Temperature", from: 5, to: 8, changes: 9)
+        let (first, directory) = try await plan(extra: [loser])
+        let functionID = try #require(first.proposals.first { $0.entity.placeId == "Flur" }).functionID
+        let confirmed = Dictionary(uniqueKeysWithValues: first.proposals.map { ($0.entity.id, $0.functionID) })
+        let (plan, _) = try await self.plan(confirmed: confirmed, directory: directory, extra: [loser])
+
+        #expect(plan.orphans.contains { $0.entity.id == loser.id })
+        #expect(!plan.assignments.contains { $0.entity.id == loser.id })
+        let sensor = try #require(directory.devices.first { $0.name == "Temperatur Sensor" })
+        let bedroom = try #require(directory.rooms.first { $0.name == "Schlafzimmer" })
+        let ended = try #require(plan.placements.inserts.first { $0.deviceID == sensor.id && $0.roomID == bedroom.id })
+        #expect(ended.from == Fixture.day(5))
+        #expect(ended.until == Fixture.day(8))
+        _ = functionID
+    }
+
     @Test("The first placement begins with the first measurement, and a history in the old room becomes an ended placement there")
     func placements() async throws {
         let (first, directory) = try await plan()

@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import HAModels
 
 // The move of the stored histories: every row of `entities` gets the level it hangs on, a
 // function of a device, a room or a home. The planner is pure: entities, the HomeKit inventory and the directory go in,
@@ -29,6 +30,37 @@ struct MoveInventoryRow: Sendable, Equatable {
     var serviceName: String
     var mappedType: String?
     var serviceIdentifier: String?
+    /// The HomeKit service type, to recognise the heating service of a Matter thermostat.
+    var serviceType: String?
+    /// The Matter node of the accessory; `nil` for an accessory that is not paired over Matter.
+    var matterNodeID: String?
+
+    init(homeName: String,
+         roomName: String,
+         accessoryName: String,
+         serviceName: String,
+         mappedType: String?,
+         serviceIdentifier: String?,
+         serviceType: String? = nil,
+         matterNodeID: String? = nil) {
+        self.homeName = homeName
+        self.roomName = roomName
+        self.accessoryName = accessoryName
+        self.serviceName = serviceName
+        self.mappedType = mappedType
+        self.serviceIdentifier = serviceIdentifier
+        self.serviceType = serviceType
+        self.matterNodeID = matterNodeID
+    }
+
+    /// Whether the live AdapterBridge stores `type` on the service of this row. Besides the mapped characteristic that is the
+    /// valve and the offset of a Matter thermostat: HomeKit lists no characteristic for them (`mappedType` is never
+    /// them), the bridge attaches them to the heating service of the accessory.
+    func carries(_ type: String) -> Bool {
+        if mappedType == type { return true }
+        guard matterNodeID != nil, HomeKitRules.isHeatingService(serviceType) else { return false }
+        return type == CharacteristicsType.valvePosition.rawValue || type == CharacteristicsType.temperatureCalibration.rawValue
+    }
 }
 
 struct HistoryMoveOptions: Sendable, Equatable {
@@ -81,7 +113,7 @@ struct EntityFunctionMatcher: Sendable {
     /// `room == nil` looks in every room: the second tier, the name alone.
     func match(accessory: String, characteristicsName: String?, type: String, room: String?) -> Outcome {
         var serviceNames: [UUID: String] = [:]
-        for row in rows where row.accessoryName == accessory && row.mappedType == type && (room == nil || row.roomName == room) {
+        for row in rows where row.accessoryName == accessory && row.carries(type) && (room == nil || row.roomName == room) {
             if let identifier = row.serviceIdentifier, let function = functionByService[identifier] {
                 serviceNames[function] = row.serviceName
             }
@@ -246,9 +278,9 @@ enum HistoryMovePlanner {
             }
         }
         let applied = Set(plan.assignments.filter { $0.how == .confirmedByName }.map(\.entity.id))
-        dropConflicts(in: &plan)
+        let dropped = dropConflicts(in: &plan)
         plan.rejectedConfirmations = confirmed.keys.filter { !applied.contains($0) }.sorted { $0.uuidString < $1.uuidString }
-        plan.placements = placementWork(for: plan.assignments, directory: directory)
+        plan.placements = placementWork(for: plan.assignments + dropped, directory: directory)
         return plan
     }
 
@@ -256,7 +288,10 @@ enum HistoryMovePlanner {
     /// the same one (a device renamed in HomeKit left a row under each name), the row with the newest value gets it and
     /// the others stay without a level, listed under "ohne Entscheidung": Julian merges them by hand before the schema
     /// changes (migration plan), nothing is merged or deleted here.
-    private static func dropConflicts(in plan: inout HistoryMovePlan) {
+    /// - Returns: the dropped assignments. The history stays under its old name, but the device stood in that room, so the
+    ///   placements are made for them as well.
+    private static func dropConflicts(in plan: inout HistoryMovePlan) -> [HistoryMovePlan.Assignment] {
+        var dropped: [HistoryMovePlan.Assignment] = []
         struct Slot: Hashable { var target: MoveTarget; var type: String }
         var winners: [Slot: HistoryMovePlan.Assignment] = [:]
         for assignment in plan.assignments {
@@ -269,11 +304,13 @@ enum HistoryMovePlanner {
             let slot = Slot(target: assignment.target, type: assignment.characteristicType)
             if let winner = winners[slot], winner.entity.id != assignment.entity.id {
                 plan.orphans.append(.init(entity: assignment.entity, reason: "Dieselbe Eigenschaft hat schon der Verlauf \(winner.entity.placeId) / \(winner.entity.name): zusammenführen"))
+                dropped.append(assignment)
             } else {
                 kept.append(assignment)
             }
         }
         plan.assignments = kept
+        return dropped
     }
 
     // MARK: Server-owned values

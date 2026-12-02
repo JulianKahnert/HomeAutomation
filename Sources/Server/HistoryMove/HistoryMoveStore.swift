@@ -62,7 +62,9 @@ struct HistoryMoveStore: Sendable {
                              accessoryName: $0.accessoryName,
                              serviceName: $0.serviceName,
                              mappedType: $0.mappedType,
-                             serviceIdentifier: $0.serviceIdentifier)
+                             serviceIdentifier: $0.serviceIdentifier,
+                             serviceType: $0.serviceType,
+                             matterNodeID: $0.matterNodeID)
         }
     }
 

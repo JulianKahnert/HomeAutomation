@@ -32,7 +32,11 @@ enum HistoryMoveFixture {
             uniqueIdentifier: "S-\(tag)-\(accessory)-\(name)")
     }
 
-    static func accessory(_ name: String, model: String, services: [(String, String, CharacteristicsType?)], tag: String = "1") -> HomeKitInventory.Accessory {
+    static func accessory(_ name: String,
+                          model: String,
+                          services: [(String, String, CharacteristicsType?)],
+                          tag: String = "1",
+                          matterNodeID: String? = nil) -> HomeKitInventory.Accessory {
         HomeKitInventory.Accessory(
             name: name,
             manufacturer: "Maker",
@@ -42,7 +46,7 @@ enum HistoryMoveFixture {
             services: [service("0000003E" + base, name: "Info", mapped: nil, tag: tag, accessory: name)]
                 + services.map { service($0.0 + base, name: $0.1, mapped: $0.2, tag: tag, accessory: name) },
             serialNumber: "SN-\(name)",
-            matterNodeID: nil,
+            matterNodeID: matterNodeID,
             uniqueIdentifier: "A-\(tag)-\(name)")
     }
 
@@ -58,6 +62,12 @@ enum HistoryMoveFixture {
         accessory("Temperatur Sensor", model: "Temp", services: [("0000008A", "Temperature", .temperatureSensor), ("00000096", "Battery", .batterySensor)])
     }
 
+    /// An Eve Thermo paired over Matter: HomeKit lists no characteristic for the valve and the offset, the server reads them
+    /// as properties of the heating service.
+    static func eveThermo() -> HomeKitInventory.Accessory {
+        accessory("Eve Thermo", model: "Thermo", services: [("0000004A", "Thermo", .targetTemperature)], matterNodeID: "42")
+    }
+
     static func rainbird() -> HomeKitInventory.Accessory {
         accessory("Rainbird", model: "Controller", services: (1 ... 4).map { ("000000D0", "Zone \($0)", .valve) })
     }
@@ -65,7 +75,7 @@ enum HistoryMoveFixture {
     /// Where the house stands today: the temperature sensor was put into the kitchen.
     static func inventory(home: String = "Zuhause") -> HomeKitInventory {
         DeviceDirectoryTests.inventory([
-            ("Flur", [eveMotion()]), ("Bad", [windowContact()]), ("Küche", [temperatureSensor()]), ("Garten", [rainbird()]), ("Wohnzimmer", [])
+            ("Flur", [eveMotion()]), ("Bad", [windowContact()]), ("Küche", [temperatureSensor()]), ("Garten", [rainbird()]), ("Wohnzimmer", []), ("Schlafzimmer", [eveThermo()])
         ], home: home)
     }
 
@@ -76,7 +86,9 @@ enum HistoryMoveFixture {
                              accessoryName: $0.accessory.name,
                              serviceName: $0.service.name,
                              mappedType: $0.characteristic.mappedType?.rawValue,
-                             serviceIdentifier: $0.service.uniqueIdentifier)
+                             serviceIdentifier: $0.service.uniqueIdentifier,
+                             serviceType: $0.service.type,
+                             matterNodeID: $0.accessory.matterNodeID)
         }
     }
 

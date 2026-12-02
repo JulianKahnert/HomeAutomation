@@ -27,10 +27,15 @@ public final class AppDelegate: NSObject {
 }
 
 #if os(iOS)
-extension AppDelegate: UNUserNotificationCenterDelegate {
+// @preconcurrency: UNUserNotificationCenter and UNNotificationResponse are non-Sendable and cannot cross into this
+// main-actor method (NonSendableInAsyncConformanceOrOverride). The runtime then checks main-actor isolation dynamically.
+// TODO: drop it once the SDK annotates the delegate; try again with each new Xcode release.
+extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
     /// The action "Turn off radiators" of the push "Kamin an?": switches the fireplace on through the
     /// server. It does not open the app; the call finishes before the system suspends it again.
-    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    /// Stays on the main actor: the ObjC thunk calls the system completion handler on the thread this runs on,
+    /// and UIKit asserts that this is the main thread (`nonisolated` crashed on every notification tap).
+    public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard FireplaceNotification.requestedState(forAction: response.actionIdentifier) == true,
               let fireplace = FireplaceNotification.fireplace(inNotificationId: response.notification.request.identifier) else { return }
         await Self.store.send(.heating(.switchFireplaceOn(home: fireplace.home, room: fireplace.room))).finish()

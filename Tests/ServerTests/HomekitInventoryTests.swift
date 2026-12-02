@@ -130,6 +130,15 @@ struct HomekitInventoryTests {
         #expect(stored.withLock { $0 } == 0)
     }
 
+    @Test("An inventory without homes (adapter not yet permitted) is not stored")
+    func refreshIgnoresEmptyInventory() async {
+        let stored = Mutex(0)
+        let sync = HomekitInventorySync(fetch: { HomeKitInventory(homes: []) }, store: { _, _ in stored.withLock { $0 += 1 } })
+
+        #expect(await sync.refresh() == false)
+        #expect(stored.withLock { $0 } == 0)
+    }
+
     @Test("A failing pull or store is no crash and leaves the stored inventory alone")
     func refreshSurvivesFailures() async {
         struct Failure: Error {}

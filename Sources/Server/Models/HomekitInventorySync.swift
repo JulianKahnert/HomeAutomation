@@ -37,6 +37,12 @@ struct HomekitInventorySync: Sendable {
                 log.debug("HomeKit inventory not refreshed: adapter not connected")
                 return false
             }
+            // An adapter without HomeKit permission (or homes not yet delivered) reports no homes: storing that would
+            // wipe the stored inventory and the devices of the directory.
+            guard !inventory.homes.isEmpty else {
+                log.warning("HomeKit inventory without homes ignored, stored inventory kept: \(inventory.summary)")
+                return false
+            }
             try await store(inventory, now())
             log.info("HomeKit inventory: \(inventory.summary) in \(start.duration(to: .now))")
             for line in inventory.accessoryLines {

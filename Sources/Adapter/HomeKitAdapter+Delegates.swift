@@ -392,12 +392,19 @@ extension HomeKitAdapter {
 extension HomeKitAdapter.HomeKitHomeManager: HMHomeManagerDelegate {
     func homeManagerDidUpdateHomes(_ manager: HMHomeManager) {
         log.info("homeManager.homeManagerDidUpdateHomes")
+        // Without permission HomeKit delivers no homes; publishing that empty list would answer the server's inventory pull with nothing.
+        guard manager.authorizationStatus.contains(.authorized) else {
+            log.warning("homeManager.homeManagerDidUpdateHomes - not authorized, homes not published")
+            return
+        }
         // also the first callback of the manager created by a reset, whose registrations start empty
         update(homes: manager.homes, resubscribeReason: "homeManagerDidUpdateHomes", releasesRetiredManager: true)
     }
     func homeManager(_ manager: HMHomeManager, didUpdate status: HMHomeManagerAuthorizationStatus) {
         log.info("homeManager.didUpdate \(status.rawValue)")
         checkAuthorization()
+        // Once permission is granted, HomeKit delivers the homes via `homeManagerDidUpdateHomes`; publish only then.
+        guard status.contains(.authorized) else { return }
         update(homes: manager.homes)
     }
 }

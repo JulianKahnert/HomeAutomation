@@ -8,6 +8,9 @@ import HAModels
 
 /// Asks "Kamin an?" by push when the temperature in the fireplace room rises quickly (glossary: fireplace reminder).
 ///
+/// A sensor with a target temperature (the sensor of a radiator) asks only above that target: while the radiator heats
+/// the room up to its target, a quick rise is the radiator, not the fireplace.
+///
 /// It never switches the fireplace: the push carries the fireplace category, whose action switches it on.
 public struct FireplaceReminder: Automatable {
     public var isActive = true
@@ -40,8 +43,14 @@ public struct FireplaceReminder: Automatable {
            item.timestamp.timeIntervalSince(last) < minInterval { return false }
 
         let history = await homeManager.getEntityHistory(with: roomSensor, since: item.timestamp.addingTimeInterval(-window))
-        guard let lowest = history.compactMap({ $0.temperatureInC?.value }).min() else { return false }
-        return current - lowest >= riseInC
+        guard let lowest = history.compactMap({ $0.temperatureInC?.value }).min(), current - lowest >= riseInC else { return false }
+        guard let target = await homeManager.getCurrentEntities(matching: targetQuery).compactMap(\.targetTemperatureInC).max() else { return true }
+        return current > target
+    }
+
+    /// The target temperature of the function that holds the sensor; a room sensor without a radiator has none.
+    private var targetQuery: FunctionQuery {
+        FunctionQuery(home: roomSensor.home, room: roomSensor.room, kind: .targetTemperature, device: roomSensor.device, function: roomSensor.function)
     }
 
     public func execute(using homeManager: HomeManagable) async throws {

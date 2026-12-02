@@ -12,6 +12,7 @@ import Testing
 @HomeManagerActor
 struct FireplaceReminderTests {
     private let sensor = FunctionQuery(home: testHome, room: "Keller", kind: .temperatureSensor, device: "Raumsensor")
+    private let target = FunctionQuery(home: testHome, room: "Keller", kind: .targetTemperature, device: "Raumsensor")
     private let homeManager = MockHomeAdapter()
 
     init() {
@@ -39,6 +40,18 @@ struct FireplaceReminderTests {
         let event = feed([reading(18.0, minutesAgo: 25), reading(19.0, minutesAgo: 0)])
 
         #expect(try await reminder().shouldTrigger(with: event, using: homeManager))
+    }
+
+    @Test("A rise up to the radiator's target does not trigger, a rise above it does")
+    func risesOnlyAboveTarget() async throws {
+        homeManager.register(target)
+        homeManager.storageItems.append(EntityStorageItem(key: target.testKey, timestamp: now.addingTimeInterval(-60 * minute), targetTemperatureInC: 22))
+
+        let heatingUp = feed([reading(21.0, minutesAgo: 25), reading(22.0, minutesAgo: 0)])
+        #expect(try await !reminder().shouldTrigger(with: heatingUp, using: homeManager))
+
+        let aboveTarget = feed([reading(22.5, minutesAgo: 1)] + [reading(23.0, minutesAgo: 0)])
+        #expect(try await reminder().shouldTrigger(with: aboveTarget, using: homeManager))
     }
 
     @Test("A smaller rise does not trigger")

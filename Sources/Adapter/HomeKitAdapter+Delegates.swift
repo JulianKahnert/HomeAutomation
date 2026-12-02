@@ -399,6 +399,8 @@ extension HomeKitAdapter.HomeKitHomeManager: HMHomeManagerDelegate {
         }
         // also the first callback of the manager created by a reset, whose registrations start empty
         update(homes: manager.homes, resubscribeReason: "homeManagerDidUpdateHomes", releasesRetiredManager: true)
+        // The server's pull on the handshake may have found no homes (permission granted later): tell it to pull again.
+        inventoryChangesContinuation.yield()
     }
     func homeManager(_ manager: HMHomeManager, didUpdate status: HMHomeManagerAuthorizationStatus) {
         log.info("homeManager.didUpdate \(status.rawValue)")

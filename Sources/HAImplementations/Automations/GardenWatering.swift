@@ -25,11 +25,11 @@ public struct GardenWatering: Automatable {
         self.rainbirdZones = rainbirdZones
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        return time.isEqual(event)
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        return time.isEqual(event, home: FunctionQuery.all(in: self).first?.home)
     }
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         // get weather data
         let now = Date()
         let tomorrow = now.tomorrow()
@@ -55,7 +55,7 @@ public struct GardenWatering: Automatable {
         guard totalPrecipitationAmount < 7 else { return }
 
         for zone in rainbirdZones {
-            await zone.turn(on: true, with: hm)
+            await zone.turn(on: true, with: homeManager)
             try await Task.sleep(for: .seconds(1))
         }
     }

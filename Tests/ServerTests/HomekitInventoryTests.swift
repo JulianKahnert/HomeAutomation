@@ -4,6 +4,7 @@
 //
 
 import Foundation
+@testable import HAHomeKitModels
 @testable import HAModels
 @testable import Server
 import Synchronization
@@ -81,6 +82,14 @@ struct HomekitInventoryTests {
         #expect(Self.sample.accessoryLines.count == 3)
     }
 
+    @Test("The summary line names unmapped characteristics as ignored: most are name, firmware or identify")
+    func summaryDescription() {
+        let text = Self.sample.summary.description
+        #expect(text.contains("mapped=1"))
+        #expect(text.contains("ignored=2"))
+        #expect(!text.contains("unmapped="))
+    }
+
     @Test("The model survives the wire")
     func codableRoundTrip() throws {
         let data = try JSONEncoder().encode(Self.sample)
@@ -124,6 +133,15 @@ struct HomekitInventoryTests {
     func refreshWithoutAdapterStoresNothing() async {
         let stored = Mutex(0)
         let sync = HomekitInventorySync(fetch: { nil }, store: { _, _ in stored.withLock { $0 += 1 } })
+
+        #expect(await sync.refresh() == false)
+        #expect(stored.withLock { $0 } == 0)
+    }
+
+    @Test("An inventory without homes (adapter not yet permitted) is not stored")
+    func refreshIgnoresEmptyInventory() async {
+        let stored = Mutex(0)
+        let sync = HomekitInventorySync(fetch: { HomeKitInventory(homes: []) }, store: { _, _ in stored.withLock { $0 += 1 } })
 
         #expect(await sync.refresh() == false)
         #expect(stored.withLock { $0 } == 0)
@@ -184,6 +202,23 @@ struct HomekitInventoryTests {
         try await waitUntil { count.withLock { $0 } >= 2 }
         task.cancel()
         continuation.finish()
+        await task.value
+    }
+
+    @Test("A change the adapter reports pulls the inventory at once, a burst of them once")
+    func aReportedChangeRefreshes() async throws {
+        let count = Mutex(0)
+        let sync = HomekitInventorySync(fetch: { count.withLock { $0 += 1 }; return Self.sample }, store: { _, _ in })
+        let (handshakes, handshake) = AsyncStream.makeStream(of: Void.self)
+        let (changes, change) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let task = Task { await sync.run(handshakes: handshakes, changes: changes, settle: .milliseconds(20), interval: .seconds(3600)) }
+
+        for _ in 0 ..< 3 { change.yield() }
+        try await waitUntil { count.withLock { $0 } >= 1 }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(count.withLock { $0 } == 1, "a burst of changes is one pull, and no handshake was needed")
+        task.cancel()
+        handshake.finish()
         await task.value
     }
 

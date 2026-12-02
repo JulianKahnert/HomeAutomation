@@ -191,16 +191,16 @@ public actor InMemoryJournalStore: JournalStore {
         return limit.map { Array(matching.prefix($0)) } ?? matching
     }
 
-    public func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] {
+    public func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] {
         commandStore
-            .filter { $0.isExecutedHeatingWrite && $0.entityId.placeId == placeId
+            .filter { $0.isExecutedHeatingWrite && ($0.key.function.map(functions.contains) ?? false)
                 && $0.timestamp >= (startDate ?? .distantPast) && $0.timestamp < (endDate ?? .distantFuture)
             }
             .sorted { $0.timestamp < $1.timestamp }
     }
 
     public func lastHeatingWrites() async throws -> [ActionLogItem] {
-        Dictionary(grouping: commandStore.filter(\.isExecutedHeatingWrite)) { "\($0.entityId.placeId)/\($0.entityId.name)" }
+        Dictionary(grouping: commandStore.filter(\.isExecutedHeatingWrite)) { $0.key.function }
             .compactMap { $0.value.max { $0.timestamp < $1.timestamp } }
     }
 

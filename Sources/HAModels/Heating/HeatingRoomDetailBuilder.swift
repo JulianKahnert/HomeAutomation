@@ -10,16 +10,19 @@ import Foundation
 public struct HeatingRoomSources: Sendable, Equatable {
     public struct Radiator: Sendable, Equatable {
         public let name: String
-        public let temperatureId: EntityId
-        public let valvePositionId: EntityId
+        public let temperatureKey: PropertyKey
+        public let valvePositionKey: PropertyKey
         /// The radiator's target temperature; needed to see manual changes ("observed").
-        public let targetTemperatureId: EntityId?
+        public let targetTemperatureKey: PropertyKey?
+        /// The functions the commands to this radiator went to: what picks its writes out of the journal.
+        public let functions: Set<FunctionID>
 
-        public init(name: String, temperatureId: EntityId, valvePositionId: EntityId, targetTemperatureId: EntityId? = nil) {
+        public init(name: String, temperatureKey: PropertyKey, valvePositionKey: PropertyKey, targetTemperatureKey: PropertyKey? = nil, functions: Set<FunctionID> = []) {
             self.name = name
-            self.temperatureId = temperatureId
-            self.valvePositionId = valvePositionId
-            self.targetTemperatureId = targetTemperatureId
+            self.temperatureKey = temperatureKey
+            self.valvePositionKey = valvePositionKey
+            self.targetTemperatureKey = targetTemperatureKey
+            self.functions = functions
         }
     }
 
@@ -28,28 +31,26 @@ public struct HeatingRoomSources: Sendable, Equatable {
         /// `.window` or `.fireplace`.
         public let source: HeatingEventSource
         public let name: String
-        public let entityId: EntityId
+        public let key: PropertyKey
 
-        public init(source: HeatingEventSource, name: String, entityId: EntityId) {
+        public init(source: HeatingEventSource, name: String, key: PropertyKey) {
             self.source = source
             self.name = name
-            self.entityId = entityId
+            self.key = key
         }
     }
 
-    public let placeId: String
+    public let roomID: RoomID
     public let name: String
     /// The label under the room's bar in the overview; `nil` derives it from `name`.
     public var shortName: String?
     public let radiators: [Radiator]
-    public var roomSensor: EntityId?
-    /// The plan target of the room as a server-owned entity: `RoomHeating` reports it at every switch point, its
-    /// history is the plan line.
-    public var planTargetId: EntityId { Self.planTargetId(placeId: placeId) }
-
-    public static func planTargetId(placeId: String) -> EntityId {
-        .serverOwned(name: placeId, characteristic: .targetTemperature)
-    }
+    public var roomSensor: PropertyKey?
+    /// The name of the device of the room sensor, shown as the source of the actual value.
+    public var roomSensorName: String?
+    /// The plan target of the room, a value of the room: `RoomHeating` reports it at every switch point, its history is
+    /// the plan line.
+    public var planTargetKey: PropertyKey { PropertyKey(room: roomID, type: .targetTemperature) }
 
     /// Fallback for plan targets before the first plan target was reported.
     public var plan: HeatingPlan?
@@ -57,14 +58,21 @@ public struct HeatingRoomSources: Sendable, Equatable {
     public var followsFireplace: Bool
     public var contacts: [Contact]
 
-    public init(placeId: String, name: String, radiators: [Radiator], roomSensor: EntityId?, plan: HeatingPlan?, followsFireplace: Bool = false,
+    public init(roomID: RoomID,
+                name: String,
+                radiators: [Radiator],
+                roomSensor: PropertyKey?,
+                roomSensorName: String? = nil,
+                plan: HeatingPlan?,
+                followsFireplace: Bool = false,
                 contacts: [Contact] = []) {
         self.contacts = contacts
         self.followsFireplace = followsFireplace
-        self.placeId = placeId
+        self.roomID = roomID
         self.name = name
         self.radiators = radiators
         self.roomSensor = roomSensor
+        self.roomSensorName = roomSensorName
         self.plan = plan
     }
 }
@@ -76,7 +84,7 @@ public struct HeatingRoomDetailBuilder: Sendable {
     private let journal: any JournalStore
     private let now: @Sendable () -> Date
     private let sensorFailureLimit: TimeInterval
-    private let lastReport: @Sendable (EntityId) async -> Date?
+    private let lastReport: @Sendable (PropertyKey) async -> Date?
     private let calendar: Calendar
 
     /// The writes the events look at reach back at most this far before the range: an open window or a burning
@@ -92,7 +100,7 @@ public struct HeatingRoomDetailBuilder: Sendable {
                 journal: any JournalStore,
                 now: @escaping @Sendable () -> Date = { Date() },
                 sensorFailureLimit: TimeInterval = 6 * 3_600,
-                lastReport: @escaping @Sendable (EntityId) async -> Date? = { _ in nil },
+                lastReport: @escaping @Sendable (PropertyKey) async -> Date? = { _ in nil },
                 calendar: Calendar = .current) {
         self.storage = storage
         self.journal = journal
@@ -109,25 +117,25 @@ public struct HeatingRoomDetailBuilder: Sendable {
         let start = end.addingTimeInterval(-range.duration)
         let grid = stride(from: start, through: end, by: range.step).map { $0 }
 
-        let thermostatTemps = try await room.radiators.asyncMap { try await series($0.temperatureId, from: start, to: end) { $0.temperatureInC?.value } }
-        let valves = try await room.radiators.asyncMap { try await series($0.valvePositionId, from: start, to: end) { $0.valvePositionPercent.map(Double.init) } }
+        let thermostatTemps = try await room.radiators.asyncMap { try await series($0.temperatureKey, from: start, to: end) { $0.temperatureInC?.value } }
+        let valves = try await room.radiators.asyncMap { try await series($0.valvePositionKey, from: start, to: end) { $0.valvePositionPercent.map(Double.init) } }
         let sensorTemps = try await room.roomSensor.asyncFlatMap { try await series($0, from: start, to: end) { $0.temperatureInC?.value } }
-        let planItems = try await items(room.planTargetId, from: start, to: end).compactMap { item in item.targetTemperatureInC.map { (item.timestamp, $0) } }
-        var contactItems: [EntityId: [EntityStorageItem]] = [:]
+        let planItems = try await items(room.planTargetKey, from: start, to: end).compactMap { item in item.targetTemperatureInC.map { (item.timestamp, $0) } }
+        var contactItems: [PropertyKey: [EntityStorageItem]] = [:]
         var targetItems: [String: [EntityStorageItem]] = [:]
         if includeEvents {
             for contact in room.contacts {
-                contactItems[contact.entityId] = try await items(contact.entityId, from: start, to: end)
+                contactItems[contact.key] = try await items(contact.key, from: start, to: end)
             }
             for radiator in room.radiators {
-                if let id = radiator.targetTemperatureId { targetItems[radiator.name] = try await items(id, from: start, to: end) }
+                if let id = radiator.targetTemperatureKey { targetItems[radiator.name] = try await items(id, from: start, to: end) }
             }
         }
         // Events need the writes from the earliest state they look at: an interval that began before the range
         // starts with the stored state before it, but no further back than `writeLookback`.
         let earliest = (contactItems.values.flatMap { $0 } + targetItems.values.flatMap { $0 }).map(\.timestamp).min() ?? start
         let firstWrite = max(min(start, earliest), start.addingTimeInterval(-Self.writeLookback))
-        let allWrites = try await journal.heatingWrites(placeId: room.placeId, startDate: firstWrite, endDate: end)
+        let allWrites = try await journal.heatingWrites(functions: room.radiators.reduce(into: Set<FunctionID>()) { $0.formUnion($1.functions) }, startDate: firstWrite, endDate: end)
 
         let samples = grid.map { date -> HeatingSample in
             let ist: Double?
@@ -148,40 +156,45 @@ public struct HeatingRoomDetailBuilder: Sendable {
 
         // Only what reached a radiator is an event: the journal rows are the executed commands.
         let events = includeEvents
-            ? HeatingEventBuilder(room: room, writes: allWrites, planItems: planItems, contactItems: contactItems, targetItems: targetItems,
-                                  start: start, end: end).events()
+            ? HeatingEventBuilder(room: room,
+                                  writes: allWrites,
+                                  planItems: planItems,
+                                  contactItems: contactItems,
+                                  targetItems: targetItems,
+                                  start: start,
+                                  end: end).events()
             : []
 
         let istSeries = sensorTemps.map { [$0] } ?? thermostatTemps
-        return HeatingRoomDetail(placeId: room.placeId,
+        return HeatingRoomDetail(roomID: room.roomID,
                                  name: room.name,
                                  range: range,
-                                 istSource: room.roomSensor.map { .roomSensor($0.name) } ?? .thermostats(room.radiators.map(\.name)),
+                                 istSource: room.roomSensor.map { _ in .roomSensor(room.roomSensorName ?? room.name) } ?? .thermostats(room.radiators.map(\.name)),
                                  radiators: room.radiators.map(\.name),
                                  samples: samples,
                                  lastIst: istSeries.compactMap { $0.points.last?.date }.max(),
                                  events: events)
     }
 
-    /// Every stored value of `entityId` in the range plus the one before it, oldest first. Pages by cursor,
+    /// Every stored value of `key` in the range plus the one before it, oldest first. Pages by cursor,
     /// because seven days of a temperature exceed one page.
-    private func series(_ entityId: EntityId, from start: Date, to end: Date, value: (EntityStorageItem) -> Double?) async throws -> Series {
-        let all = try await items(entityId, from: start, to: end)
-        return Series(points: all.compactMap { item in value(item).map { (item.timestamp, $0) } }, lastReport: await lastReport(entityId))
+    private func series(_ key: PropertyKey, from start: Date, to end: Date, value: (EntityStorageItem) -> Double?) async throws -> Series {
+        let all = try await items(key, from: start, to: end)
+        return Series(points: all.compactMap { item in value(item).map { (item.timestamp, $0) } }, lastReport: await lastReport(key))
     }
 
-    /// The stored states of `entityId` in the range plus the one before it, oldest first.
-    private func items(_ entityId: EntityId, from start: Date, to end: Date) async throws -> [EntityStorageItem] {
+    /// The stored states of `key` in the range plus the one before it, oldest first.
+    private func items(_ key: PropertyKey, from start: Date, to end: Date) async throws -> [EntityStorageItem] {
         let pageSize = 1_000
         var items: [EntityStorageItem] = []
         var cursor: Date?
         while true {
-            let page = try await storage.getHistory(for: entityId, startDate: start, endDate: end.addingTimeInterval(1), cursor: cursor, limit: pageSize)
+            let page = try await storage.getHistory(for: key, startDate: start, endDate: end.addingTimeInterval(1), cursor: cursor, limit: pageSize)
             items += page
             guard page.count == pageSize, let oldest = page.last else { break }
             cursor = oldest.timestamp
         }
-        if let previous = try await storage.getHistory(for: entityId, startDate: nil, endDate: start, cursor: nil, limit: 1).first {
+        if let previous = try await storage.getHistory(for: key, startDate: nil, endDate: start, cursor: nil, limit: 1).first {
             items.append(previous)
         }
         return items.sorted { $0.timestamp < $1.timestamp }

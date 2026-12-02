@@ -6,26 +6,26 @@
 //
 
 #if canImport(SwiftUI)
-import HAModels
+import HAHomeKitModels
 import Shared
 import StarActorSystem
 import SwiftUI
 
 public struct ContentView: View {
-    let entities: [EntityStorageItem]
+    let reports: [RawReport]
     let connectionStatus: ConnectionStatus
     @State private var showSettings = false
     @AppStorage("ActorSystemServerAddress") private var serverAddress = ServerAddress(host: "localhost", port: 8080)
 
-    public init(entities: [EntityStorageItem], connectionStatus: ConnectionStatus) {
-        self.entities = entities
+    public init(reports: [RawReport], connectionStatus: ConnectionStatus) {
+        self.reports = reports
         self.connectionStatus = connectionStatus
     }
 
     public var body: some View {
         NavigationStack {
             EntitiesListView(
-                entities: entities,
+                reports: reports,
                 showSettings: $showSettings
             )
             .navigationTitle(serverAddress.description)
@@ -67,6 +67,6 @@ struct ConnectionStatusView: View {
 }
 
 #Preview {
-    ContentView(entities: [], connectionStatus: .connecting)
+    ContentView(reports: [], connectionStatus: .connecting)
 }
 #endif

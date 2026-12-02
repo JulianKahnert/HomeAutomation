@@ -36,12 +36,16 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer \(testToken)")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .ok)
-            XCTAssertEqual(res.body.string, "Success")
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer \(testToken)")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.body.string, "Success")
+            })
     }
 
     // MARK: - Invalid Authentication Tests
@@ -80,12 +84,16 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test - wrong token
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer wrong-token")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .unauthorized)
-            XCTAssertTrue(res.body.string.contains("Invalid or missing authentication token"))
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer wrong-token")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+                XCTAssertTrue(res.body.string.contains("Invalid or missing authentication token"))
+            })
     }
 
     func testMalformedAuthorizationHeaderReturns401() async throws {
@@ -102,11 +110,15 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test - malformed header (missing "Bearer " prefix)
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: testToken)
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .unauthorized)
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: testToken)
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            })
     }
 
     // MARK: - Authentication Disabled Tests
@@ -145,12 +157,16 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test - wrong token but auth disabled
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer wrong-token")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .ok)
-            XCTAssertEqual(res.body.string, "Success")
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer wrong-token")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.body.string, "Success")
+            })
     }
 
     // MARK: - Multiple Endpoints Tests
@@ -172,12 +188,16 @@ final class TokenAuthenticationTests: XCTestCase {
         protected.post("route3") { _ in "Route 3" }
 
         // Test route1 - authenticated
-        try await app.test(.GET, "/route1", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer \(testToken)")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .ok)
-            XCTAssertEqual(res.body.string, "Route 1")
-        })
+        try await app.test(
+            .GET,
+            "/route1",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer \(testToken)")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.body.string, "Route 1")
+            })
 
         // Test route2 - unauthenticated
         try await app.test(.GET, "/route2", afterResponse: { res async in
@@ -185,12 +205,16 @@ final class TokenAuthenticationTests: XCTestCase {
         })
 
         // Test route3 - authenticated POST
-        try await app.test(.POST, "/route3", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer \(testToken)")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .ok)
-            XCTAssertEqual(res.body.string, "Route 3")
-        })
+        try await app.test(
+            .POST,
+            "/route3",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer \(testToken)")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+                XCTAssertEqual(res.body.string, "Route 3")
+            })
     }
 
     // MARK: - Edge Cases
@@ -209,11 +233,15 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test - empty token after "Bearer "
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer ")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .unauthorized)
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer ")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            })
     }
 
     func testTokenWithWhitespaceIsNotTrimmed() async throws {
@@ -230,11 +258,15 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test - token with extra whitespace should fail
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer \(testToken) ")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .unauthorized)
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer \(testToken) ")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            })
     }
 
     func testCaseSensitiveTokenComparison() async throws {
@@ -251,17 +283,25 @@ final class TokenAuthenticationTests: XCTestCase {
         app.grouped(authMiddleware).get("test") { _ in "Success" }
 
         // Test - different case should fail
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer testtoken123")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .unauthorized)
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer testtoken123")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .unauthorized)
+            })
 
         // Test - exact case should succeed
-        try await app.test(.GET, "/test", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer TestToken123")
-        }, afterResponse: { res async in
-            XCTAssertEqual(res.status, .ok)
-        })
+        try await app.test(
+            .GET,
+            "/test",
+            beforeRequest: { req in
+                req.headers.add(name: .authorization, value: "Bearer TestToken123")
+            },
+            afterResponse: { res async in
+                XCTAssertEqual(res.status, .ok)
+            })
     }
 }

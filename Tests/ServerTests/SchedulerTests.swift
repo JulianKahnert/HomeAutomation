@@ -68,11 +68,11 @@ private func eventually(_ condition: () async -> Bool) async {
 }
 
 struct SchedulerTests {
-    private let t0 = Date(timeIntervalSince1970: 6000 + 20) // 20 s past a full minute
+    private let startDate = Date(timeIntervalSince1970: 6000 + 20) // 20 s past a full minute
 
     @Test func firesOnTheFullMinuteAndPassesThePlannedDate() async {
-        let clock = ManualClock(t0)
-        await clock.advance(to: t0)
+        let clock = ManualClock(startDate)
+        await clock.advance(to: startDate)
         let seen = Recorder()
         let scheduler = Scheduler(clock: clock, jobs: [TestJob { seen.add($0) }])
         let task = Task { await scheduler.run() }
@@ -86,8 +86,8 @@ struct SchedulerTests {
     }
 
     @Test func aLateWakeUpSkipsTheMissedMinutes() async {
-        let clock = ManualClock(t0)
-        await clock.advance(to: t0)
+        let clock = ManualClock(startDate)
+        await clock.advance(to: startDate)
         let seen = Recorder()
         let scheduler = Scheduler(clock: clock, jobs: [TestJob { seen.add($0) }])
         let task = Task { await scheduler.run() }
@@ -106,7 +106,7 @@ struct SchedulerTests {
 
     @Test func cadenceSelectsTheMinutes() async {
         let seen = Recorder()
-        let scheduler = Scheduler(clock: ManualClock(t0), jobs: [TestJob(cadence: .minutes(5)) { seen.add($0) }])
+        let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [TestJob(cadence: .minutes(5)) { seen.add($0) }])
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6060)) // minute 101
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000)) // minute 100
         await eventually { seen.dates.count == 1 }
@@ -117,7 +117,7 @@ struct SchedulerTests {
         let gate = Gate()
         let slow = Recorder()
         let fast = Recorder()
-        let scheduler = Scheduler(clock: ManualClock(t0), jobs: [
+        let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [
             TestJob(name: "slow") { slow.add($0); await gate.wait() },
             TestJob(name: "fast") { fast.add($0) }
         ])
@@ -136,14 +136,14 @@ struct SchedulerTests {
     }
 
     @Test func failingJobDoesNotStopOthersAndHasNoSuccess() async {
-        let ok = Recorder()
-        let scheduler = Scheduler(clock: ManualClock(t0), jobs: [
+        let okRecorder = Recorder()
+        let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [
             TestJob(name: "bad") { _ in throw Failure() },
-            TestJob(name: "good") { ok.add($0) }
+            TestJob(name: "good") { okRecorder.add($0) }
         ])
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6060))
-        await eventually { ok.dates.count == 2 }
+        await eventually { okRecorder.dates.count == 2 }
         await eventually { await scheduler.lastSuccesses["good"] != nil }
         let successes = await scheduler.lastSuccesses
         #expect(successes["bad"] == nil)
@@ -151,7 +151,7 @@ struct SchedulerTests {
     }
 
     @Test func recordsTheLastSuccessFromTheClock() async {
-        let clock = ManualClock(t0)
+        let clock = ManualClock(startDate)
         await clock.advance(to: Date(timeIntervalSince1970: 6065))
         let scheduler = Scheduler(clock: clock, jobs: [TestJob { _ in }])
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6060))
@@ -160,13 +160,13 @@ struct SchedulerTests {
     }
 
     @Test func runsAtStartOnce() async {
-        let clock = ManualClock(t0)
-        await clock.advance(to: t0)
+        let clock = ManualClock(startDate)
+        await clock.advance(to: startDate)
         let seen = Recorder()
         let scheduler = Scheduler(clock: clock, jobs: [TestJob(runsAtStart: true) { seen.add($0) }])
         let task = Task { await scheduler.run() }
         await eventually { seen.dates.count == 1 }
-        #expect(seen.dates == [t0])
+        #expect(seen.dates == [startDate])
         task.cancel()
     }
 }

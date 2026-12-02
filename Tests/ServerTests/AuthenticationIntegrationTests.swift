@@ -29,9 +29,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
 
         // Mock homeAutomationConfigService for testing
         let mockLocation = Location(latitude: 52.52, longitude: 13.405)
-        app.homeAutomationConfigService = HomeAutomationConfigService(location: mockLocation, persist: { _ in })
+        app.homeAutomationConfigService = HomeAutomationConfigService(persist: { _ in })
         app.automationService = try await makeAutomationService(automations: [])
-        app.configReader = StoredConfig(config: ConfigDTO(location: mockLocation, automations: []))
+        app.configReader = StoredConfig(config: ConfigDTO(automations: []))
         app.homeManager = await HomeManager(getAdapter: { nil }, storageRepo: MemoryStorage(), notificationSender: SilentSender(), location: mockLocation)
         loop = app.startEventLoop()
 
@@ -60,7 +60,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
 
     func testConfigEndpointWithValidToken() async throws {
         // Test with valid token - should succeed
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
@@ -69,7 +71,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
 
     func testConfigEndpointWithInvalidToken() async throws {
         // Test with wrong token - should fail
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer wrong-token")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .unauthorized)
@@ -87,7 +91,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
 
     func testConfigGetWithValidToken() async throws {
         // Test with valid token - should succeed
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
@@ -109,7 +115,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
         }
         """
 
-        try await app.test(.POST, "/config", beforeRequest: { req in
+        try await app.test(.POST,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.contentType = .json
             req.body = ByteBuffer(string: configJSON)
         }, afterResponse: { res async in
@@ -130,7 +138,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
         }
         """
 
-        try await app.test(.POST, "/config?skipValidation=true", beforeRequest: { req in
+        try await app.test(.POST,
+                           "/config?skipValidation=true",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
             req.headers.contentType = .json
             req.body = ByteBuffer(string: configJSON)
@@ -167,9 +177,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
         testApp.authToken = "any-token"
         testApp.authDisabled = true
         testApp.starActorSystem = StarActorSystem(name: "server-tests")
-        testApp.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), persist: { _ in })
+        testApp.homeAutomationConfigService = HomeAutomationConfigService(persist: { _ in })
         testApp.automationService = try await makeAutomationService(automations: [])
-        testApp.configReader = StoredConfig(config: ConfigDTO(location: Location(latitude: 52.52, longitude: 13.405), automations: []))
+        testApp.configReader = StoredConfig(config: ConfigDTO(automations: []))
         try routes(testApp)
 
         // Should work without token when auth is disabled
@@ -201,14 +211,18 @@ final class AuthenticationIntegrationTests: XCTestCase {
 
     func testTokenIsCaseSensitive() async throws {
         // Test with wrong case - should fail
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer TEST-INTEGRATION-TOKEN-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .unauthorized)
         })
 
         // Test with correct case - should succeed
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
@@ -219,21 +233,27 @@ final class AuthenticationIntegrationTests: XCTestCase {
 
     func testTokenWithWhitespaceIsRejected() async throws {
         // Test with leading whitespace
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer  test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .unauthorized)
         })
 
         // Test with trailing whitespace
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123 ")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .unauthorized)
         })
 
         // Test exact token - should succeed
-        try await app.test(.GET, "/config", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/config",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
@@ -246,7 +266,7 @@ final class AuthenticationIntegrationTests: XCTestCase {
         let (stream, continuation) = AsyncStream.makeStream(of: HomeInput.self)
         app.homeEventsStream = stream
         app.homeEventsContinuation = continuation
-        let body = try JSONEncoder().encode(ConfigDTO(location: Location(latitude: 1, longitude: 2), automations: []))
+        let body = try JSONEncoder().encode(ConfigDTO(automations: []))
         // stands in for the event loop: takes the deploy command and answers it
         let loop = Task { () -> [String] in
             var names: [String] = []
@@ -259,7 +279,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
             return names
         }
 
-        try await app.test(.POST, "/config?skipValidation=true", beforeRequest: { req in
+        try await app.test(.POST,
+                           "/config?skipValidation=true",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
             req.headers.contentType = .json
             req.body = ByteBuffer(data: body)

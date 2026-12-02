@@ -33,7 +33,10 @@ public struct Time: Sendable, Codable {
     public static func sunrise() -> Self { .init(kind: .sunrise) }
     public static func sunset() -> Self { .init(kind: .sunset) }
 
-    public func isEqual(_ event: HomeEvent) -> Bool {
+    /// Whether the event is this time. A sun event carries the home it happened at: an automation of one home passes it as
+    /// `home` and reacts only to the sun of that home (without `home`, to the sun of any home). `home` is only evaluated
+    /// for a sun event.
+    public func isEqual(_ event: HomeEvent, home: @autoclosure () -> HomeName? = nil) -> Bool {
         switch kind {
         case .absolute(let timeData):
             guard case .time(let date) = event else { return false }
@@ -47,11 +50,11 @@ public struct Time: Sendable, Codable {
                 return Self.isDate(date, in: timeData.weekdays) && hour == timeData.hour && minute == timeData.minute
             }
         case .sunrise:
-            guard case .sunrise = event else { return false }
-            return true
+            guard case .sunrise(let eventHome) = event else { return false }
+            return home().map { $0 == eventHome } ?? true
         case .sunset:
-            guard case .sunset = event else { return false }
-            return true
+            guard case .sunset(let eventHome) = event else { return false }
+            return home().map { $0 == eventHome } ?? true
         }
     }
 

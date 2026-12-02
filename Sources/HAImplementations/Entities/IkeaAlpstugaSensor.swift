@@ -9,12 +9,12 @@ import Foundation
 import HAModels
 
 public final class IkeaAlpstugaSensor: AirSensorDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query) {
-        self.init(temperatureSensorId: EntityId(query: query, characteristic: .temperatureSensor),
-                  relativeHumiditySensorId: EntityId(query: query, characteristic: .relativeHumiditySensor),
-                  carbonDioxideSensorId: EntityId(query: query, characteristic: .carbonDioxideSensorId),
-                  pmDensitySensorId: EntityId(query: query, characteristic: .pmDensitySensor),
-                  batterySensorId: nil,
-                  airQualitySensorId: EntityId(query: query, characteristic: .airQualitySensor))
+    public convenience init(query: DeviceQuery) {
+        self.init(temperatureSensorQuery: FunctionQuery(query, kind: .temperatureSensor),
+                  relativeHumiditySensorQuery: FunctionQuery(query, kind: .relativeHumiditySensor),
+                  carbonDioxideSensorQuery: FunctionQuery(query, kind: .carbonDioxideSensorId),
+                  pmDensitySensorQuery: FunctionQuery(query, kind: .pmDensitySensor),
+                  batterySensorQuery: nil,
+                  airQualitySensorQuery: FunctionQuery(query, kind: .airQualitySensor))
     }
 }

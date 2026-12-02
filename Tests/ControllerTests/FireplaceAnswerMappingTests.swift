@@ -10,28 +10,33 @@ import Testing
 
 struct FireplaceAnswerMappingTests {
     private let since = Date(timeIntervalSince1970: 1_000)
+    private let room = RoomID(UUID(uuidString: "00000000-0000-0000-0000-0000000000AA").unwrapped)
+    private var key: PropertyKey { PropertyKey(room: room, type: .fireplaceState) }
 
-    private func answer(_ value: Components.Schemas.Value) -> Components.Schemas.EntityState {
-        .init(entityId: .init(Fireplace.stateId), valueKind: Fireplace.stateId.characteristicType.rawValue, value: value, changed: true, timestamp: since)
+    private func answer(_ value: Components.Schemas.Value) throws -> Components.Schemas.EntityState {
+        try .init(key: .init(key), valueKind: CharacteristicsType.fireplaceState.rawValue, value: value, changed: true, timestamp: since)
     }
 
-    @Test func anOnAnswerIsOnSinceItsTimestamp() {
-        let state = FireplaceState(answer(.case1(true)))
+    @Test func anOnAnswerIsOnSinceItsTimestamp() throws {
+        let state = FireplaceState(try answer(.case1(true)))
 
         #expect(state.isOn)
         #expect(state.since == since)
     }
 
-    @Test func anOffAnswerIsOff() {
-        #expect(FireplaceState(answer(.case1(false))) == .off)
+    @Test func anOffAnswerIsOff() throws {
+        #expect(FireplaceState(try answer(.case1(false))) == .off)
     }
 
-    @Test func anAnswerThatIsNoBooleanIsOff() {
-        #expect(FireplaceState(answer(.case3("on"))) == .off)
+    @Test func anAnswerThatIsNoBooleanIsOff() throws {
+        #expect(FireplaceState(try answer(.case3("on"))) == .off)
     }
 
     @Test func theServerNamesTheQuestionAndTheEnd() {
-        let body = Components.Schemas.Fireplace(isOn: true,
+        let body = Components.Schemas.Fireplace(roomId: room.raw.uuidString,
+                                                roomName: "Hütte",
+                                                 homeName: "Zuhause",
+                                                 isOn: true,
                                                 since: since,
                                                 asksAt: since.addingTimeInterval(60),
                                                 isAsking: true,
@@ -44,13 +49,29 @@ struct FireplaceAnswerMappingTests {
     }
 
     @Test func aServerWithoutTheQuestionIsNotAsking() {
-        #expect(!FireplaceState(Components.Schemas.Fireplace(isOn: true, since: since)).isAsking)
+        #expect(!FireplaceState(Components.Schemas.Fireplace(roomId: room.raw.uuidString, roomName: "Hütte", homeName: "Zuhause", isOn: true, since: since)).isAsking)
     }
 
-    @Test func theRequestNamesTheEntityWithAnEmptyCharacteristicsName() {
-        let id = Components.Schemas.EntityId(Fireplace.stateId)
+    @Test func theRequestNamesTheRoomWithTheFireplaceStateType() throws {
+        let payload = try Components.Schemas.PropertyKey(key)
 
-        #expect(id.characteristicsName == (Fireplace.stateId.characteristicsName ?? ""))
-        #expect(id.characteristicType == Fireplace.stateId.characteristicType.rawValue)
+        #expect(payload.level == .room)
+        #expect(payload.id == room.raw.uuidString)
+        #expect(payload.characteristicType == CharacteristicsType.fireplaceState.rawValue)
+        #expect(PropertyKey(payload) == key)
+    }
+
+    @Test func aFireplaceOfTheListKeepsItsRoomAndNames() throws {
+        let body = Components.Schemas.Fireplace(roomId: room.raw.uuidString, roomName: "Hütte", homeName: "Zuhause", isOn: true, since: since)
+        let info = try #require(FireplaceInfo(body))
+
+        #expect(info.roomID == room)
+        #expect(info.roomName == "Hütte")
+        #expect(info.homeName == "Zuhause")
+        #expect(info.state.isOn)
+    }
+
+    @Test func aFireplaceWithoutAUUIDAsRoomIsDropped() {
+        #expect(FireplaceInfo(Components.Schemas.Fireplace(roomId: "Hütte", roomName: "Hütte", homeName: "Zuhause", isOn: false)) == nil)
     }
 }

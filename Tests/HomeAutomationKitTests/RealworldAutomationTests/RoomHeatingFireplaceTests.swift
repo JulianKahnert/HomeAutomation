@@ -15,36 +15,45 @@ struct RoomHeatingFireplaceTests {
         .init(weekdays: [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday],
               switchPoints: [SwitchPoint(hour: 6, targetInC: 21), SwitchPoint(hour: 22, targetInC: 17)])
     ])
-    private let left = Radiator(query: .init(placeId: "Cellar", name: "Left"))
-    private let window = WindowContactSensor(query: .init(placeId: "Cellar", name: "Window"))
+    private let left = Radiator(query: .init(room: "Cellar", device: "Left"))
+    private let window = WindowContactSensor(query: .init(room: "Cellar", device: "Window"))
     private let homeManager = MockHomeAdapter()
+
+    init() {
+        homeManager.register(left, window)
+    }
+
     private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)   // not at a switch point, whatever the zone is
 
     private func room() -> RoomHeating {
-        RoomHeating("heating-cellar", placeId: "Cellar", radiators: [left], contacts: [.window(window), .fireplace()],
+        RoomHeating("heating-cellar",
+                    home: testHome,
+                    room: "Cellar",
+                    radiators: [left],
+                    contacts: [.window(window), .fireplace(testFireplaceRoom)],
                     configuration: HeatingConfiguration(standardPlan: plan))
     }
 
-    private func setFireplace(on: Bool, at date: Date) {
-        homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: date, isOn: on))
+    private func setFireplace(on isOn: Bool, at date: Date) {
+        homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: date, isOn: isOn))
     }
 
     private func setWindow(open: Bool, at date: Date) {
-        homeManager.storageItems.append(EntityStorageItem(entityId: window.contactSensorId, timestamp: date, isContactOpen: open))
+        homeManager.storageItems.append(EntityStorageItem(key: window.contactSensorQuery.testKey, timestamp: date, isContactOpen: open))
     }
 
     /// The server switched the radiator off for `reason` at `date`.
     private func seedOff(reason: HeatingWriteReason, at date: Date) {
-        homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setHeating(left.heatingId, active: false), reason: reason))
+        homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setHeating(left.heatingQuery.testKey, active: false), reason: reason))
     }
 
-    private func change(_ id: EntityId) -> HomeEvent {
-        .change(entity: homeManager.storageItems.last { $0.entityId == id }!)
+    private func change(_ id: PropertyKey) -> HomeEvent {
+        .change(entity: homeManager.storageItems.last { $0.key == id }.unwrapped)
     }
 
     /// The change event the server sends after the last switch of the fireplace.
     private func fireplaceEvent() -> HomeEvent {
-        .change(entity: homeManager.storageItems.last { $0.entityId == Fireplace.stateId }!)
+        .change(entity: homeManager.storageItems.last { $0.key == testFireplaceRoom.stateQuery.testKey }.unwrapped)
     }
 
     private func targets() -> [Double] {
@@ -61,7 +70,7 @@ struct RoomHeatingFireplaceTests {
         #expect(try await room().shouldTrigger(with: fireplaceEvent(), using: homeManager))
         try await room().execute(using: homeManager, now: noon, sleep: { _ in Issue.record("the fireplace has no delay") })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false)])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .fireplace })
     }
 
@@ -75,7 +84,7 @@ struct RoomHeatingFireplaceTests {
         #expect(try await room().shouldTrigger(with: fireplaceEvent(), using: homeManager))
         try await room().execute(using: homeManager, now: end, sleep: { _ in })
 
-        let target = plan.planTarget(at: end)!
+        let target = plan.planTarget(at: end).unwrapped
         #expect(targets() == [target])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .fireplace })
     }
@@ -90,7 +99,7 @@ struct RoomHeatingFireplaceTests {
         try await room().execute(using: homeManager, now: closed, sleep: { _ in })
 
         #expect(targets().isEmpty)
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false)])
     }
 
     @Test("Window and fireplace both on: the fireplace going off keeps the room off while the window is open")
@@ -103,7 +112,7 @@ struct RoomHeatingFireplaceTests {
         try await room().execute(using: homeManager, now: end, sleep: { _ in })
 
         #expect(targets().isEmpty)
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false)])
     }
 
     @Test("Window and fireplace both on, then both end: the room returns to its plan")
@@ -115,10 +124,10 @@ struct RoomHeatingFireplaceTests {
         let last = noon.addingTimeInterval(900)
         setWindow(open: false, at: last)
 
-        #expect(try await room().shouldTrigger(with: change(window.contactSensorId), using: homeManager))
+        #expect(try await room().shouldTrigger(with: change(window.contactSensorQuery.testKey), using: homeManager))
         try await room().execute(using: homeManager, now: last, sleep: { _ in })
 
-        #expect(targets() == [plan.planTarget(at: last)!])
+        #expect(targets() == [plan.planTarget(at: last).unwrapped])
     }
 
     @Test("The fireplace going off returns the room to its plan although its own off write was a skipped duplicate")
@@ -134,7 +143,7 @@ struct RoomHeatingFireplaceTests {
         #expect(try await room().shouldTrigger(with: fireplaceEvent(), using: homeManager))
         try await room().execute(using: homeManager, now: end, sleep: { _ in })
 
-        let target = plan.planTarget(at: end)!
+        let target = plan.planTarget(at: end).unwrapped
         #expect(targets() == [target])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .fireplace })
     }
@@ -145,8 +154,8 @@ struct RoomHeatingFireplaceTests {
         #expect(try await !room().shouldTrigger(with: .serverStarted, using: homeManager))
         try await room().execute(using: homeManager, now: noon, isDeploy: true, sleep: { _ in })
 
-        #expect(homeManager.performedActions.allSatisfy { if case .setTargetTemperature = $0.action { true } else { $0.action == .setHeating(left.heatingId, active: true) } })
-        #expect(targets() == [plan.planTarget(at: noon)!])
+        #expect(homeManager.performedActions.allSatisfy { if case .setTargetTemperature = $0.action { true } else { $0.action == .setHeating(left.heatingQuery.testKey, active: true) } })
+        #expect(targets() == [plan.planTarget(at: noon).unwrapped])
     }
 
     @Test("A degraded HomeKit does not end the fireplace: the server's own state counts")
@@ -154,7 +163,7 @@ struct RoomHeatingFireplaceTests {
         setFireplace(on: true, at: noon.addingTimeInterval(-3600))
         homeManager.health = .degraded(reason: "homed dropped the adapter")
 
-        #expect(try await Fireplace.state(with: homeManager).isOn)
+        #expect(try await Fireplace.state(of: cellarRoomID, with: homeManager).isOn)
         #expect(try await room().shouldTrigger(with: .serverStarted, using: homeManager))
     }
 
@@ -165,16 +174,16 @@ struct RoomHeatingFireplaceTests {
         #expect(try await room().shouldTrigger(with: .serverStarted, using: homeManager))
         try await room().execute(using: homeManager, now: noon, sleep: { _ in })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false)])
         #expect(targets().isEmpty)
     }
 
     @Test("A room that does not list the fireplace ignores it")
     func otherRoomIgnoresFireplace() async throws {
-        let plain = RoomHeating("heating-plain", placeId: "Cellar", radiators: [left], contacts: [.window(window)], configuration: HeatingConfiguration(standardPlan: plan))
+        let plain = RoomHeating("heating-plain", home: testHome, room: "Cellar", radiators: [left], contacts: [.window(window)], configuration: HeatingConfiguration(standardPlan: plan))
         setFireplace(on: true, at: noon)
 
-        #expect(try await !plain.shouldTrigger(with: .change(entity: EntityStorageItem(entityId: Fireplace.stateId, timestamp: noon, isDeviceOn: true)), using: homeManager))
+        #expect(try await !plain.shouldTrigger(with: .change(entity: EntityStorageItem(key: testFireplaceRoom.stateQuery.testKey, timestamp: noon, isFireplaceOn: true)), using: homeManager))
         #expect(try await !plain.shouldTrigger(with: .serverStarted, using: homeManager))
     }
 
@@ -209,27 +218,35 @@ struct RoomHeatingFireplaceRadiatorsTests {
         .init(weekdays: [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday],
               switchPoints: [SwitchPoint(hour: 6, targetInC: 21), SwitchPoint(hour: 22, targetInC: 17)])
     ])
-    private let fireside = Radiator(query: .init(placeId: "Cellar", name: "Fireside"))
-    private let door = Radiator(query: .init(placeId: "Cellar", name: "Door"))
-    private let window = WindowContactSensor(query: .init(placeId: "Cellar", name: "Window"))
+    private let fireside = Radiator(query: .init(room: "Cellar", device: "Fireside"))
+    private let door = Radiator(query: .init(room: "Cellar", device: "Door"))
+    private let window = WindowContactSensor(query: .init(room: "Cellar", device: "Window"))
     private let homeManager = MockHomeAdapter()
+
+    init() {
+        homeManager.register(fireside, door, window)
+    }
     private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)   // not at a switch point, whatever the zone is
 
     private func room() -> RoomHeating {
-        RoomHeating("heating-cellar", placeId: "Cellar", radiators: [fireside, door], contacts: [.window(window), .fireplace(radiators: [fireside])],
+        RoomHeating("heating-cellar",
+                    home: testHome,
+                    room: "Cellar",
+                    radiators: [fireside, door],
+                    contacts: [.window(window), .fireplace(testFireplaceRoom, radiators: [fireside])],
                     configuration: HeatingConfiguration(standardPlan: plan))
     }
 
-    private func setFireplace(on: Bool, at date: Date) {
-        homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: date, isOn: on))
+    private func setFireplace(on isOn: Bool, at date: Date) {
+        homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: date, isOn: isOn))
     }
 
     private func setWindow(open: Bool, at date: Date) {
-        homeManager.storageItems.append(EntityStorageItem(entityId: window.contactSensorId, timestamp: date, isContactOpen: open))
+        homeManager.storageItems.append(EntityStorageItem(key: window.contactSensorQuery.testKey, timestamp: date, isContactOpen: open))
     }
 
     private func seedOff(_ radiator: Radiator, reason: HeatingWriteReason, at date: Date) {
-        homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setHeating(radiator.heatingId, active: false), reason: reason))
+        homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setHeating(radiator.heatingQuery.testKey, active: false), reason: reason))
     }
 
     @Test("The fireplace on switches only the listed radiators off")
@@ -238,7 +255,7 @@ struct RoomHeatingFireplaceRadiatorsTests {
 
         try await room().execute(using: homeManager, now: noon, sleep: { _ in })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingQuery.testKey, active: false)])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .fireplace })
     }
 
@@ -248,11 +265,11 @@ struct RoomHeatingFireplaceRadiatorsTests {
         seedOff(fireside, reason: .fireplace, at: noon)
         let end = noon.addingTimeInterval(3600)
         setFireplace(on: false, at: end)
-        let target = plan.planTarget(at: end)!
+        let target = plan.planTarget(at: end).unwrapped
 
         try await room().execute(using: homeManager, now: end, sleep: { _ in })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingId, active: true), .setTargetTemperature(fireside.targetTemperatureId, celsius: target)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingQuery.testKey, active: true), .setTargetTemperature(fireside.targetTemperatureQuery.testKey, celsius: target)])
     }
 
     @Test("An open window switches every radiator off, the fireplace only its own")
@@ -262,7 +279,7 @@ struct RoomHeatingFireplaceRadiatorsTests {
 
         try await room().execute(using: homeManager, now: noon, sleep: { _ in })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingId, active: false), .setHeating(door.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingQuery.testKey, active: false), .setHeating(door.heatingQuery.testKey, active: false)])
         #expect(homeManager.performedActions.map { $0.heating } == [.window, .window])
     }
 
@@ -274,12 +291,12 @@ struct RoomHeatingFireplaceRadiatorsTests {
         seedOff(door, reason: .window, at: noon.addingTimeInterval(-50))
         let closed = noon.addingTimeInterval(600)
         setWindow(open: false, at: closed)
-        let target = plan.planTarget(at: closed)!
+        let target = plan.planTarget(at: closed).unwrapped
 
         try await room().execute(using: homeManager, now: closed, sleep: { _ in })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingId, active: false),
-                                                              .setHeating(door.heatingId, active: true), .setTargetTemperature(door.targetTemperatureId, celsius: target)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingQuery.testKey, active: false),
+                                                              .setHeating(door.heatingQuery.testKey, active: true), .setTargetTemperature(door.targetTemperatureQuery.testKey, celsius: target)])
     }
 
     @Test("A switch point while the fireplace burns writes the plan to the other radiators and reports the plan target")
@@ -289,14 +306,14 @@ struct RoomHeatingFireplaceRadiatorsTests {
 
         try await room().execute(using: homeManager, now: switchPoint, sleep: { _ in })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingId, active: false),
-                                                              .setHeating(door.heatingId, active: true), .setTargetTemperature(door.targetTemperatureId, celsius: 17)])
-        #expect(homeManager.storageItems.filter { $0.entityId == HeatingRoomSources.planTargetId(placeId: "Cellar") }.map(\.targetTemperatureInC) == [17])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(fireside.heatingQuery.testKey, active: false),
+                                                              .setHeating(door.heatingQuery.testKey, active: true), .setTargetTemperature(door.targetTemperatureQuery.testKey, celsius: 17)])
+        #expect(homeManager.storageItems.filter { $0.key == testPlanTargetKey(room: "Cellar") }.map(\.targetTemperatureInC) == [17])
     }
 
     @Test("A contact without radiators switches all of them off, and the list survives the configuration JSON")
     func codable() throws {
-        let all = RoomHeating("a", placeId: "Cellar", radiators: [fireside, door], contacts: [.fireplace()], configuration: HeatingConfiguration(standardPlan: plan))
+        let all = RoomHeating("a", home: testHome, room: "Cellar", radiators: [fireside, door], contacts: [.fireplace(testFireplaceRoom)], configuration: HeatingConfiguration(standardPlan: plan))
         let decodedAll = try #require(JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: all))).automation as? RoomHeating)
         let decodedSome = try #require(JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: room()))).automation as? RoomHeating)
 
@@ -307,19 +324,17 @@ struct RoomHeatingFireplaceRadiatorsTests {
 
     @Test("A configuration deployed before the radiator list existed still decodes")
     func oldJSON() throws {
-        let encoded = try JSONEncoder().encode(RoomContact.fireplace())
-        let json = String(decoding: encoded, as: UTF8.self)
+        let encoded = try JSONEncoder().encode(RoomContact.fireplace(testFireplaceRoom))
+        let json = try #require(String(data: encoded, encoding: .utf8))
         #expect(!json.contains("radiators"))   // nothing new on the wire while it is unset
         let contact = try JSONDecoder().decode(RoomContact.self, from: encoded)
         #expect(contact.affects(door))
     }
 
-    @Test("A configuration deployed with the former fireplace switch still decodes, the switch is ignored")
+    @Test("A fireplace contact with the radiators it switches off survives the configuration JSON")
     func switchJSON() throws {
-        let json = #"""
-        {"fireplace":{"_0":{"switchId":{"placeId":"Keller","name":"Kamin","characteristicType":"switcher"}},"radiators":[{"heatingId":{"placeId":"Cellar","name":"Fireside","characteristicType":"heating"},"targetTemperatureId":{"placeId":"Cellar","name":"Fireside","characteristicType":"targetTemperature"}}]}}
-        """#
-        let contact = try JSONDecoder().decode(RoomContact.self, from: Data(json.utf8))
+        let json = try JSONEncoder().encode(RoomContact.fireplace(testFireplaceRoom, radiators: [fireside]))
+        let contact = try JSONDecoder().decode(RoomContact.self, from: json)
 
         #expect(contact.source == .fireplace)
         #expect(contact.affects(fireside))
@@ -335,16 +350,16 @@ struct FireplaceTimeoutTests {
     private let maxDuration = Fireplace.maxDuration
     private let answerTimeout = Fireplace.answerTimeout
 
-    private func setFireplace(on: Bool, at date: Date) {
-        homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: date, isOn: on))
+    private func setFireplace(on isOn: Bool, at date: Date) {
+        homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: date, isOn: isOn))
     }
 
     private func setQuestion(_ deadline: Deadline, at date: Date) {
-        homeManager.storageItems.append(EntityStorageItem(entityId: Fireplace.questionId, timestamp: date, deadline: deadline, origin: .server))
+        homeManager.storageItems.append(EntityStorageItem(key: testFireplaceRoom.questionQuery.testKey, timestamp: date, deadline: deadline, origin: .server))
     }
 
     private var question: Deadline? {
-        homeManager.storageItems.last { $0.entityId == Fireplace.questionId }?.deadline
+        homeManager.storageItems.last { $0.key == testFireplaceRoom.questionQuery.testKey }?.deadline
     }
 
     /// Runs the automation like the lane does: only when it triggers.
@@ -359,7 +374,7 @@ struct FireplaceTimeoutTests {
     func beforeTheQuestion() async throws {
         setFireplace(on: true, at: start)
 
-        #expect(try await !FireplaceTimeout().shouldTrigger(with: .time(date: start.addingTimeInterval(maxDuration - 60)), using: homeManager))
+        #expect(try await !FireplaceTimeout(room: testFireplaceRoom).shouldTrigger(with: .time(date: start.addingTimeInterval(maxDuration - 60)), using: homeManager))
     }
 
     @Test("After the maximum duration the server asks with a Live Activity and leaves the fireplace on")
@@ -367,7 +382,7 @@ struct FireplaceTimeoutTests {
         setFireplace(on: true, at: start)
         let now = start.addingTimeInterval(maxDuration)
 
-        try await tick(FireplaceTimeout(), at: now)
+        try await tick(FireplaceTimeout(room: testFireplaceRoom), at: now)
 
         #expect(homeManager.fireplaceSwitches.last?.isOn == true)
         #expect(question == .overdue(since: Date(timeIntervalSince1970: now.timeIntervalSince1970)))
@@ -380,13 +395,13 @@ struct FireplaceTimeoutTests {
         #expect(contentState.since == start)
         #expect(abs(contentState.endsAt.timeIntervalSince(now.addingTimeInterval(answerTimeout))) < 0.001)
         #expect(homeManager.sentNotifications.isEmpty)
-        #expect(try await Fireplace.state(with: homeManager).isAsking)
+        #expect(try await Fireplace.state(of: cellarRoomID, with: homeManager).isAsking)
     }
 
     @Test("The question is asked once, however many ticks follow")
     func asksOnce() async throws {
         setFireplace(on: true, at: start)
-        let timeout = FireplaceTimeout()
+        let timeout = FireplaceTimeout(room: testFireplaceRoom)
 
         for minute in 0..<5 {
             try await tick(timeout, at: start.addingTimeInterval(maxDuration + Double(minute) * 60))
@@ -398,7 +413,7 @@ struct FireplaceTimeoutTests {
     @Test("Without an answer the server switches the fireplace off after the answer timeout, with a push")
     func endsWithoutAnswer() async throws {
         setFireplace(on: true, at: start)
-        let timeout = FireplaceTimeout()
+        let timeout = FireplaceTimeout(room: testFireplaceRoom)
         try await tick(timeout, at: start.addingTimeInterval(maxDuration))
 
         try await tick(timeout, at: start.addingTimeInterval(maxDuration + answerTimeout - 60))
@@ -406,10 +421,10 @@ struct FireplaceTimeoutTests {
 
         try await tick(timeout, at: start.addingTimeInterval(maxDuration + answerTimeout))
         #expect(homeManager.fireplaceSwitches.last?.isOn == false)
-        #expect(homeManager.storageItems.last { $0.entityId == Fireplace.stateId }?.origin == .server)
+        #expect(homeManager.storageItems.last { $0.key == testFireplaceRoom.stateQuery.testKey }?.origin == .server)
         #expect(homeManager.performedActions.isEmpty)
         #expect(homeManager.sentNotifications.map(\.title) == ["Kamin aus"])
-        #expect(homeManager.sentNotifications.first?.id == Fireplace.notificationId)
+        #expect(homeManager.sentNotifications.first?.id == Fireplace.notificationId(for: testFireplaceRoom))
     }
 
     @Test("The switch-off closes the question and ends the Live Activity on every device")
@@ -417,8 +432,8 @@ struct FireplaceTimeoutTests {
         setFireplace(on: true, at: start)
         setQuestion(.overdue(since: start.addingTimeInterval(maxDuration)), at: start.addingTimeInterval(maxDuration))
         setFireplace(on: false, at: start.addingTimeInterval(maxDuration + 60))
-        let timeout = FireplaceTimeout()
-        let change = HomeEvent.change(entity: try #require(homeManager.storageItems.last { $0.entityId == Fireplace.stateId }))
+        let timeout = FireplaceTimeout(room: testFireplaceRoom)
+        let change = HomeEvent.change(entity: try #require(homeManager.storageItems.last { $0.key == testFireplaceRoom.stateQuery.testKey }))
 
         #expect(try await timeout.shouldTrigger(with: change, using: homeManager))
         try await timeout.execute(using: homeManager, on: change, now: start.addingTimeInterval(maxDuration + 60))
@@ -435,15 +450,15 @@ struct FireplaceTimeoutTests {
         let answeredAt = start.addingTimeInterval(maxDuration + 300)
         // what `POST /heating/fireplace/answer` writes for "Ja"
         setQuestion(.running(until: answeredAt.addingTimeInterval(maxDuration)), at: answeredAt)
-        let timeout = FireplaceTimeout()
-        let change = HomeEvent.change(entity: try #require(homeManager.storageItems.last { $0.entityId == Fireplace.questionId }))
+        let timeout = FireplaceTimeout(room: testFireplaceRoom)
+        let change = HomeEvent.change(entity: try #require(homeManager.storageItems.last { $0.key == testFireplaceRoom.questionQuery.testKey }))
 
         #expect(try await timeout.shouldTrigger(with: change, using: homeManager))
         try await timeout.execute(using: homeManager, on: change, now: answeredAt)
 
         #expect(homeManager.endedLiveActivities == [FireplaceContentState.activityTypeName])
         #expect(homeManager.fireplaceSwitches.last?.isOn == true)
-        let state = try await Fireplace.state(with: homeManager)
+        let state = try await Fireplace.state(of: cellarRoomID, with: homeManager)
         #expect(!state.isAsking)
         #expect(state.asksAt == answeredAt.addingTimeInterval(maxDuration))
 
@@ -458,10 +473,10 @@ struct FireplaceTimeoutTests {
     @Test("The question just asked is no answer: its change ends nothing")
     func ownQuestionEndsNothing() async throws {
         setFireplace(on: true, at: start)
-        let timeout = FireplaceTimeout()
+        let timeout = FireplaceTimeout(room: testFireplaceRoom)
         let now = start.addingTimeInterval(maxDuration)
         try await tick(timeout, at: now)
-        let change = HomeEvent.change(entity: try #require(homeManager.storageItems.last { $0.entityId == Fireplace.questionId }))
+        let change = HomeEvent.change(entity: try #require(homeManager.storageItems.last { $0.key == testFireplaceRoom.questionQuery.testKey }))
 
         try await timeout.execute(using: homeManager, on: change, now: now)
 
@@ -474,13 +489,13 @@ struct FireplaceTimeoutTests {
         setFireplace(on: true, at: start)
         setQuestion(.overdue(since: start.addingTimeInterval(maxDuration)), at: start.addingTimeInterval(maxDuration))
         let now = start.addingTimeInterval(maxDuration + answerTimeout)
-        #expect(try await FireplaceTimeout().shouldTrigger(with: .time(date: now), using: homeManager))
+        #expect(try await FireplaceTimeout(room: testFireplaceRoom).shouldTrigger(with: .time(date: now), using: homeManager))
         // the app ends the fireplace and starts it again: the stored switch-on time is new
         let restartedAt = now.addingTimeInterval(-10)
         setFireplace(on: false, at: restartedAt.addingTimeInterval(-1))
         setFireplace(on: true, at: restartedAt)
 
-        try await FireplaceTimeout().execute(using: homeManager, on: .time(date: now), now: now)
+        try await FireplaceTimeout(room: testFireplaceRoom).execute(using: homeManager, on: .time(date: now), now: now)
 
         #expect(homeManager.fireplaceSwitches.last == FireplaceSwitch(timestamp: restartedAt, isOn: true))
         #expect(homeManager.sentNotifications.isEmpty)
@@ -494,7 +509,7 @@ struct FireplaceTimeoutTests {
         let again = start.addingTimeInterval(maxDuration + 120)
         setFireplace(on: true, at: again)
 
-        let state = try await Fireplace.state(with: homeManager)
+        let state = try await Fireplace.state(of: cellarRoomID, with: homeManager)
         #expect(!state.isAsking)
         #expect(state.asksAt == again.addingTimeInterval(maxDuration))
     }
@@ -504,12 +519,12 @@ struct FireplaceTimeoutTests {
         setFireplace(on: true, at: start.addingTimeInterval(-60))
         setFireplace(on: false, at: start)
 
-        #expect(try await !FireplaceTimeout().shouldTrigger(with: .time(date: start.addingTimeInterval(maxDuration * 2)), using: homeManager))
+        #expect(try await !FireplaceTimeout(room: testFireplaceRoom).shouldTrigger(with: .time(date: start.addingTimeInterval(maxDuration * 2)), using: homeManager))
     }
 
     @Test("A fireplace never switched is off: no question, no end, no push")
     func neverSwitched() async throws {
-        try await FireplaceTimeout().execute(using: homeManager, on: .time(date: start), now: start.addingTimeInterval(maxDuration * 2))
+        try await FireplaceTimeout(room: testFireplaceRoom).execute(using: homeManager, on: .time(date: start), now: start.addingTimeInterval(maxDuration * 2))
 
         #expect(homeManager.fireplaceSwitches.isEmpty)
         #expect(homeManager.sentNotifications.isEmpty)
@@ -521,7 +536,7 @@ struct FireplaceTimeoutTests {
     func times() async throws {
         setFireplace(on: true, at: start)
 
-        let state = try await Fireplace.state(with: homeManager)
+        let state = try await Fireplace.state(of: cellarRoomID, with: homeManager)
         #expect(state == FireplaceState(isOn: true, since: start))
         #expect(state.asksAt == start.addingTimeInterval(maxDuration))
         #expect(state.endsAt == start.addingTimeInterval(maxDuration + answerTimeout))
@@ -531,31 +546,28 @@ struct FireplaceTimeoutTests {
     func onlyItsTriggers() async throws {
         setFireplace(on: true, at: start.addingTimeInterval(-maxDuration * 2))
 
-        #expect(try await !FireplaceTimeout().shouldTrigger(with: .sunrise, using: homeManager))
-        let other = EntityStorageItem(entityId: EntityId(placeId: "Cellar", name: "Window", characteristicsName: nil, characteristic: .contactSensor),
+        #expect(try await !FireplaceTimeout(room: testFireplaceRoom).shouldTrigger(with: .sunrise(testHome), using: homeManager))
+        let other = EntityStorageItem(key: testKey(placeId: "Cellar", name: "Window", characteristicsName: nil, characteristic: .contactSensor),
                                       isContactOpen: true)
-        #expect(try await !FireplaceTimeout().shouldTrigger(with: .change(entity: other), using: homeManager))
+        #expect(try await !FireplaceTimeout(room: testFireplaceRoom).shouldTrigger(with: .change(entity: other), using: homeManager))
     }
 
     @Test("The question is a deadline, but the window Live Activity does not take it for a window")
     func questionIsNoWindow() async throws {
-        let item = EntityStorageItem(entityId: Fireplace.questionId, deadline: .overdue(since: start), origin: .server)
+        let item = EntityStorageItem(key: testFireplaceRoom.questionQuery.testKey, deadline: .overdue(since: start), origin: .server)
         homeManager.storageItems.append(item)
 
-        #expect(WindowContentState.window(of: Fireplace.questionId) == nil)
+        #expect(!WindowContentState.isWindowDeadline(testFireplaceRoom.questionQuery.testKey))
         #expect(try await !WindowProjection().shouldTrigger(with: .change(entity: item), using: homeManager))
         #expect(await homeManager.getWindowContentState().windows.isEmpty)
     }
 
-    @Test("It survives the configuration JSON, also one written with the former switch and duration")
+    @Test("It survives the configuration JSON")
     func codable() throws {
-        let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: FireplaceTimeout())))
+        let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: FireplaceTimeout(room: testFireplaceRoom))))
         let timeout = try #require(decoded.automation as? FireplaceTimeout)
-        #expect(timeout.name == "fireplace-timeout")
-
-        let old = #"{"isActive":true,"name":"fireplace-timeout","maxDuration":28800,"fireplace":{"switchId":{"placeId":"Keller","name":"Kamin","characteristicType":"switcher"}}}"#
-        let decodedOld = try JSONDecoder().decode(FireplaceTimeout.self, from: Data(old.utf8))
-        #expect(decodedOld.name == "fireplace-timeout")
+        #expect(timeout.name == "fireplace-timeout-Zuhause-Cellar")
+        #expect(timeout.room == testFireplaceRoom)
     }
 }
 
@@ -567,16 +579,16 @@ struct FireplaceSwitchTests {
 
     @Test("The fireplace is a server-owned switch the app may set")
     func entity() {
-        #expect(Fireplace.stateId.isServerOwned)
-        #expect(ValueDescriptor.descriptor(for: Fireplace.stateId.characteristicType).isSettableFromApp == true)
+        #expect(testFireplaceRoom.stateQuery.testKey.isServerOwned)
+        #expect(ValueDescriptor.descriptor(for: testFireplaceRoom.stateQuery.testKey.type).isSettableFromApp == true)
     }
 
     @Test("On since its last change, no HomeKit command, the end derived from the start")
     func on() async throws {
         homeManager.fireplaceSwitches.append(FireplaceSwitch(timestamp: start, isOn: true))
 
-        #expect(try await Fireplace.state(with: homeManager) == FireplaceState(isOn: true, since: start))
-        #expect(try await Fireplace.state(with: homeManager).asksAt == start.addingTimeInterval(Fireplace.maxDuration))
+        #expect(try await Fireplace.state(of: cellarRoomID, with: homeManager) == FireplaceState(isOn: true, since: start))
+        #expect(try await Fireplace.state(of: cellarRoomID, with: homeManager).asksAt == start.addingTimeInterval(Fireplace.maxDuration))
         #expect(homeManager.performedActions.isEmpty)
     }
 
@@ -584,12 +596,12 @@ struct FireplaceSwitchTests {
     func off() async throws {
         homeManager.fireplaceSwitches += [FireplaceSwitch(timestamp: start, isOn: true), FireplaceSwitch(timestamp: start.addingTimeInterval(60), isOn: false)]
 
-        #expect(try await Fireplace.state(with: homeManager) == .off)
+        #expect(try await Fireplace.state(of: cellarRoomID, with: homeManager) == .off)
     }
 
     @Test("A fireplace never switched is off")
     func neverSwitched() async throws {
-        #expect(try await Fireplace.state(with: homeManager) == .off)
+        #expect(try await Fireplace.state(of: cellarRoomID, with: homeManager) == .off)
     }
 
     @Test("The question and the end the server names win over the ones derived from the start")
@@ -602,3 +614,6 @@ struct FireplaceSwitchTests {
         #expect(FireplaceState(isOn: true, since: start).endsAt == start.addingTimeInterval(Fireplace.maxDuration + Fireplace.answerTimeout))
     }
 }
+
+/// The id of the room with the fireplace of the tests (`testFireplaceRoom`).
+private var cellarRoomID: RoomID { TestIDs.shared.roomID(home: testHome, room: "Cellar") }

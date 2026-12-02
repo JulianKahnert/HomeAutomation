@@ -9,8 +9,8 @@ import Foundation
 import HAModels
 
 public final class WindowContactSensor: ContactSensorDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query) {
-        self.init(contactSensorId: EntityId(query: query, characteristic: .contactSensor),
-                  batterySensorId: EntityId(query: query, characteristic: .batterySensor))
+    public convenience init(query: DeviceQuery) {
+        self.init(contactSensorQuery: FunctionQuery(query, kind: .contactSensor),
+                  batterySensorQuery: FunctionQuery(query, kind: .batterySensor))
     }
 }

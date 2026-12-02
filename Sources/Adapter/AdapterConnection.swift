@@ -5,24 +5,24 @@
 
 #if canImport(HomeKit)
 import Foundation
-import HAModels
+import HAHomeKitModels
 import Logging
 import Observation
 import StarActorSystem
 
 /// Lean facade owning the adapter's whole connection stack: the `StarActorSystem`,
 /// the WebSocket transport, the `HomeKitCommandReceiver`, the `HomeKitAdapter`
-/// and all observation tasks (UI status, resync-on-handshake, entity pump).
+/// and all observation tasks (UI status, resync-on-handshake, report pump).
 ///
 /// The app only creates/starts/stops this object and reads its observable
-/// `connectionStatus` and `entities`.
+/// `connectionStatus` and `reports`.
 @MainActor
 @Observable
 public final class AdapterConnection {
     private static let log = Logger(label: "AdapterConnection")
 
     public private(set) var connectionStatus: ConnectionStatus = .connecting
-    public private(set) var entities: [EntityStorageItem] = []
+    public private(set) var reports: [RawReport] = []
 
     private let system: StarActorSystem
     private let transport: URLSessionWebSocketTransport
@@ -30,36 +30,36 @@ public final class AdapterConnection {
     // Held strongly so the local distributed actor stays registered for the system's lifetime.
     private let commandReceiver: HomeKitCommandReceiver
     private let eventReceiver: HomeEventReceiver
-    private let entityStream: AsyncStream<EntityStorageItem>
+    private let reportStream: AsyncStream<RawReport>
     private var observationTasks: [Task<Void, Never>] = []
 
     /// Returns nil when no valid WebSocket URL can be built from the address
     /// or the server's event-receiver proxy cannot be resolved.
     public init?(address: ServerAddress, authToken: String) {
         guard let url = address.webSocketURL(path: "/adapter/v1") else {
-            Self.log.error("Failed to build WebSocket URL from address \(address)")
+            Self.log.error("Failed to build WebSocket URL from address", metadata: ["address": "\(address)"])
             return nil
         }
 
         let system = StarActorSystem(name: "adapter")
 
-        let (entityStream, entityStreamContinuation) = AsyncStream.makeStream(
-            of: EntityStorageItem.self, bufferingPolicy: .unbounded)
+        let (reportStream, reportStreamContinuation) = AsyncStream.makeStream(
+            of: RawReport.self, bufferingPolicy: .unbounded)
         let homeKitAdapter = HomeKitAdapter(
-            entityStream: entityStream,
-            entityStreamContinuation: entityStreamContinuation)
+            reportStream: reportStream,
+            reportStreamContinuation: reportStreamContinuation)
 
         do {
             // The server's event receiver lives at a well-known ID — resolve it once;
             // reconnects are handled inside the transport, the proxy stays valid.
             self.eventReceiver = try HomeEventReceiver.resolve(id: .homeEventReceiver, using: system)
         } catch {
-            Self.log.error("Failed to resolve HomeEventReceiver proxy: \(error)")
+            Self.log.error("Failed to resolve HomeEventReceiver proxy", metadata: ["error": "\(error)"])
             return nil
         }
 
         self.system = system
-        self.entityStream = entityStream
+        self.reportStream = reportStream
         self.homeKitAdapter = homeKitAdapter
         self.commandReceiver = system.makeActor(id: .homeKitCommandReceiver) {
             HomeKitCommandReceiver(actorSystem: system, adapter: homeKitAdapter)
@@ -82,7 +82,7 @@ public final class AdapterConnection {
             }
         })
 
-        // Push the full HomeKit state on every completed handshake (including
+        // Push the full state of the subscribed characteristics on every completed handshake (including
         // the very first connect) so the server never misses events that
         // happened while the link was down. Unbounded buffering — no completed
         // handshake can ever be missed.
@@ -93,16 +93,27 @@ public final class AdapterConnection {
             }
         })
 
-        // Long lived entity processing loop: keep the last 100 items for the UI,
-        // forward every change to the server.
-        observationTasks.append(Task { [entityStream, eventReceiver] in
-            for await entity in entityStream {
-                self.entities = self.entities.suffix(99) + [entity]
+        // A room change (or an added, removed or renamed accessory) in HomeKit: tell the server, which pulls the inventory.
+        observationTasks.append(Task { [homeKitAdapter, eventReceiver] in
+            for await _ in homeKitAdapter.inventoryChanges {
+                do {
+                    try await eventReceiver.inventoryDidChange()
+                } catch {
+                    Self.log.error("Failed to report the change of the inventory", metadata: ["error": "\(error)"])
+                }
+            }
+        })
+
+        // Long lived report loop: keep the last 100 reports for the UI,
+        // forward every report to the server as it is.
+        observationTasks.append(Task { [reportStream, eventReceiver] in
+            for await report in reportStream {
+                self.reports = self.reports.suffix(99) + [report]
 
                 do {
-                    try await eventReceiver.process(event: .change(entity: entity))
+                    try await eventReceiver.process(reports: [report])
                 } catch {
-                    Self.log.error("Failed to process event: \(error)")
+                    Self.log.error("Failed to process report", metadata: ["error": "\(error)"])
                 }
             }
         })

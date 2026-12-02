@@ -14,7 +14,7 @@ struct SunComparisonTests {
     // Oldenburg, Germany
     private let latitude = 53.14194
     private let longitude = 8.21292
-    private let timeZone = TimeZone(identifier: "Europe/Berlin")!
+    private let timeZone = TimeZone(identifier: "Europe/Berlin").unwrapped
 
     private func date(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int = 0) throws -> Date {
         var calendar = Calendar.current
@@ -41,22 +41,22 @@ struct SunComparisonTests {
 
     @Test("One minute before sunrise returns .below")
     func oneMinuteBeforeSunrise() throws {
-        let (h, m) = try sunriseComponents(year: 2026, month: 3, day: 20)
-        let testDate = try date(year: 2026, month: 3, day: 20, hour: h, minute: m - 1)
+        let (sunriseHour, sunriseMinute) = try sunriseComponents(year: 2026, month: 3, day: 20)
+        let testDate = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute - 1)
         #expect(Sun.sunriseElevation(for: testDate, latitude: latitude, longitude: longitude, timeZone: timeZone) == .below)
     }
 
     @Test("Same minute as sunrise returns .horizon")
     func sameMinuteAsSunrise() throws {
-        let (h, m) = try sunriseComponents(year: 2026, month: 3, day: 20)
-        let testDate = try date(year: 2026, month: 3, day: 20, hour: h, minute: m)
+        let (sunriseHour, sunriseMinute) = try sunriseComponents(year: 2026, month: 3, day: 20)
+        let testDate = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute)
         #expect(Sun.sunriseElevation(for: testDate, latitude: latitude, longitude: longitude, timeZone: timeZone) == .horizon)
     }
 
     @Test("One minute after sunrise returns .above")
     func oneMinuteAfterSunrise() throws {
-        let (h, m) = try sunriseComponents(year: 2026, month: 3, day: 20)
-        let testDate = try date(year: 2026, month: 3, day: 20, hour: h, minute: m + 1)
+        let (sunriseHour, sunriseMinute) = try sunriseComponents(year: 2026, month: 3, day: 20)
+        let testDate = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute + 1)
         #expect(Sun.sunriseElevation(for: testDate, latitude: latitude, longitude: longitude, timeZone: timeZone) == .above)
     }
 
@@ -70,20 +70,20 @@ struct SunComparisonTests {
 
     @Test("Spring equinox: automation at sunrise+1min must not be .below")
     func springEquinoxEdgeCase() throws {
-        let (h, m) = try sunriseComponents(year: 2026, month: 3, day: 20)
-        let automationDate = try date(year: 2026, month: 3, day: 20, hour: h, minute: m + 1)
+        let (sunriseHour, sunriseMinute) = try sunriseComponents(year: 2026, month: 3, day: 20)
+        let automationDate = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute + 1)
         let result = Sun.sunriseElevation(for: automationDate, latitude: latitude, longitude: longitude, timeZone: timeZone)
-        #expect(result != .below, "Automation at \(h):\(m + 1) must not trigger when sunrise is at \(h):\(m)")
+        #expect(result != .below, "Automation at \(sunriseHour):\(sunriseMinute + 1) must not trigger when sunrise is at \(sunriseHour):\(sunriseMinute)")
     }
 
     // MARK: - Seconds precision: both :00 and :59 of the same minute yield identical results
 
     @Test("Seconds within sunrise minute do not affect result")
     func secondsWithinSunriseMinute() throws {
-        let (h, m) = try sunriseComponents(year: 2026, month: 3, day: 20)
-        let atSecond0 = try date(year: 2026, month: 3, day: 20, hour: h, minute: m, second: 0)
-        let atSecond15 = try date(year: 2026, month: 3, day: 20, hour: h, minute: m, second: 15)
-        let atSecond55 = try date(year: 2026, month: 3, day: 20, hour: h, minute: m, second: 55)
+        let (sunriseHour, sunriseMinute) = try sunriseComponents(year: 2026, month: 3, day: 20)
+        let atSecond0 = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute, second: 0)
+        let atSecond15 = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute, second: 15)
+        let atSecond55 = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute, second: 55)
         #expect(Sun.sunriseElevation(for: atSecond0, latitude: latitude, longitude: longitude, timeZone: timeZone) == .horizon)
         #expect(Sun.sunriseElevation(for: atSecond15, latitude: latitude, longitude: longitude, timeZone: timeZone) == .horizon)
         #expect(Sun.sunriseElevation(for: atSecond55, latitude: latitude, longitude: longitude, timeZone: timeZone) == .horizon)
@@ -91,11 +91,11 @@ struct SunComparisonTests {
 
     @Test("Seconds at boundary: last second before sunrise minute is still .below")
     func secondsAtSunriseBoundary() throws {
-        let (h, m) = try sunriseComponents(year: 2026, month: 3, day: 20)
-        let lastSecondBefore = try date(year: 2026, month: 3, day: 20, hour: h, minute: m - 1, second: 55)
+        let (sunriseHour, sunriseMinute) = try sunriseComponents(year: 2026, month: 3, day: 20)
+        let lastSecondBefore = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute - 1, second: 55)
         #expect(Sun.sunriseElevation(for: lastSecondBefore, latitude: latitude, longitude: longitude, timeZone: timeZone) == .below)
 
-        let firstSecondAfter = try date(year: 2026, month: 3, day: 20, hour: h, minute: m + 1, second: 15)
+        let firstSecondAfter = try date(year: 2026, month: 3, day: 20, hour: sunriseHour, minute: sunriseMinute + 1, second: 15)
         #expect(Sun.sunriseElevation(for: firstSecondAfter, latitude: latitude, longitude: longitude, timeZone: timeZone) == .above)
     }
 

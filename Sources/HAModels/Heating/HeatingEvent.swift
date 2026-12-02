@@ -16,7 +16,7 @@ extension HeatingEventSource {
     public func isOpen(_ item: EntityStorageItem) -> Bool {
         switch self {
         case .fireplace:
-            return item.isDeviceOn ?? false
+            return item.isFireplaceOn ?? false
         default:
             return item.isContactOpen ?? false
         }

@@ -10,30 +10,30 @@ import Shared
 
 open class AirSensorDevice: Codable, @unchecked Sendable, Log {
     /// Current Temperature
-    public let temperatureSensorId: EntityId
+    public let temperatureSensorQuery: FunctionQuery
 
     /// Current Relative Humidity
-    public let relativeHumiditySensorId: EntityId
+    public let relativeHumiditySensorQuery: FunctionQuery
 
     /// Carbon dioxide Level
-    public let carbonDioxideSensorId: EntityId?
+    public let carbonDioxideSensorQuery: FunctionQuery?
 
     /// PM2.5 Density
-    public let pmDensitySensorId: EntityId?
+    public let pmDensitySensorQuery: FunctionQuery?
 
     /// Carbon dioxide Level
-    public let batterySensorId: EntityId?
+    public let batterySensorQuery: FunctionQuery?
 
     /// Air Quality
-    public let airQualitySensorId: EntityId?
+    public let airQualitySensorQuery: FunctionQuery?
 
-    public init(temperatureSensorId: EntityId, relativeHumiditySensorId: EntityId, carbonDioxideSensorId: EntityId?, pmDensitySensorId: EntityId?, batterySensorId: EntityId?, airQualitySensorId: EntityId?) {
-        self.temperatureSensorId = temperatureSensorId
-        self.relativeHumiditySensorId = relativeHumiditySensorId
-        self.carbonDioxideSensorId = carbonDioxideSensorId
-        self.pmDensitySensorId = pmDensitySensorId
-        self.batterySensorId = batterySensorId
-        self.airQualitySensorId = airQualitySensorId
+    public init(temperatureSensorQuery: FunctionQuery, relativeHumiditySensorQuery: FunctionQuery, carbonDioxideSensorQuery: FunctionQuery?, pmDensitySensorQuery: FunctionQuery?, batterySensorQuery: FunctionQuery?, airQualitySensorQuery: FunctionQuery?) {
+        self.temperatureSensorQuery = temperatureSensorQuery
+        self.relativeHumiditySensorQuery = relativeHumiditySensorQuery
+        self.carbonDioxideSensorQuery = carbonDioxideSensorQuery
+        self.pmDensitySensorQuery = pmDensitySensorQuery
+        self.batterySensorQuery = batterySensorQuery
+        self.airQualitySensorQuery = airQualitySensorQuery
     }
 
 }

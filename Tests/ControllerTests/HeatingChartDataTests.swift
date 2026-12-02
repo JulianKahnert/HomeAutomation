@@ -90,8 +90,8 @@ struct HeatingChartDataTests {
     @Test("weekday labels are short names in the given locale")
     func weekday() {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
-        let monday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 0))!
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin").unwrapped
+        let monday = calendar.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 0)).unwrapped
         #expect(HeatingFormat.weekday(monday, calendar: calendar, locale: Locale(identifier: "de_DE")) == "Mo.")
         #expect(HeatingFormat.weekday(monday, calendar: calendar, locale: Locale(identifier: "en_US")) == "Mon")
     }
@@ -118,20 +118,20 @@ struct HeatingChartDataTests {
 
     @Test("German numbers use the decimal comma and a real minus")
     func formattingGerman() {
-        let de = Locale(identifier: "de_DE")
-        #expect(HeatingFormat.degrees(21.5, locale: de) == "21,5°")
-        #expect(HeatingFormat.kelvin(1.24, locale: de) == "+1,2 K")
-        #expect(HeatingFormat.kelvin(-0.8, locale: de) == "−0,8 K")
-        #expect(HeatingFormat.kelvin(0.02, locale: de) == "±0,0 K")
+        let germanLocale = Locale(identifier: "de_DE")
+        #expect(HeatingFormat.degrees(21.5, locale: germanLocale) == "21,5°")
+        #expect(HeatingFormat.kelvin(1.24, locale: germanLocale) == "+1,2 K")
+        #expect(HeatingFormat.kelvin(-0.8, locale: germanLocale) == "−0,8 K")
+        #expect(HeatingFormat.kelvin(0.02, locale: germanLocale) == "±0,0 K")
     }
 
     @Test("English numbers use the decimal point")
     func formattingEnglish() {
-        let en = Locale(identifier: "en_US")
-        #expect(HeatingFormat.degrees(21.5, locale: en) == "21.5°")
-        #expect(HeatingFormat.kelvin(1.24, locale: en) == "+1.2 K")
-        #expect(HeatingFormat.kelvin(-0.8, locale: en) == "−0.8 K")
-        #expect(HeatingFormat.kelvin(0.02, locale: en) == "±0.0 K")
-        #expect(HeatingFormat.percent(45.4, locale: en) == "45%")
+        let englishLocale = Locale(identifier: "en_US")
+        #expect(HeatingFormat.degrees(21.5, locale: englishLocale) == "21.5°")
+        #expect(HeatingFormat.kelvin(1.24, locale: englishLocale) == "+1.2 K")
+        #expect(HeatingFormat.kelvin(-0.8, locale: englishLocale) == "−0.8 K")
+        #expect(HeatingFormat.kelvin(0.02, locale: englishLocale) == "±0.0 K")
+        #expect(HeatingFormat.percent(45.4, locale: englishLocale) == "45%")
     }
 }

@@ -5,15 +5,13 @@
 //  Created by Julian Kahnert on 06.03.25.
 //
 
-// swiftlint:disable type_name
-
 import AppIntents
 import Controller
 import SwiftUI
 import WidgetKit
 
 @main
-struct FlowKit_Controller_WidgetExtensionBundle: WidgetBundle {
+struct FlowKitControllerWidgetExtensionBundle: WidgetBundle {
     var body: some Widget {
         WindowOpenPushConfiguration()
         FireplaceQuestionConfiguration()

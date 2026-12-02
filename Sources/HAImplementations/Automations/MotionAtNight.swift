@@ -43,38 +43,38 @@ public struct MotionAtNight: Automatable {
 
     /// A server start follows the same rule as a motion report, so motion that is still held
     /// switches the light on again after a restart.
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        let sensorIds = Set(motionSensors.map(\.motionSensorId)).union(windowContacts.map(\.contactSensorId))
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        let queries = motionSensors.map(\.motionSensorQuery) + windowContacts.map(\.contactSensorQuery)
         switch event {
-        case .change(let item):
-            guard sensorIds.contains(item.entityId) else { return false }
+        case .change(let reading):
+            guard FunctionQuery.matches(reading, anyOf: queries) else { return false }
         case .serverStarted:
             break
         case .time, .sunrise, .sunset, .configDeployed:
             return false
         }
 
-        let motionDetected = await isMotionDetected(using: hm)
+        let motionDetected = await isMotionDetected(using: homeManager)
 
         var illuminance: Measurement<UnitIlluminance>?
         do {
-            illuminance = try await lightSensor.illuminanceState(with: hm)
+            illuminance = try await lightSensor.illuminanceState(with: homeManager)
         } catch {
-            log.warning("Failed to get illuminance state - \(error)")
+            log.warning("Failed to get illuminance state", metadata: ["error": "\(error)"])
         }
         guard let illuminance else { return false }
 
         let shouldTrigger = motionDetected && illuminance.converted(to: .lux).value < MotionAtNightConstants.thresholdInLux
-        log.debug("Should trigger [\(shouldTrigger)] - [motion: \(motionDetected), \(illuminance)]")
+        log.debug("Should trigger decision", metadata: ["shouldTrigger": "\(shouldTrigger)", "motion": "\(motionDetected)", "illuminance": "\(illuminance)"])
         return shouldTrigger
     }
 
-    public func triggerSummary(for event: HomeEvent, using hm: HomeManagable) async -> String? {
+    public func triggerSummary(for event: HomeEvent, using homeManager: HomeManagable) async -> String? {
         do {
-            let illuminance = try await lightSensor.illuminanceState(with: hm)
+            let illuminance = try await lightSensor.illuminanceState(with: homeManager)
             return "at \(Int(illuminance.converted(to: .lux).value.rounded())) lx"
         } catch {
-            log.warning("Failed to get illuminance for the trigger summary - \(error)")
+            log.warning("Failed to get illuminance for the trigger summary", metadata: ["error": "\(error)"])
             return nil
         }
     }
@@ -90,20 +90,21 @@ public struct MotionAtNight: Automatable {
         return isSunBelowHorizon
     }
 
-    public func execute(using hm: HomeManagable) async throws {
-        try await execute(using: hm, sleep: { try await Task.sleep(for: $0) })
+    public func execute(using homeManager: HomeManagable) async throws {
+        try await execute(using: homeManager, sleep: { try await Task.sleep(for: $0) })
     }
 
     /// `sleep` stands in for `Task.sleep`, so tests can drive the waits without real time.
     func execute(using homeManager: HomeManagable, sleep: @escaping @Sendable (Duration) async throws -> Void) async throws {
-        let location = await homeManager.getLocation()
+        let home = lightSensor.lightSensorQuery?.home ?? motionSensors.first?.motionSensorQuery.home ?? HomeName("")
+        guard let location = await homeManager.getLocation(of: home) else { throw MissingLocation(home: home) }
         let isWindowOpen: Bool
         if shouldRespectWindowContacts(at: Date(), location: location) {
             isWindowOpen = await windowContacts.asyncMap({ windowSensor in
                 do {
                     return try await windowSensor.isContactOpen(with: homeManager)
                 } catch {
-                    log.warning("Failed to get contact sensor - \(error)")
+                    log.warning("Failed to get contact sensor", metadata: ["error": "\(error)"])
                     return false
                 }
             }).contains { $0 }
@@ -124,7 +125,7 @@ public struct MotionAtNight: Automatable {
                 for light in lights {
                     group.addTask {
                         // Turn on the light
-                        if light.brightnessId != nil {
+                        if light.brightnessQuery != nil {
                             await light.setBrightness(to: brightnessValue, with: homeManager)
                         } else {
                             await light.turnOn(with: homeManager)
@@ -158,7 +159,7 @@ public struct MotionAtNight: Automatable {
             for light in lights {
                 group.addTask {
                     // do not change the brightness, if it is currently turned off
-                    guard (try? await homeManager.getCurrentEntity(with: light.switchId).isDeviceOn ?? true) == true else { return }
+                    guard await homeManager.getCurrentEntities(matching: light.switchQuery).contains(where: { $0.isDeviceOn ?? true }) else { return }
                     await light.setBrightness(to: min(0.05, brightnessValue), with: homeManager)
                 }
             }
@@ -171,7 +172,7 @@ public struct MotionAtNight: Automatable {
         await withTaskGroup(of: Void.self) { group in
             for light in lights {
                 group.addTask {
-                    log.debug("Turn off device \(light.switchId)")
+                    log.debug("Turn off device", metadata: ["device": "\(light.switchQuery)"])
                     await light.turnOff(with: homeManager)
                 }
             }
@@ -187,7 +188,7 @@ public struct MotionAtNight: Automatable {
             do {
                 return try await motionSensor.motionDetectedState(with: homeManager)
             } catch {
-                log.warning("Failed to get motion sensor data, counting it as no motion - \(error)")
+                log.warning("Failed to get motion sensor data, counting it as no motion", metadata: ["error": "\(error)"])
                 return false
             }
         }).contains { $0 }

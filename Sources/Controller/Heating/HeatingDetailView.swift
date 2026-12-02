@@ -82,8 +82,14 @@ struct HeatingRoomDetailView: View {
                 readout
                 HeatingRangePicker(range: $range)
                     .padding(.bottom, 8)
-                HeatingSollIstChart(samples: detail.samples, events: detail.events, crosshair: $crosshair, range: range,
-                                    selectedPinId: selectedPinId, onSelectPin: onSelectPin, layout: layout, slots: slots,
+                HeatingSollIstChart(samples: detail.samples,
+                                    events: detail.events,
+                                    crosshair: $crosshair,
+                                    range: range,
+                                    selectedPinId: selectedPinId,
+                                    onSelectPin: onSelectPin,
+                                    layout: layout,
+                                    slots: slots,
                                     onPlotWidth: { measuredPlotWidth = $0 })
                     .frame(height: 210 + HeatingSollIstChart.pinAreaHeight)
                     .overlay {

@@ -13,7 +13,7 @@ struct HeatingEventBuilder {
     /// Stored plan targets (time and °C) of the room's plan target entity, oldest first, including the one before the range.
     let planItems: [(Date, Double)]
     /// Stored states of each contact, oldest first, including the one before the range.
-    let contactItems: [EntityId: [EntityStorageItem]]
+    let contactItems: [PropertyKey: [EntityStorageItem]]
     /// Stored targets of each radiator (by name), oldest first, including the one before the range.
     let targetItems: [String: [EntityStorageItem]]
     let start: Date
@@ -48,7 +48,7 @@ struct HeatingEventBuilder {
     private func intervals(of contact: HeatingRoomSources.Contact) -> [HeatingEvent] {
         var result: [HeatingEvent] = []
         var openedAt: Date?
-        let items = (contactItems[contact.entityId] ?? []).sorted { $0.timestamp < $1.timestamp }
+        let items = (contactItems[contact.key] ?? []).sorted { $0.timestamp < $1.timestamp }
         func close(at closedAt: Date?, by origin: Origin? = nil) {
             guard let opened = openedAt else { return }
             openedAt = nil
@@ -112,22 +112,29 @@ struct HeatingEventBuilder {
         guard let first = cluster.first else { return nil }
         let planTarget = planTarget(at: first.timestamp) ?? cluster.compactMap(\.targetTemperatureInC).first
         let off = cluster.contains { $0.isActive == false }
-        let names = Set(cluster.map(\.entityId.name)).sorted().joined(separator: ", ")
+        let names = Set(cluster.compactMap { write in room.radiators.first { write.key.function.map($0.functions.contains) ?? false }?.name }).sorted().joined(separator: ", ")
         let target = planTarget.map { Self.degrees($0) }
         switch reason {
         case .plan:
-            return HeatingEvent(source: .plan, title: target.map { "Plan \($0)" } ?? "Plan",
-                                reason: "Planwechsel: \(names) auf \(target ?? "den Planwert") gesetzt.", start: first.timestamp)
+            return HeatingEvent(source: .plan,
+                                title: target.map { "Plan \($0)" } ?? "Plan",
+                                reason: "Planwechsel: \(names) auf \(target ?? "den Planwert") gesetzt.",
+                                start: first.timestamp)
         case .system:
-            return HeatingEvent(source: .system, title: "System",
+            return HeatingEvent(source: .system,
+                                title: "System",
                                 reason: off ? "Der Server hat \(names) ausgeschaltet (Deploy oder Zeitablauf)." : "Der Server hat \(names)\(target.map { " auf \($0)" } ?? "") gesetzt (Deploy oder Zeitablauf).",
                                 start: first.timestamp)
         case .window:
-            return HeatingEvent(source: .window, title: off ? "Fenster offen" : "Fenster zu",
-                                reason: off ? "Ein Fenster war offen: \(names) ausgeschaltet." : "Das Fenster ist zu: \(names) zurück auf den Plan.", start: first.timestamp)
+            return HeatingEvent(source: .window,
+                                title: off ? "Fenster offen" : "Fenster zu",
+                                reason: off ? "Ein Fenster war offen: \(names) ausgeschaltet." : "Das Fenster ist zu: \(names) zurück auf den Plan.",
+                                 start: first.timestamp)
         case .fireplace:
-            return HeatingEvent(source: .fireplace, title: off ? "Kamin an" : "Kamin aus",
-                                reason: off ? "Der Kamin brennt: \(names) ausgeschaltet." : "Der Kamin ist aus: \(names) zurück auf den Plan.", start: first.timestamp)
+            return HeatingEvent(source: .fireplace,
+                                title: off ? "Kamin an" : "Kamin aus",
+                                reason: off ? "Der Kamin brennt: \(names) ausgeschaltet." : "Der Kamin ist aus: \(names) zurück auf den Plan.",
+                                 start: first.timestamp)
         }
     }
 
@@ -137,7 +144,7 @@ struct HeatingEventBuilder {
         var result: [HeatingEvent] = []
         let targetWrites = writes.filter { $0.targetTemperatureInC != nil }
         for radiator in room.radiators {
-            let own = targetWrites.filter { $0.entityId.name == radiator.name }
+            let own = targetWrites.filter { write in write.key.function.map(radiator.functions.contains) ?? false }
             var lastWrite: ActionLogItem?
             var reported: Double?
             for item in (targetItems[radiator.name] ?? []).sorted(by: { $0.timestamp < $1.timestamp }) {
@@ -151,7 +158,8 @@ struct HeatingEventBuilder {
                     reported = nil
                 } else if reported != value {
                     reported = value
-                    result.append(HeatingEvent(source: .observed, title: "Von Hand: \(Self.degrees(value))",
+                    result.append(HeatingEvent(source: .observed,
+                                               title: "Von Hand: \(Self.degrees(value))",
                                                reason: "\(radiator.name) steht auf \(Self.degrees(value)) statt \(Self.degrees(written)), dem Wert, den der Server zuletzt geschrieben hat. Der Server greift nicht ein; es gilt bis zum nächsten Schaltpunkt.",
                                                start: item.timestamp))
                 }

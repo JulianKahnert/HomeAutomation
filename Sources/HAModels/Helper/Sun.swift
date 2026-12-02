@@ -29,8 +29,6 @@
 //
 //  For more information, please refer to <http://unlicense.org/>
 
-// swiftlint:disable identifier_name
-
 import Foundation
 
 public struct SunPosition {
@@ -52,7 +50,7 @@ public struct SunSchedule {
     public var sunset: SunPosition?
 }
 
-public class Sun {
+public enum Sun {
 
     /// Relation of a date to a sun event, compared at minute granularity.
     public enum SunElevation {
@@ -114,26 +112,26 @@ public class Sun {
 
     public static func schedule(latitude: Double, longitude: Double, date: Date?, calendar: Calendar?, timeZone: TimeZone?) -> SunSchedule? {
         let date = date ?? Date()
-        guard let JT = JulianTime(calendar: calendar ?? Calendar.current, date: date, timeZone: timeZone ?? TimeZone.current) else { return nil }
+        guard let julianTime = JulianTime(calendar: calendar ?? Calendar.current, date: date, timeZone: timeZone ?? TimeZone.current) else { return nil }
 
-        let currentPosition = azimuthAndElevation(date: date, T: JT.T, positionInDay: JT.positionInDay, latitude: latitude, longitude: longitude, timezoneOffset: JT.timezoneOffset)
+        let currentPosition = azimuthAndElevation(date: date, centuries: julianTime.centuries, positionInDay: julianTime.positionInDay, latitude: latitude, longitude: longitude, timezoneOffset: julianTime.timezoneOffset)
 
-        let solarNoonDate = JT.startOfDay.addingTimeInterval(solNoon(JD: JT.julianDay, longitude: longitude, timezoneOffset: JT.timezoneOffset) * 60.0)
-        let solarMidnightDate = JT.startOfDay.addingTimeInterval(solMidnight(JD: JT.julianDay, longitude: longitude, timezoneOffset: JT.timezoneOffset) * 60.0)
+        let solarNoonDate = julianTime.startOfDay.addingTimeInterval(solNoon(julianDayNumber: julianTime.julianDay, longitude: longitude, timezoneOffset: julianTime.timezoneOffset) * 60.0)
+        let solarMidnightDate = julianTime.startOfDay.addingTimeInterval(solMidnight(julianDayNumber: julianTime.julianDay, longitude: longitude, timezoneOffset: julianTime.timezoneOffset) * 60.0)
         guard let solarNoon = position(latitude: latitude, longitude: longitude, date: solarNoonDate, calendar: calendar, timeZone: timeZone),
               let solarMidnight = position(latitude: latitude, longitude: longitude, date: solarMidnightDate, calendar: calendar, timeZone: timeZone),
-              let startOfDay = position(latitude: latitude, longitude: longitude, date: JT.startOfDay, calendar: calendar, timeZone: timeZone),
-              let endOfDay = position(latitude: latitude, longitude: longitude, date: JT.endOfDay, calendar: calendar, timeZone: timeZone)
+              let startOfDay = position(latitude: latitude, longitude: longitude, date: julianTime.startOfDay, calendar: calendar, timeZone: timeZone),
+              let endOfDay = position(latitude: latitude, longitude: longitude, date: julianTime.endOfDay, calendar: calendar, timeZone: timeZone)
         else { return nil }
 
         var sunrise: SunPosition?
-        if let riseMin = sunriseOrSet(rise: true, JD: JT.julianDay, latitude: latitude, longitude: longitude, timezoneOffset: JT.timezoneOffset) {
-            sunrise = position(latitude: latitude, longitude: longitude, date: JT.startOfDay.addingTimeInterval(riseMin * 60.0), calendar: calendar, timeZone: timeZone)
+        if let riseMin = sunriseOrSet(rise: true, julianDayNumber: julianTime.julianDay, latitude: latitude, longitude: longitude, timezoneOffset: julianTime.timezoneOffset) {
+            sunrise = position(latitude: latitude, longitude: longitude, date: julianTime.startOfDay.addingTimeInterval(riseMin * 60.0), calendar: calendar, timeZone: timeZone)
         }
 
         var sunset: SunPosition?
-        if let setMin = sunriseOrSet(rise: false, JD: JT.julianDay, latitude: latitude, longitude: longitude, timezoneOffset: JT.timezoneOffset) {
-            sunset = position(latitude: latitude, longitude: longitude, date: JT.startOfDay.addingTimeInterval(setMin * 60.0), calendar: calendar, timeZone: timeZone)
+        if let setMin = sunriseOrSet(rise: false, julianDayNumber: julianTime.julianDay, latitude: latitude, longitude: longitude, timezoneOffset: julianTime.timezoneOffset) {
+            sunset = position(latitude: latitude, longitude: longitude, date: julianTime.startOfDay.addingTimeInterval(setMin * 60.0), calendar: calendar, timeZone: timeZone)
         }
 
         return SunSchedule(position: currentPosition, startOfDay: startOfDay, endOfDay: endOfDay, solarNoon: solarNoon, solarMidnight: solarMidnight, sunrise: sunrise, sunset: sunset)
@@ -145,13 +143,13 @@ public class Sun {
 
     public static func position(latitude: Double, longitude: Double, date: Date?, calendar: Calendar?, timeZone: TimeZone?) -> SunPosition? {
         let date = date ?? Date()
-        guard let JT = JulianTime(calendar: calendar ?? Calendar.current, date: date, timeZone: timeZone ?? TimeZone.current) else { return nil }
-        return azimuthAndElevation(date: date, T: JT.T, positionInDay: JT.positionInDay, latitude: latitude, longitude: longitude, timezoneOffset: JT.timezoneOffset)
+        guard let julianTime = JulianTime(calendar: calendar ?? Calendar.current, date: date, timeZone: timeZone ?? TimeZone.current) else { return nil }
+        return azimuthAndElevation(date: date, centuries: julianTime.centuries, positionInDay: julianTime.positionInDay, latitude: latitude, longitude: longitude, timezoneOffset: julianTime.timezoneOffset)
     }
 
     private struct JulianTime {
         var julianDay: Double
-        var T: Double
+        var centuries: Double
         var positionInDay: Double
         var startOfDay: Date
         var endOfDay: Date
@@ -173,7 +171,7 @@ public class Sun {
 
             self.julianDay = Sun.julianDay(year: year, month: month, day: day)
             let total = julianDay + positionInDay + (timezoneOffset / dayLength)
-            self.T = Sun.julianCent(julianDay: total)
+            self.centuries = Sun.julianCent(julianDay: total)
         }
     }
 
@@ -184,10 +182,10 @@ public class Sun {
     // All functions below are directly translated from https://www.esrl.noaa.gov/gmd/grad/solcalc/
     // Original JavaScript: https://www.esrl.noaa.gov/gmd/grad/solcalc/main.js
 
-    private static func azimuthAndElevation(date: Date, T: Double, positionInDay: Double, latitude: Double, longitude: Double, timezoneOffset: Double) -> SunPosition {
+    private static func azimuthAndElevation(date: Date, centuries: Double, positionInDay: Double, latitude: Double, longitude: Double, timezoneOffset: Double) -> SunPosition {
         let localtime = positionInDay * 24.0 * 60.0
-        let eqTime = equationOfTime(T: T) // slight diff
-        let theta = sunDeclination(T: T)
+        let eqTime = equationOfTime(centuries: centuries) // slight diff
+        let theta = sunDeclination(centuries: centuries)
 
         let solarTimeFix = eqTime + 4.0 * longitude - 60.0 * timezoneOffset / 3600.0
         var trueSolarTime = localtime + solarTimeFix
@@ -236,19 +234,19 @@ public class Sun {
         return acos(cos(degreesToRadians(90.833)) / (cos(latRad) * cos(sdRad)) - tan(latRad) * tan(sdRad))
     }
 
-    private static func sunriseOrSetUTC(rise: Bool, JD: Double, latitude: Double, longitude: Double) -> Double {
-        let t = julianCent(julianDay: JD)
-        let eqTime = equationOfTime(T: t)
-        let solarDec = sunDeclination(T: t)
+    private static func sunriseOrSetUTC(rise: Bool, julianDayNumber: Double, latitude: Double, longitude: Double) -> Double {
+        let t = julianCent(julianDay: julianDayNumber)
+        let eqTime = equationOfTime(centuries: t)
+        let solarDec = sunDeclination(centuries: t)
         var hourAngle = hourAngleSunrise(latitude: latitude, declination: solarDec)
         if !rise { hourAngle = -hourAngle }
         let delta = longitude + radiansToDegrees(hourAngle)
         return 720 - (4.0 * delta) - eqTime // in minutes
     }
 
-    private static func sunriseOrSet(rise: Bool, JD: Double, latitude: Double, longitude: Double, timezoneOffset: Double) -> Double? {
-        let timeUTC = sunriseOrSetUTC(rise: rise, JD: JD, latitude: latitude, longitude: longitude)
-        let newTimeUTC = sunriseOrSetUTC(rise: rise, JD: JD + timeUTC / 1440.0, latitude: latitude, longitude: longitude)
+    private static func sunriseOrSet(rise: Bool, julianDayNumber: Double, latitude: Double, longitude: Double, timezoneOffset: Double) -> Double? {
+        let timeUTC = sunriseOrSetUTC(rise: rise, julianDayNumber: julianDayNumber, latitude: latitude, longitude: longitude)
+        let newTimeUTC = sunriseOrSetUTC(rise: rise, julianDayNumber: julianDayNumber + timeUTC / 1440.0, latitude: latitude, longitude: longitude)
         if newTimeUTC.isNaN { return nil } // no sunrise/set on this day in this location (like North/South Pole)
 
         let timezone = timezoneOffset / 3600.0
@@ -260,48 +258,48 @@ public class Sun {
         return timeLocal
     }
 
-    private static func meanObliquityOfEcliptic(T: Double) -> Double { return 23.0 + (26.0 + ((21.448 - T * (46.8150 + T * (0.00059 - T * (0.001813)))) / 60.0)) / 60.0 }
-    private static func obliquityCorrection(T: Double) -> Double { return meanObliquityOfEcliptic(T: T) + 0.00256 * cos(degreesToRadians(125.04 - 1934.136 * T)) }
-    private static func eccentricityEarthOrbit(T: Double) -> Double { return 0.016708634 - T * (0.000042037 + 0.0000001267 * T) }
-    private static func geometricMeanAnomalySun(T: Double) -> Double { return 357.52911 + T * (35999.05029 - 0.0001537 * T) }
-    private static func sunTrueLong(T: Double) -> Double { return geometricMeanLongSun(T: T) + sunEqOfCenter(T: T) }
-    private static func sunApparentLong(T: Double) -> Double { return sunTrueLong(T: T) - 0.00569 - 0.00478 * sin(degreesToRadians(125.04 - 1934.136 * T)) }
+    private static func meanObliquityOfEcliptic(centuries: Double) -> Double { return 23.0 + (26.0 + ((21.448 - centuries * (46.8150 + centuries * (0.00059 - centuries * (0.001813)))) / 60.0)) / 60.0 }
+    private static func obliquityCorrection(centuries: Double) -> Double { return meanObliquityOfEcliptic(centuries: centuries) + 0.00256 * cos(degreesToRadians(125.04 - 1934.136 * centuries)) }
+    private static func eccentricityEarthOrbit(centuries: Double) -> Double { return 0.016708634 - centuries * (0.000042037 + 0.0000001267 * centuries) }
+    private static func geometricMeanAnomalySun(centuries: Double) -> Double { return 357.52911 + centuries * (35999.05029 - 0.0001537 * centuries) }
+    private static func sunTrueLong(centuries: Double) -> Double { return geometricMeanLongSun(centuries: centuries) + sunEqOfCenter(centuries: centuries) }
+    private static func sunApparentLong(centuries: Double) -> Double { return sunTrueLong(centuries: centuries) - 0.00569 - 0.00478 * sin(degreesToRadians(125.04 - 1934.136 * centuries)) }
 
-    private static func geometricMeanLongSun(T: Double) -> Double {
-        var L0 = 280.46646 + T * (36000.76983 + T * (0.0003032))
-        while L0 > 360.0 { L0 -= 360.0 }
-        while L0 < 0.0 { L0 += 360.0 }
-        return L0
+    private static func geometricMeanLongSun(centuries: Double) -> Double {
+        var meanLong = 280.46646 + centuries * (36000.76983 + centuries * (0.0003032))
+        while meanLong > 360.0 { meanLong -= 360.0 }
+        while meanLong < 0.0 { meanLong += 360.0 }
+        return meanLong
     }
 
-    private static func sunEqOfCenter(T: Double) -> Double {
-        let mrad = degreesToRadians(geometricMeanAnomalySun(T: T))
-        return sin(mrad) * (1.914602 - T * (0.004817 + 0.000014 * T)) + sin(mrad + mrad) * (0.019993 - 0.000101 * T) + sin(mrad + mrad + mrad) * 0.000289
+    private static func sunEqOfCenter(centuries: Double) -> Double {
+        let mrad = degreesToRadians(geometricMeanAnomalySun(centuries: centuries))
+        return sin(mrad) * (1.914602 - centuries * (0.004817 + 0.000014 * centuries)) + sin(mrad + mrad) * (0.019993 - 0.000101 * centuries) + sin(mrad + mrad + mrad) * 0.000289
     }
 
-    private static func equationOfTime(T: Double) -> Double {
-        let epsilon = obliquityCorrection(T: T)
-        let l0 = geometricMeanLongSun(T: T)
-        let e = eccentricityEarthOrbit(T: T)
-        let m = geometricMeanAnomalySun(T: T)
+    private static func equationOfTime(centuries: Double) -> Double {
+        let epsilon = obliquityCorrection(centuries: centuries)
+        let meanLong = geometricMeanLongSun(centuries: centuries)
+        let eccentricity = eccentricityEarthOrbit(centuries: centuries)
+        let meanAnomaly = geometricMeanAnomalySun(centuries: centuries)
 
         var y = tan(degreesToRadians(epsilon) / 2.0)
         y *= y
 
-        let sin2l0 = sin(2.0 * degreesToRadians(l0))
-        let sinm   = sin(degreesToRadians(m))
-        let cos2l0 = cos(2.0 * degreesToRadians(l0))
-        let sin4l0 = sin(4.0 * degreesToRadians(l0))
-        let sin2m  = sin(2.0 * degreesToRadians(m))
+        let sin2l0 = sin(2.0 * degreesToRadians(meanLong))
+        let sinm   = sin(degreesToRadians(meanAnomaly))
+        let cos2l0 = cos(2.0 * degreesToRadians(meanLong))
+        let sin4l0 = sin(4.0 * degreesToRadians(meanLong))
+        let sin2m  = sin(2.0 * degreesToRadians(meanAnomaly))
 
-        let Etime = y * sin2l0 - 2.0 * e * sinm + 4.0 * e * y * sinm * cos2l0 - 0.5 * y * y * sin4l0 - 1.25 * e * e * sin2m
-        return radiansToDegrees(Etime) * 4.0 // in minutes of time
+        let timeEquation = y * sin2l0 - 2.0 * eccentricity * sinm + 4.0 * eccentricity * y * sinm * cos2l0 - 0.5 * y * y * sin4l0 - 1.25 * eccentricity * eccentricity * sin2m
+        return radiansToDegrees(timeEquation) * 4.0 // in minutes of time
     }
 
-    private static func sunDeclination(T: Double) -> Double {
-        let e = obliquityCorrection(T: T)
-        let lambda = sunApparentLong(T: T)
-        let sint = sin(degreesToRadians(e)) * sin(degreesToRadians(lambda))
+    private static func sunDeclination(centuries: Double) -> Double {
+        let obliquity = obliquityCorrection(centuries: centuries)
+        let lambda = sunApparentLong(centuries: centuries)
+        let sint = sin(degreesToRadians(obliquity)) * sin(degreesToRadians(lambda))
         return radiansToDegrees(asin(sint))
     }
 
@@ -310,38 +308,38 @@ public class Sun {
 
         if elevation > 85.0 { return 0.0 }
 
-        let te = tan(degreesToRadians(elevation))
-        let te3 = te * te * te
+        let tangent = tan(degreesToRadians(elevation))
+        let te3 = tangent * tangent * tangent
         if elevation > 5.0 {
-            correction = 58.1 / te - 0.07 / te3 + 0.000086 / (te3 * te * te)
+            correction = 58.1 / tangent - 0.07 / te3 + 0.000086 / (te3 * tangent * tangent)
         } else if elevation > -0.575 {
             correction = 1735.0 + elevation * (-518.2 + elevation * (103.4 + elevation * (-12.79 + elevation * 0.711) ) )
         } else {
-            correction = -20.774 / te
+            correction = -20.774 / tangent
         }
         return correction / 3600.0
     }
 
-    private static func solNoon(JD: Double, longitude: Double, timezoneOffset: Double) -> Double {
+    private static func solNoon(julianDayNumber: Double, longitude: Double, timezoneOffset: Double) -> Double {
         let timezone = timezoneOffset / 3600.0
-        let tnoon = julianCent(julianDay: JD - longitude / 360.0)
-        var eqTime = equationOfTime(T: tnoon)
+        let tnoon = julianCent(julianDay: julianDayNumber - longitude / 360.0)
+        var eqTime = equationOfTime(centuries: tnoon)
         let solNoonOffset = 720.0 - (longitude * 4) - eqTime
-        let newt = julianCent(julianDay: JD + solNoonOffset / 1440.0)
-        eqTime = equationOfTime(T: newt)
+        let newt = julianCent(julianDay: julianDayNumber + solNoonOffset / 1440.0)
+        eqTime = equationOfTime(centuries: newt)
         var solNoonLocal = 720 - (longitude * 4) - eqTime + (timezone * 60.0)// in minutes
         while solNoonLocal < 0.0 { solNoonLocal += 1440.0 }
         while solNoonLocal >= 1440.0 { solNoonLocal -= 1440.0 }
         return solNoonLocal
     }
 
-    private static func solMidnight(JD: Double, longitude: Double, timezoneOffset: Double) -> Double {
+    private static func solMidnight(julianDayNumber: Double, longitude: Double, timezoneOffset: Double) -> Double {
         let timezone = timezoneOffset / 3600.0
-        let tnoon = julianCent(julianDay: JD - longitude / 360.0)
-        var eqTime = equationOfTime(T: tnoon)
+        let tnoon = julianCent(julianDay: julianDayNumber - longitude / 360.0)
+        var eqTime = equationOfTime(centuries: tnoon)
         let solNoonOffset = 0.0 - (longitude * 4) - eqTime
-        let newt = julianCent(julianDay: JD + solNoonOffset / 1440.0)
-        eqTime = equationOfTime(T: newt)
+        let newt = julianCent(julianDay: julianDayNumber + solNoonOffset / 1440.0)
+        eqTime = equationOfTime(centuries: newt)
         var solNoonLocal = 0.0 - (longitude * 4) - eqTime + (timezone * 60.0)// in minutes
         while solNoonLocal < 0.0 { solNoonLocal += 1440.0 }
         while solNoonLocal >= 1440.0 { solNoonLocal -= 1440.0 }
@@ -356,19 +354,19 @@ public class Sun {
 
     private static func julianDay(year: Int, month: Int, day: Int) -> Double {
         var y = Double(year)
-        var m = Double(month)
-        let d = Double(day)
+        var monthValue = Double(month)
+        let dayValue = Double(day)
 
-        if m <= 2.0 {
+        if monthValue <= 2.0 {
             y -= 1.0
-            m += 12.0
+            monthValue += 12.0
         }
 
-        let A = floor(y / 100.0)
-        let B = 2 - A + floor(A / 4.0)
+        let centuryNumber = floor(y / 100.0)
+        let gregorianCorrection = 2 - centuryNumber + floor(centuryNumber / 4.0)
         y += 4716.0
-        m += 1
-        return floor(365.25 * y) + floor(30.6001 * m) + (d + B - 1524.5)
+        monthValue += 1
+        return floor(365.25 * y) + floor(30.6001 * monthValue) + (dayValue + gregorianCorrection - 1524.5)
     }
 
     private static func julianCent(julianDay: Double) -> Double {

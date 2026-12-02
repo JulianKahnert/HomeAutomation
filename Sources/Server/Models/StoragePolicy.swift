@@ -14,8 +14,9 @@ import Shared
 /// DB table.
 enum StoragePolicy {
     /// Rows stored per entity in 24 hours above which ``NoisyEntityWarner`` suggests a dead band.
-    /// A row of the old wide `entityItems` table cost about 370 B (data plus index); the narrow `entityChanges` row is smaller, so this stays a conservative bound. So 500 rows a day are 500 × 365 × 370 B ≈ 68 MB per entity and year, kept forever.
-    static let noisyEntityRowsPerDay = 500
+    /// An `entityChanges` row costs about 200 B (data plus index), so 5,000 rows a day are about 365 MB per entity and
+    /// year, kept forever. Ordinary sensors stay well below (the busiest wrote 1,700 rows a day in December 2026).
+    static let noisyEntityRowsPerDay = 5_000
 
     /// Types whose raw rows the daily cleanup deletes, with the date before which they go.
     /// Types with a rollup are left to the rollup job, which deletes their rows after aggregating them.

@@ -6,6 +6,7 @@
 
 import Fluent
 import FluentMySQLDriver
+@testable import HAHomeKitModels
 import HAImplementations
 @testable import HAModels
 @testable import Server
@@ -87,7 +88,7 @@ final class HomekitInventoryMySQLTests: XCTestCase {
     /// The query of `docs/database-schema.md`: contact sensors of HomeKit that no stored automation references.
     func testTheDocumentedQueryFindsContactSensorsMissingFromTheAutomations() async throws {
         func sensor(_ room: String, _ name: String) -> ContactSensorDevice {
-            ContactSensorDevice(contactSensorId: EntityId(placeId: room, name: name, characteristicsName: nil, characteristic: .contactSensor), batterySensorId: nil)
+            ContactSensorDevice(contactSensorQuery: FunctionQuery(home: "Home", room: RoomName(room), kind: .contactSensor, device: DeviceName(name)), batterySensorQuery: nil)
         }
         // "Fenster" exists in Küche (referenced) and in Bad (not): name and room must match on the same sensor
         let automations = [
@@ -95,7 +96,7 @@ final class HomekitInventoryMySQLTests: XCTestCase {
             AnyAutomation.create(from: WindowOpen("window-kueche", windowContact: sensor("Küche", "Fenster"))),
             AnyAutomation.create(from: WindowOpen("window-flur", windowContact: sensor("Flur", "Tür")))
         ]
-        let config = ConfigDTO(location: Location(latitude: 52.5, longitude: 13.4), automations: automations)
+        let config = ConfigDTO(automations: automations)
         try await ConfigItem.save(json: try JSONEncoder().encode(config), on: app.db)
         func contact(_ type: CharacteristicsType = .contactSensor) -> [HomeKitInventory.Characteristic] { [Item.characteristic(type: type)] }
         try await app.homekitInventoryRepository.replace(with: Item.inventory([
@@ -135,10 +136,11 @@ final class HomekitInventoryMySQLTests: XCTestCase {
           AND NOT EXISTS (
             SELECT 1
             FROM cfg,
-              JSON_TABLE(JSON_EXTRACT(cfg.doc, '$**.contactSensorId'), '$[*]' COLUMNS (
-                placeId VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PATH '$.placeId',
-                name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PATH '$.name')) ref
-            WHERE ref.placeId = i.roomName AND ref.name = i.accessoryName)
+              JSON_TABLE(JSON_EXTRACT(cfg.doc, '$**.contactSensorQuery'), '$[*]' COLUMNS (
+                home VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PATH '$.home',
+                room VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PATH '$.room',
+                device VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin PATH '$.device')) ref
+            WHERE ref.home = i.homeName AND ref.room = i.roomName AND (ref.device IS NULL OR ref.device = i.accessoryName))
         GROUP BY i.roomName, i.accessoryName
         ORDER BY i.roomName, i.accessoryName
         """

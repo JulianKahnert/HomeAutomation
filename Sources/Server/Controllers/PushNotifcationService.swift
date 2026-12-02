@@ -47,8 +47,11 @@ actor PushNotifcationService: NotificationSender {
     /// A send that failed for a reason other than cancellation: a token Apple rejected for good is deleted, any other
     /// failure is temporary and keeps it.
     private func handleSendFailure(_ error: any Error, of deviceToken: DeviceToken, context: String) async {
-        let metadata: Logger.Metadata = ["context": "\(context)", "device": "\(deviceToken.deviceName)",
+        var metadata: Logger.Metadata = ["context": "\(context)", "device": "\(deviceToken.deviceName)",
                                          "tokenType": "\(deviceToken.tokenType)", "error": "\(error.localizedDescription)"]
+        if let reason = (error as? APNSError)?.reason?.reason {
+            metadata["reason"] = "\(reason)"
+        }
         if Self.isPermanentRejection(error) {
             Self.logger.warning("Apple rejected the push token, deleting it", metadata: metadata)
             await deleteToken(deviceToken.tokenString, context: context, deviceName: deviceToken.deviceName)
@@ -62,6 +65,19 @@ actor PushNotifcationService: NotificationSender {
     private static func isPermanentRejection(_ error: any Error) -> Bool {
         guard let reason = (error as? APNSError)?.reason?.reason else { return false }
         return ["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken"].contains(reason)
+    }
+
+    /// Apple rejects an `apns-collapse-id` of more than 64 bytes (BadCollapseId).
+    static let maxCollapseIDBytes = 64
+
+    /// The ID itself while it fits, else a stable short form: "h-" and the 64-bit FNV-1a hash of its UTF-8 bytes in hex.
+    static func collapseID(for id: String) -> String {
+        guard id.utf8.count > maxCollapseIDBytes else { return id }
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in id.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x100000001b3
+        }
+        return "h-" + String(hash, radix: 16)
     }
 
     private func isCancellation(_ error: any Error) -> Bool {
@@ -101,7 +117,7 @@ actor PushNotifcationService: NotificationSender {
         notification.category = category
 
         if let id {
-            notification.collapseID = id
+            notification.collapseID = Self.collapseID(for: id)
             notification.threadID = id
         }
 

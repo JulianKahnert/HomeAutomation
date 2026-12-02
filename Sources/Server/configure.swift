@@ -5,6 +5,7 @@ import APNSURLSession
 import CoreFoundation
 import FluentMySQLDriver
 import HAApplicationLayer
+import HAHomeKitModels
 import HAImplementations
 import HAModels
 import Logging
@@ -14,9 +15,6 @@ import Vapor
 import VaporAPNS
 
 #warning("TODO: remove TibberSwift from HomeAutomationKit or also use NotificationSender there")
-
-// public distributed actor HomeKitCommandReceiver: EntityAdapterable {  // this crashes the 6.0.3 swift compiler on linux so we moved it to an extension
-extension HomeKitCommandReceiver: EntityAdapterable {}
 
 // configures your application
 public func configure(_ app: Application) async throws {
@@ -141,6 +139,13 @@ public func configure(_ app: Application) async throws {
     // Run migrations automatically
     try await app.autoMigrate()
 
+    // The one-off commands need the database and nothing else: no adapter connection, no jobs, no automations and above
+    // all not the writes the server does at its start (`markRunningAsInterrupted`). Whatever the runtime starts keeps
+    // using the database while the command ends and the application shuts down ("Core not configured").
+    app.asyncCommands.use(HistoryMoveCommand(), as: HistoryMoveCommand.name)
+    app.asyncCommands.use(InventoryImportCommand(), as: InventoryImportCommand.name)
+    guard startsRuntime(arguments: app.environment.arguments) else { return }
+
     // MARK: - configure APNS
 
     #if DEBUG
@@ -223,21 +228,50 @@ public func configure(_ app: Application) async throws {
     // adapter's transport loop — the server just accepts the latest connection and never terminates.
     let actorSystem = StarActorSystem(name: "server", logger: app.logger)
     app.starActorSystem = actorSystem
-    let eventReceiver = actorSystem.makeActor(id: .homeEventReceiver) {
-        HomeEventReceiver(emit: { [sink = app.homeEventSink] in sink.yield($0) }, actorSystem: actorSystem)
-    }
-    app.homeEventReceiver = eventReceiver
-
     // Resolve the adapter proxy once; HomeManager only gets it while the connection is up.
     let adapterProxy = try HomeKitCommandReceiver.resolve(id: .homeKitCommandReceiver, using: actorSystem)
 
-    // The HomeKit inventory is pulled from the adapter after each connect and once a day.
+    // The AdapterBridge is the one part that knows HomeKit's vocabulary: the adapter passes raw reports on, the bridge
+    // turns them into changes of the event stream and the commands into raw writes (ADR-012).
+    let adapterBridge = AdapterBridge(adapter: AdapterLink(proxy: adapterProxy),
+                                      emit: { [sink = app.homeEventSink] in sink.yield($0) })
+    // The adapter reports a room change (or an added, removed or renamed accessory); the inventory sync below pulls it.
+    let (inventoryChanges, inventoryChanged) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+    let eventReceiver = actorSystem.makeActor(id: .homeEventReceiver) {
+        HomeEventReceiver(report: { await adapterBridge.receive($0) }, inventoryChanged: { inventoryChanged.yield() }, actorSystem: actorSystem)
+    }
+    app.homeEventReceiver = eventReceiver
+    let bridgedAdapter = BridgedAdapter(actorSystem: actorSystem, bridge: adapterBridge, proxy: adapterProxy)
+
+    // The HomeKit inventory is pulled from the adapter after each connect and once a day. The adapter maps nothing:
+    // the types are filled in here, and the bridge learns the addresses from it and hands the adapter the list of
+    // types to subscribe.
+    // The directory in memory starts from the stored inventory, so the automations see the devices (and a deploy can be
+    // checked) before the adapter has connected; the first handshake replaces it.
+    do {
+        if let stored = try await InventoryFromTable.load(from: app.db) {
+            let snapshot = try await app.deviceDirectory.snapshot()
+            await adapterBridge.loadDirectory(from: stored.inventory, directory: snapshot)
+        }
+    } catch {
+        app.logger.warning("The stored inventory could not be read, the directory stays empty until the adapter connects", metadata: ["error": "\(error)"])
+    }
+    app.functionDirectory = adapterBridge
+    let inventoryRepository = app.homekitInventoryRepository
+    let inventoryStorage = InventoryStorage(replace: { try await inventoryRepository.replace(with: $0, syncedAt: $1) },
+                                            directory: app.deviceDirectory,
+                                            dumpPath: Environment.get(InventoryDump.environmentKey),
+                                            logger: app.logger)
     let inventorySync = HomekitInventorySync(fetch: { [adapterProxy] in
-        actorSystem.isConnected ? try await adapterProxy.homeKitInventory() : nil
-    }, store: { [repository = app.homekitInventoryRepository] inventory, syncedAt in
-        try await repository.replace(with: inventory, syncedAt: syncedAt)
+        actorSystem.isConnected ? HomeKitRules.standard.classifying(try await adapterProxy.homeKitInventory()) : nil
+    }, store: { inventory, syncedAt in
+        await adapterBridge.update(inventory: inventory)
+        try await inventoryStorage.store(inventory, at: syncedAt)
+        // Rooms, devices and functions of the directory as it is now: this is what the queries of the automations see.
+        let snapshot = try await app.deviceDirectory.snapshot()
+        await adapterBridge.apply(directory: snapshot)
     })
-    let inventoryTask = Task { await inventorySync.run(handshakes: actorSystem.makeHandshakeCompletedStream()) }
+    let inventoryTask = Task { await inventorySync.run(handshakes: actorSystem.makeHandshakeCompletedStream(), changes: inventoryChanges) }
     app.lifecycle.use(CancelOnShutdown(task: inventoryTask))
 
     // MARK: - home automation setup
@@ -255,24 +289,26 @@ public func configure(_ app: Application) async throws {
     let location = app.homeAutomationConfigService
     let weatherHours = WeatherHourDbRepository(database: { app.db })
     let homeManager = await HomeManager(getAdapter: {
-        actorSystem.isConnected ? adapterProxy : nil
+        actorSystem.isConnected ? bridgedAdapter : nil
     },
                                         storageRepo: app.entityStorageDbRepository,
                                         notificationSender: notificationSender,
                                         location: location,
+                                        directory: adapterBridge,
                                         journal: journal,
                                         storageUpkeep: DatabaseStorageUpkeep(entities: app.entityStorageDbRepository,
                                                                              journal: journal,
                                                                              noisyEntityWarner: NoisyEntityWarner(notificationSender: notificationSender)),
-                                        onReportedChange: { [sink = app.homeEventSink] item in
-        sink.yield(.change(entity: item))
+                                        onReportedChange: { [sink = app.homeEventSink] reading in
+        sink.yield(.change(reading))
     })
     app.homeManager = homeManager
     // Before the event processing job starts and before `.serverStarted`, which reads current states.
     await homeManager.loadCurrentStates(timeout: .seconds(10))
     // Runs still marked `running` belong to a previous server process that died mid-run.
     try await app.journalRepository.markRunningAsInterrupted()
-    let builtIns: [any Automatable] = [DatabaseCleanup(), WindowProjection()]
+    // The queries of values (battery, temperature, humidity, valves) are automations too: their schedule lives here.
+    let builtIns: [any Automatable] = [DatabaseCleanup(), WindowProjection(), QueryValues.sensors(), QueryValues.valves()]
     let automationService = try AutomationService(using: homeManager,
                                                   runs: app.journalRepository,
                                                   automations: loadedConfig.automations,
@@ -301,28 +337,34 @@ public func configure(_ app: Application) async throws {
                                homeManager: app.homeManager)
     ]
 
-    let valveJob = ValveJob(listThermostats: { try await homeManager.listThermostats() },
-                            readThermostat: { try await homeManager.readThermostat($0) },
-                            feed: { [sink = app.homeEventSink] in sink.yield(.change(entity: $0)) })
-    let report: @Sendable (EntityId, Value, Origin) async throws -> Bool = { [homeManager] in
+    let report: @Sendable (PropertyKey, Value, Origin) async throws -> Bool = { [homeManager] in
         try await homeManager.report($0, value: $1, origin: $2)
     }
-    var scheduledJobs: [any ScheduledJob] = [ClockJob(location: location, homeEventSink: app.homeEventSink),
-                                             OutdoorTemperatureJob(location: location, hours: weatherHours, report: report),
-                                             LaneBacklogJob(automationService: automationService, gauge: gauge),
-                                             valveJob]
+    let homes: @Sendable () async -> [HomeName] = { [adapterBridge] in await adapterBridge.levels().homes.map(\.name) }
+    var scheduledJobs: [any ScheduledJob] = [ClockJob(location: location, homes: homes, homeEventSink: app.homeEventSink),
+                                             OutdoorTemperatureJob(location: location,
+                                             hours: weatherHours,
+                                             homes: homes,
+                                                                   outdoorKey: { await homeManager.outdoorTemperatureKey(of: $0) },
+                                                                   report: report),
+                                             LaneBacklogJob(automationService: automationService, gauge: gauge)]
     if let tibber = TibberService.shared {
         scheduledJobs.append(EnergyPriceJob(currentPrice: { date in
             try await tibber.getPricesToday().first { $0.time.contains(date) }?.price
-        }, report: report))
+        }, homes: homes,
+            priceKey: { await homeManager.electricityPriceKey(of: $0) },
+            report: report))
     }
     let scheduler = Scheduler(jobs: scheduledJobs)
     app.scheduler = scheduler
-    Task.detached {
+    // Both end with the application: a command that ends right after `configure` (`migrate`) shuts the application
+    // down, and a task still reading `app.db` then runs into the cleared storage ("Core not configured").
+    let schedulerTask = Task.detached {
         await scheduler.run()
     }
+    app.lifecycle.use(CancelOnShutdown(task: schedulerTask))
 
-    Task.detached {
+    let jobsTask = Task.detached {
         await withTaskGroup(of: Void.self) { group in
             for job in jobs {
                 group.addTask {
@@ -332,6 +374,7 @@ public func configure(_ app: Application) async throws {
             await group.waitForAll()
         }
     }
+    app.lifecycle.use(CancelOnShutdown(task: jobsTask))
 
     // Once per process start; the stream buffers it until the event processing job runs.
     app.homeEventSink.yield(.serverStarted)
@@ -342,6 +385,12 @@ public func configure(_ app: Application) async throws {
     try routes(app)
 
     app.logger.notice("StarActorSystem server ready, waiting for adapter on /adapter/v1")
+}
+
+/// `serve` (also the default without a command, or with only options) runs the server; every other command is a one-off.
+func startsRuntime(arguments: [String]) -> Bool {
+    guard let command = arguments.dropFirst().first else { return true }
+    return command == "serve" || command.hasPrefix("-")
 }
 
 /// The server cannot send pushes without these, so a missing value stops it at startup.

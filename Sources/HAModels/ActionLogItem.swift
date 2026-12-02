@@ -19,7 +19,7 @@ public struct ActionLogItem: Identifiable, Sendable, Codable, Equatable {
 
     public let id: UUID
     public let timestamp: Date
-    public let entityId: EntityId
+    public let key: PropertyKey
     public let actionName: String
     public let detailDescription: String
     /// The `AutomationRun` that sent the command; `nil` for API calls.
@@ -45,7 +45,7 @@ public struct ActionLogItem: Identifiable, Sendable, Codable, Equatable {
         }
         self.id = id
         self.timestamp = timestamp
-        self.entityId = action.entityId
+        self.key = action.key
         self.actionName = action.actionName
         self.detailDescription = action.description
         self.runId = runId
@@ -53,11 +53,11 @@ public struct ActionLogItem: Identifiable, Sendable, Codable, Equatable {
         self.reason = reason
     }
 
-    public init(id: UUID, timestamp: Date, entityId: EntityId, actionName: String, detailDescription: String, status: Status, runId: UUID? = nil, reason: HeatingWriteReason? = nil, value: Double? = nil) {
+    public init(id: UUID, timestamp: Date, key: PropertyKey, actionName: String, detailDescription: String, status: Status, runId: UUID? = nil, reason: HeatingWriteReason? = nil, value: Double? = nil) {
         self.value = value
         self.id = id
         self.timestamp = timestamp
-        self.entityId = entityId
+        self.key = key
         self.actionName = actionName
         self.detailDescription = detailDescription
         self.runId = runId

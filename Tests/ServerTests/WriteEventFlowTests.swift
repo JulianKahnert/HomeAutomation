@@ -36,7 +36,7 @@ final class WriteEventFlowTests: XCTestCase {
                                             storageRepo: storage,
                                             notificationSender: SilentSender(),
                                             location: Location(latitude: 52.52, longitude: 13.405),
-                                            onReportedChange: { [app] in app?.homeEventSink.yield(.change(entity: $0)) })
+                                            onReportedChange: { [app] in app?.homeEventSink.yield(.change($0)) })
         repository = InMemoryAutomationRepository()
         automationService = try AutomationService(using: app.homeManager, runs: NoRuns(), automations: [Probe()], repository: repository)
         app.automationService = automationService
@@ -54,14 +54,18 @@ final class WriteEventFlowTests: XCTestCase {
     }
 
     private func startLoop() {
-        let job = HomeEventProcessingJob(gauge: app.eventLoopGauge, homeEventsStream: stream,
-                                         automationService: automationService, homeManager: app.homeManager)
+        let job = HomeEventProcessingJob(gauge: app.eventLoopGauge,
+                                         homeEventsStream: stream,
+                                         automationService: automationService,
+                                         homeManager: app.homeManager)
         loop = Task { await job.run() }
     }
 
     private func send(_ method: HTTPMethod, _ path: String, json: String? = nil) async throws -> HTTPStatus {
         var status: HTTPStatus = .internalServerError
-        try await app.test(method, path, beforeRequest: { req in
+        try await app.test(method,
+                           path,
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer \(token)")
             if let json {
                 req.headers.contentType = .json
@@ -71,26 +75,30 @@ final class WriteEventFlowTests: XCTestCase {
         return status
     }
 
-    private let fireplaceBody = #"{"entityId":{"placeId":"server","name":"fireplace","characteristicType":"switcher"},"value":true}"#
+    /// The fireplace of the room Wohnzimmer: a value the server owns, on the room.
+    private let fireplaceKey = PropertyKey(room: .test("Wohnzimmer"), type: .fireplaceState)
+    private var fireplaceBody: String {
+        #"{"key":{"level":"room","id":"\#(fireplaceKey.owner.rawID.uuidString)","characteristicType":"fireplaceState"},"value":true}"#
+    }
 
     // MARK: - order
 
     func testAWriteIsHandledAfterTheEventsQueuedBeforeIt() async throws {
-        let lamp = EntityId(placeId: "room", name: "lamp", characteristicsName: nil, characteristic: .switcher)
-        let before = EntityStorageItem(entityId: lamp, isDeviceOn: true)
+        let lamp = testKey(placeId: "room", name: "lamp", characteristic: .switcher)
+        let before = EntityStorageItem(key: lamp, isDeviceOn: true)
         // queued before the loop runs: the adapter's report, the write, a later report
         app.homeEventSink.yield(.change(entity: before))
         let answer = Mutex<Result<StateChange?, any Error>?>(nil)
-        let write = WriteCommand(kind: .setState(Fireplace.stateId, .bool(true)), complete: { result in answer.withLock { $0 = result } })
+        let write = WriteCommand(kind: .setState(fireplaceKey, .bool(true)), complete: { result in answer.withLock { $0 = result } })
         app.homeEventSink.yield(.write(write))
-        app.homeEventSink.yield(.change(entity: EntityStorageItem(entityId: lamp, isDeviceOn: false)))
+        app.homeEventSink.yield(.change(entity: EntityStorageItem(key: lamp, isDeviceOn: false)))
 
         startLoop()
         await storage.waitForChanges(3)
 
         // the stored order is the order the loop handled them in
-        let order = await storage.addedIds
-        XCTAssertEqual(order, [lamp, Fireplace.stateId, lamp])
+        let order = await storage.addedKeys
+        XCTAssertEqual(order, [lamp, fireplaceKey, lamp])
         XCTAssertNotNil(answer.withLock { $0 })
     }
 
@@ -123,8 +131,8 @@ final class WriteEventFlowTests: XCTestCase {
 
     func testDeployReplacesTheAutomationsAndAnswersTheConfig() async throws {
         startLoop()
-        let dto = ConfigDTO(location: Location(latitude: 1, longitude: 2), automations: [AnyAutomation.create(from: DatabaseCleanup())])
-        let body = String(decoding: try JSONEncoder().encode(dto), as: UTF8.self)
+        let dto = ConfigDTO(automations: [AnyAutomation.create(from: DatabaseCleanup())])
+        let body = utf8Text(try JSONEncoder().encode(dto))
 
         let status = try await send(.POST, "/config?skipValidation=true", json: body)
 
@@ -136,8 +144,7 @@ final class WriteEventFlowTests: XCTestCase {
     // MARK: - duplicate names
 
     private func twinBody() throws -> String {
-        let dto = ConfigDTO(location: Location(latitude: 1, longitude: 2),
-                            automations: [AnyAutomation.create(from: DatabaseCleanup()), AnyAutomation.create(from: DatabaseCleanup())])
+        let dto = ConfigDTO(automations: [AnyAutomation.create(from: DatabaseCleanup()), AnyAutomation.create(from: DatabaseCleanup())])
         return try XCTUnwrap(String(data: JSONEncoder().encode(dto), encoding: .utf8))
     }
 
@@ -171,19 +178,19 @@ final class WriteEventFlowTests: XCTestCase {
     // MARK: - the timeout
 
     func testABlockedLoopAnswers503AndTheCommandIsHandledLater() async throws {
-        app.commandPort = EventFlowCommandPort(sink: app.homeEventSink, timeout: .milliseconds(50), unknownEntities: { _ in [] })
+        app.commandPort = EventFlowCommandPort(sink: app.homeEventSink, timeout: .milliseconds(50), unmatchedQueries: { _ in [] })
 
         // no loop is running: the write waits in the stream
         let status = try await send(.PUT, "/entities/state", json: fireplaceBody)
         XCTAssertEqual(status, .serviceUnavailable)
-        let held = try await storage.getCurrent(Fireplace.stateId)
+        let held = try await storage.getCurrent(fireplaceKey)
         XCTAssertNil(held)
 
         // the loop gets to it: the event is still handled
         startLoop()
         await storage.waitForChanges(1)
-        let after = try await storage.getCurrent(Fireplace.stateId)
-        XCTAssertEqual(after?.isDeviceOn, true)
+        let after = try await storage.getCurrent(fireplaceKey)
+        XCTAssertEqual(after?.isFireplaceOn, true)
     }
 
     // MARK: - the gauge
@@ -206,17 +213,17 @@ final class WriteEventFlowTests: XCTestCase {
     }
 
     func testAStoppedLoopAnswers503ForADeployAndTheDeployRunsLater() async throws {
-        app.commandPort = EventFlowCommandPort(sink: app.homeEventSink, timeout: .milliseconds(50), unknownEntities: { _ in [] })
-        let dto = ConfigDTO(location: Location(latitude: 1, longitude: 2), automations: [AnyAutomation.create(from: DatabaseCleanup())])
-        let body = String(decoding: try JSONEncoder().encode(dto), as: UTF8.self)
+        app.commandPort = EventFlowCommandPort(sink: app.homeEventSink, timeout: .milliseconds(50), unmatchedQueries: { _ in [] })
+        let dto = ConfigDTO(automations: [AnyAutomation.create(from: DatabaseCleanup())])
+        let body = utf8Text(try JSONEncoder().encode(dto))
 
         let status = try await send(.POST, "/config?skipValidation=true", json: body)
         XCTAssertEqual(status, .serviceUnavailable)
 
         startLoop()
         // an event queued behind the deploy is handled after it
-        let lamp = EntityId(placeId: "room", name: "lamp", characteristicsName: nil, characteristic: .switcher)
-        app.homeEventSink.yield(.change(entity: EntityStorageItem(entityId: lamp, isDeviceOn: true)))
+        let lamp = testKey(placeId: "room", name: "lamp", characteristic: .switcher)
+        app.homeEventSink.yield(.change(entity: EntityStorageItem(key: lamp, isDeviceOn: true)))
         await storage.waitForChanges(1)
         let names = await automationService.automations.map(\.name)
         XCTAssertEqual(names, ["DatabaseCleanup"])
@@ -232,7 +239,9 @@ final class WriteEventFlowTests: XCTestCase {
         let token = token
         let request = Task { () -> HTTPStatus in
             var status: HTTPStatus = .internalServerError
-            try await app.test(.POST, "/config/automations/probe/deactivate", beforeRequest: { req in
+            try await app.test(.POST,
+                               "/config/automations/probe/deactivate",
+                               beforeRequest: { req in
                 req.headers.add(name: .authorization, value: "Bearer \(token)")
             }, afterResponse: { res async in status = res.status })
             return status
@@ -240,8 +249,8 @@ final class WriteEventFlowTests: XCTestCase {
         await repository.saveStarted.wait()
 
         // an event behind it is still handled by the loop
-        let lamp = EntityId(placeId: "room", name: "lamp", characteristicsName: nil, characteristic: .switcher)
-        app.homeEventSink.yield(.change(entity: EntityStorageItem(entityId: lamp, isDeviceOn: true)))
+        let lamp = testKey(placeId: "room", name: "lamp", characteristic: .switcher)
+        app.homeEventSink.yield(.change(entity: EntityStorageItem(key: lamp, isDeviceOn: true)))
         await storage.waitForChanges(1)
 
         await repository.releaseSave.open()
@@ -286,7 +295,7 @@ final class WriteEventFlowTests: XCTestCase {
         app.homeEventSink.yield(.serverStarted)
         await signals.runStarted.wait()
         // the lane is now held inside `shouldTrigger` of a later event
-        app.homeEventSink.yield(.sunrise)
+        app.homeEventSink.yield(.sunrise(testHome))
         await signals.laneBlocked.wait()
 
         try await app.commandPort.stopAutomation(name: "blocking")
@@ -300,7 +309,7 @@ final class WriteEventFlowTests: XCTestCase {
 
 private struct ThrowingRepository: AutomationRepository {
     struct Failure: Error {}
-    func save(_ automations: [any Automatable], location: Location?) async throws { throw Failure() }
+    func save(_ automations: [any Automatable], homes: [HomeLocation]?) async throws { throw Failure() }
 }
 
 /// A repository whose save starts and then waits until the test releases it.
@@ -308,7 +317,7 @@ private final class BlockingRepository: AutomationRepository {
     let saveStarted = Signal()
     let releaseSave = Signal()
 
-    func save(_ automations: [any Automatable], location: Location?) async throws {
+    func save(_ automations: [any Automatable], homes: [HomeLocation]?) async throws {
         await saveStarted.open()
         await releaseSave.wait()
     }
@@ -329,7 +338,7 @@ actor Signal {
     func wait(timeout: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line) async {
         guard !isOpen else { return }
         do {
-            try await raceTimeout(timeout, timeoutError: { TestWaitTimeout() }) { await self.park() }
+            try await raceTimeout(timeout, timeoutError: { TestWaitTimeout() }, operation: { await self.park() })
         } catch {
             XCTFail("A signal was not opened within \(timeout)", file: file, line: line)
         }

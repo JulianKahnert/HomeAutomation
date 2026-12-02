@@ -9,7 +9,7 @@ import Foundation
 import HAModels
 
 public final class EveThermo: HeatSwitchDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query) {
-        self.init(heatSwitchId: EntityId(query: query, characteristic: .heating))
+    public convenience init(query: DeviceQuery) {
+        self.init(heatSwitchQuery: FunctionQuery(query, kind: .heating))
     }
 }

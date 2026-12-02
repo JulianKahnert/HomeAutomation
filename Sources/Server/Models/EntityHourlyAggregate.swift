@@ -11,7 +11,7 @@ import HAModels
 struct EntityHourlyAggregate: Sendable, Equatable {
     static let schema = "entityHourlyAggregates"
 
-    let entityId: EntityId
+    let key: PropertyKey
     let hourStart: Date
     let minValue: Double
     let meanValue: Double
@@ -36,8 +36,9 @@ protocol EntityRetentionStore: Sendable {
 }
 
 struct EntityRowCount: Sendable, Equatable {
-    let placeId: String
-    let serviceName: String
+    /// The level (`function`, `room` or `home`) and the id of the owner of the property.
+    let level: String
+    let ownerId: UUID
     let characteristicType: String
     let rows: Int
 }

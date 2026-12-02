@@ -9,9 +9,9 @@ import Foundation
 import HAModels
 
 public final class UnifiCamera: MotionSensorDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query) {
-        self.init(motionSensorId: EntityId(query: query, characteristic: .motionSensor),
-                  lightSensorId: nil,
-                  batterySensorId: nil)
+    public convenience init(query: DeviceQuery) {
+        self.init(motionSensorQuery: FunctionQuery(query, kind: .motionSensor),
+                  lightSensorQuery: nil,
+                  batterySensorQuery: nil)
     }
 }

@@ -9,9 +9,9 @@ import Foundation
 import HAModels
 
 public final class GenericMotionSensor: MotionSensorDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query) {
-        self.init(motionSensorId: EntityId(query: query, characteristic: .motionSensor),
-                  lightSensorId: nil,
-                  batterySensorId: EntityId(query: query, characteristic: .batterySensor))
+    public convenience init(query: DeviceQuery) {
+        self.init(motionSensorQuery: FunctionQuery(query, kind: .motionSensor),
+                  lightSensorQuery: nil,
+                  batterySensorQuery: FunctionQuery(query, kind: .batterySensor))
     }
 }

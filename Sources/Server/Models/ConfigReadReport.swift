@@ -60,18 +60,18 @@ struct LossyConfig: Decodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case location, automations
+        case homes, automations
     }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let location = try container.decode(Location.self, forKey: .location)
+        let homes = try container.decodeIfPresent([HomeLocation].self, forKey: .homes) ?? []
         let entries = try container.decode([Entry].self, forKey: .automations)
         let automations = entries.compactMap(\.automation)
         var report = ConfigReadReport()
         report.skippedAutomations = entries.compactMap(\.skipped)
         report.duplicateNames = automations.duplicates(of: \.automation.name)
-        config = ConfigDTO(location: location, automations: automations)
+        config = ConfigDTO(homes: homes, automations: automations)
         self.report = report
     }
 }

@@ -8,70 +8,70 @@
 import Shared
 
 open class SwitchDevice: Codable, @unchecked Sendable, Log {
-    public let switchId: EntityId
-    public let brightnessId: EntityId?
-    public let colorTemperatureId: EntityId?
-    public let rgbId: EntityId?
+    public let switchQuery: FunctionQuery
+    public let brightnessQuery: FunctionQuery?
+    public let colorTemperatureQuery: FunctionQuery?
+    public let rgbQuery: FunctionQuery?
 
     /// Set to `true` for devices using HomeKit Adaptive Lighting
     /// to prevent manual color temperature adjustments.
     /// Default: false
     public let skipColorTemperature: Bool
 
-    public init(switchId: EntityId, brightnessId: EntityId?, colorTemperatureId: EntityId?, rgbId: EntityId?, skipColorTemperature: Bool = false) {
-        self.switchId = switchId
-        self.brightnessId = brightnessId
-        self.colorTemperatureId = colorTemperatureId
-        self.rgbId = rgbId
+    public init(switchQuery: FunctionQuery, brightnessQuery: FunctionQuery?, colorTemperatureQuery: FunctionQuery?, rgbQuery: FunctionQuery?, skipColorTemperature: Bool = false) {
+        self.switchQuery = switchQuery
+        self.brightnessQuery = brightnessQuery
+        self.colorTemperatureQuery = colorTemperatureQuery
+        self.rgbQuery = rgbQuery
         self.skipColorTemperature = skipColorTemperature
     }
 
     /// Returns true if this device supports color temperature adjustment
     /// either through a native colorTemperature characteristic or via RGB color control
     public var hasColorTemperatureSupport: Bool {
-        !skipColorTemperature && (colorTemperatureId != nil || rgbId != nil)
+        !skipColorTemperature && (colorTemperatureQuery != nil || rgbQuery != nil)
     }
 
-    public func turnOn(with hm: HomeManagable) async {
-        await hm.perform(.turnOn(switchId))
+    public func turnOn(with homeManager: HomeManagable) async {
+        await homeManager.perform(.turnOn(switchQuery))
     }
 
-    public func turnOff(with hm: HomeManagable) async {
-        await hm.perform(.turnOff(switchId))
+    public func turnOff(with homeManager: HomeManagable) async {
+        await homeManager.perform(.turnOff(switchQuery))
     }
 
     /// Brightness in percent normalized to 0...1 (dark ... bright)
-    public func setBrightness(to value: Float, with hm: HomeManagable) async {
-        guard let brightnessId else { return }
-        await hm.perform(.setBrightness(brightnessId, value))
+    public func setBrightness(to value: Float, with homeManager: HomeManagable) async {
+        guard let brightnessQuery else { return }
+        await homeManager.perform(.setBrightness(brightnessQuery, value))
     }
 
     /// Color temperature normalized to 0...1 (warm ... white)
-    public func setColorTemperature(to value: Float, with hm: any HomeManagable) async {
+    public func setColorTemperature(to value: Float, with homeManager: any HomeManagable) async {
         guard !skipColorTemperature else {
-            log.debug("Skipping color temperature for device: \(switchId) (Adaptive Lighting)")
+            log.debug("Skipping color temperature (Adaptive Lighting)", metadata: ["device": "\(switchQuery)"])
             return
         }
 
         assert((0...1).contains(value))
 
         guard hasColorTemperatureSupport else {
-            log.warning("setColorTemperature called on device without support: \(switchId)")
+            log.warning("setColorTemperature called on device without support", metadata: ["device": "\(switchQuery)"])
             return
         }
 
-        if let colorTemperatureId {
-            await hm.perform(.setColorTemperature(colorTemperatureId, value))
-        } else if let rgbId {
+        if let colorTemperatureQuery {
+            await homeManager.perform(.setColorTemperature(colorTemperatureQuery, value))
+        } else if let rgbQuery {
             let rgb = componentsForColorTemperature(normalzied: value)
-            await hm.perform(.setRGB(rgbId, rgb: rgb))
+            await homeManager.perform(.setRGB(rgbQuery, rgb: rgb))
         }
     }
 
     /// Color of this light
-    public func setColor(to rgb: RGB, with hm: any HomeManagable) async {
-        guard let rgbId else { return }
-        await hm.perform(.setRGB(rgbId, rgb: rgb))
+    public func setColor(to rgb: RGB, with homeManager: any HomeManagable) async {
+        guard let rgbQuery else { return }
+        await homeManager.perform(.setRGB(rgbQuery, rgb: rgb))
     }
 
 }

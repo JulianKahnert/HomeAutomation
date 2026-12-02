@@ -20,11 +20,18 @@ struct TimelineChart: View {
     let lanes: [Lane]
     let domain: ClosedRange<Date>
     var nights: [DateInterval] = []
+    /// Days worth a mark, such as the day a device changed its room.
+    var marks: [Date] = []
 
     var body: some View {
         // Seconds-long motion pulses would vanish on a 24 h axis; keep each bar visible.
         let minimumDuration = domain.upperBound.timeIntervalSince(domain.lowerBound) / 250
         Chart {
+            ForEach(marks, id: \.self) { mark in
+                RuleMark(x: .value(ChartLabel.start, mark))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    .foregroundStyle(.tertiary)
+            }
             ForEach(nights, id: \.start) { night in
                 RectangleMark(xStart: .value(ChartLabel.start, night.start), xEnd: .value(ChartLabel.end, night.end))
                     .foregroundStyle(ChartPalette.night)

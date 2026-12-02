@@ -11,18 +11,24 @@ import Testing
 struct HeatingOverviewTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private func id(_ place: String, _ name: String, _ type: CharacteristicsType = .temperatureSensor) -> EntityId {
-        EntityId(placeId: place, name: name, characteristicsName: nil, characteristic: type)
+    private func id(_ place: String, _ name: String, _ type: CharacteristicsType = .temperatureSensor) -> PropertyKey {
+        testKey(placeId: place, name: name, characteristicsName: nil, characteristic: type)
     }
 
-    private func room(_ place: String, name: String? = nil, sensor: EntityId? = nil) -> HeatingRoomSources {
-        HeatingRoomSources(placeId: place, name: name ?? place,
-                           radiators: [.init(name: "Thermo", temperatureId: id(place, "Thermo"), valvePositionId: id(place, "Thermo", .valvePosition))],
-                           roomSensor: sensor, plan: nil)
+    private func room(_ place: String, name: String? = nil, sensor: PropertyKey? = nil) -> HeatingRoomSources {
+        HeatingRoomSources(roomID: TestIDs.shared.roomID(home: testHome, room: RoomName(place)),
+                           name: name ?? place,
+                           radiators: [.init(name: "Thermo",
+                           temperatureKey: id(place, "Thermo"),
+                           valvePositionKey: id(place, "Thermo", .valvePosition),
+                                             functions: [id(place, "Thermo").function.unwrapped])],
+                           roomSensor: sensor,
+                           roomSensorName: sensor == nil ? nil : "Sensor",
+                           plan: nil)
     }
 
-    private func temp(_ entity: EntityId, _ celsius: Double, minutesAgo: Double = 10) -> EntityStorageItem {
-        EntityStorageItem(entityId: entity, timestamp: now.addingTimeInterval(-minutesAgo * 60), temperatureInC: .init(value: celsius, unit: .celsius))
+    private func temp(_ entity: PropertyKey, _ celsius: Double, minutesAgo: Double = 10) -> EntityStorageItem {
+        EntityStorageItem(key: entity, timestamp: now.addingTimeInterval(-minutesAgo * 60), temperatureInC: .init(value: celsius, unit: .celsius))
     }
 
     private func plan(_ place: String, _ target: Double) -> HeatingFixture {
@@ -41,7 +47,7 @@ struct HeatingOverviewTests {
 
         let result = try await overview(names.map { room($0) }, items: items, writes: names.map { plan($0, 20) })
 
-        #expect(result.rooms.map(\.placeId) == names)
+        #expect(result.rooms.map(\.roomID) == names.map { TestIDs.shared.roomID(home: testHome, room: RoomName($0)) })
         #expect(result.rooms.map(\.ist) == (0..<8).map { 18 + Double($0) })
     }
 
@@ -75,13 +81,13 @@ struct HeatingOverviewTests {
     @Test("the comfort band edges are inside the band, beyond them the room is too cold or too warm")
     func comfortBandEdges() {
         func room(_ ist: Double) -> HeatingOverviewRoom {
-            HeatingOverviewRoom(placeId: "R", name: "R", shortName: "R", ist: ist, sollPlan: 21, istSource: .thermostats([]))
+            HeatingOverviewRoom(roomID: TestIDs.shared.roomID(home: testHome, room: "R"), name: "R", shortName: "R", ist: ist, sollPlan: 21, istSource: .thermostats([]))
         }
         #expect(room(20.5).comfort == .ok)
         #expect(room(21.5).comfort == .ok)
         #expect(room(20.4).comfort == .tooCold)
         #expect(room(21.6).comfort == .tooWarm)
-        #expect(HeatingOverviewRoom(placeId: "R", name: "R", shortName: "R", ist: nil, sollPlan: 21, istSource: .thermostats([])).comfort == nil)
+        #expect(HeatingOverviewRoom(roomID: TestIDs.shared.roomID(home: testHome, room: "R"), name: "R", shortName: "R", ist: nil, sollPlan: 21, istSource: .thermostats([])).comfort == nil)
     }
 
     @Test("the short axis label drops the separator of the place name")
@@ -102,7 +108,7 @@ struct HeatingOverviewTests {
 
     @Test("the delta is a field of the room, and travels through JSON")
     func explicitDelta() throws {
-        let room = HeatingOverviewRoom(placeId: "R", name: "R", shortName: "R", ist: 19, sollPlan: 21, istSource: .thermostats([]))
+        let room = HeatingOverviewRoom(roomID: TestIDs.shared.roomID(home: testHome, room: "R"), name: "R", shortName: "R", ist: 19, sollPlan: 21, istSource: .thermostats([]))
         #expect(room.delta == -2)
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(room)) as? [String: Any]
         #expect(json?["delta"] as? Double == -2)
@@ -113,25 +119,26 @@ struct HeatingOverviewTests {
 
     private var berlin: Calendar {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        calendar.timeZone = TimeZone(identifier: "Europe/Berlin").unwrapped
         return calendar
     }
 
     private func berlinDate(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 11) -> Date {
-        berlin.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+        berlin.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute)).unwrapped
     }
 
-    private func heatmap(now: Date, sensor: EntityId, items: [EntityStorageItem], plan target: Double = 21) async throws -> [HeatingHeatmapCell] {
+    private func heatmap(now: Date, sensor: PropertyKey, items: [EntityStorageItem], plan target: Double = 21) async throws -> [HeatingHeatmapCell] {
         let old = HeatingFixture(timestamp: now.addingTimeInterval(-8 * 86_400), action: .setTargetTemperature(id("Bad", "Thermo", .heating), celsius: target), reason: .plan, planTargetInC: target)
         let detail = HeatingRoomDetailBuilder(storage: MockStorageRepository(items: items + [old.planTargetItem()].compactMap { $0 }),
                                               journal: seededJournal([old]),
-                                              now: { now }, calendar: berlin)
+                                              now: { now },
+                                              calendar: berlin)
         let result = try await HeatingOverviewBuilder(detail: detail, calendar: berlin).overview(for: [room("Bad", sensor: sensor)])
         return result.heatmap
     }
 
-    private func reading(_ entity: EntityId, _ celsius: Double, at date: Date) -> EntityStorageItem {
-        EntityStorageItem(entityId: entity, timestamp: date, temperatureInC: .init(value: celsius, unit: .celsius))
+    private func reading(_ entity: PropertyKey, _ celsius: Double, at date: Date) -> EntityStorageItem {
+        EntityStorageItem(key: entity, timestamp: date, temperatureInC: .init(value: celsius, unit: .celsius))
     }
 
     @Test("a heatmap cell is the mean delta of its six-hour segment on the local day")
@@ -141,7 +148,7 @@ struct HeatingOverviewTests {
         // 12-18 on the 17th: 19 degrees for three hours, then 20 degrees: mean delta -1.5 against 21.
         let items = [reading(sensor, 19, at: berlinDate(17, 0)), reading(sensor, 19, at: berlinDate(17, 12)), reading(sensor, 20, at: berlinDate(17, 15))]
         let cells = try await heatmap(now: now, sensor: sensor, items: items)
-        let cell = try #require(cells.first { $0.placeId == "Bad" && $0.day == berlinDate(17, 0) && $0.segment == 2 })
+        let cell = try #require(cells.first { $0.roomID == TestIDs.shared.roomID(home: testHome, room: "Bad") && $0.day == berlinDate(17, 0) && $0.segment == 2 })
         #expect(try #require(cell.delta) == -1.5)
         #expect(cells.first { $0.day == berlinDate(17, 0) && $0.segment == 0 }?.delta == -2)
     }

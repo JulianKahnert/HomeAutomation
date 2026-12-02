@@ -34,16 +34,23 @@ extension SharedKey where Self == AppStorageKey<Bool>.Default {
     }
 }
 
+extension SharedKey where Self == AppStorageKey<Int>.Default {
+    /// Battery level in percent below which a battery counts as weak: the mark, the short text and the filter use it.
+    static var batteryThreshold: Self {
+        Self[.appStorage("batteryThreshold"), default: 30]
+    }
+}
+
 extension SharedKey where Self == AppStorageKey<AutomationsFeature.Grouping>.Default {
     static var automationGrouping: Self {
         Self[.appStorage("automationGrouping"), default: .status]
     }
 }
 
-extension SharedKey where Self == AppStorageKey<Location?>.Default {
-    /// Server location from `GET /config`, for night bands in charts
-    static var serverLocation: Self {
-        Self[.appStorage("serverLocation"), default: nil]
+extension SharedKey where Self == FileStorageKey<[HomeLocation]>.Default {
+    /// The locations of the homes from `GET /config`, for night bands in charts
+    static var homeLocations: Self {
+        Self[.fileStorage(.documentsDirectory.appending(component: "homeLocations.json")), default: []]
     }
 }
 

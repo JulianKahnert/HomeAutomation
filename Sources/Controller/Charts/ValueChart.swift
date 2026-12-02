@@ -16,10 +16,17 @@ struct ValueChart: View {
     var threshold: (value: Double, label: String)?
     var bands: [DateInterval] = []
     var bandColor = ChartPalette.night
+    /// Days worth a mark, such as the day a device changed its room.
+    var marks: [Date] = []
     var height: CGFloat = 180
 
     var body: some View {
         Chart {
+            ForEach(marks, id: \.self) { mark in
+                RuleMark(x: .value(ChartLabel.start, mark))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    .foregroundStyle(.tertiary)
+            }
             ForEach(bands, id: \.start) { band in
                 RectangleMark(xStart: .value(ChartLabel.start, band.start), xEnd: .value(ChartLabel.end, band.end))
                     .foregroundStyle(bandColor)

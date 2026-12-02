@@ -24,10 +24,16 @@ struct AutomationDetails: Sendable {
         var error: String?
         /// Last 24 hours, newest first.
         var runs: [AutomationRun] = []
-        /// Entity histories of the debug chart, only loaded for `MotionAtNight`.
-        var histories: [EntityHistory] = []
+        /// Property histories of the debug chart, only loaded for `MotionAtNight`.
+        var histories: [PropertyHistory] = []
         var end = Date()
-        @Shared(.serverLocation) var location
+        @Shared(.homeLocations) var homeLocations
+
+        /// The location of the home the automation works in (the home of its first property).
+        var location: Location? {
+            guard let home = automation.properties.compactMap(\.homeName).first else { return nil }
+            return homeLocations.first { $0.home.name == home }?.location
+        }
 
         var isMotionAtNight: Bool { automation.type == "MotionAtNight" }
         var start: Date { end.addingTimeInterval(-86400) }
@@ -35,14 +41,24 @@ struct AutomationDetails: Sendable {
 
     enum Action: Sendable {
         case automationsResponse(Result<[AutomationInfo], Error>)
-        case historiesResponse(Result<[EntityHistory], Error>)
-        case locationResponse(Result<Location, Error>)
+        case historiesResponse(Result<[PropertyHistory], Error>)
+        case locationResponse(Result<[HomeLocation], Error>)
         case runsResponse(Result<[AutomationRun], Error>)
         case task
         case stopAutomation
         case updateIsActive(Bool)
+        case propertyTapped(AutomationProperty)
+        case delegate(Delegate)
         case isActiveOperationResponse(requested: Bool, Result<Void, Error>)
         case stopOperationResponse(Result<Void, Error>)
+    }
+
+    @CasePathable
+    enum Delegate: Sendable {
+        /// The device behind the tapped property; the property to show on top is the tapped one.
+        case openDevice(AutomationProperty)
+        /// The property has no device (an orphaned function): show the single-property view.
+        case openProperty(AutomationProperty)
     }
 
     @Dependency(\.continuousClock) var clock
@@ -68,8 +84,8 @@ struct AutomationDetails: Sendable {
                 state.histories = histories
                 return .none
 
-            case let .locationResponse(.success(location)):
-                state.$location.withLock { $0 = location }
+            case let .locationResponse(.success(locations)):
+                state.$homeLocations.withLock { $0 = locations }
                 return .none
 
             case let .historiesResponse(.failure(error)), let .locationResponse(.failure(error)):
@@ -86,6 +102,12 @@ struct AutomationDetails: Sendable {
 
             case .task:
                 return load(&state)
+
+            case let .propertyTapped(property):
+                return .send(.delegate(property.deviceId == nil ? .openProperty(property) : .openDevice(property)))
+
+            case .delegate:
+                return .none
 
             case .stopAutomation:
                 state.error = nil
@@ -168,20 +190,44 @@ struct AutomationDetails: Sendable {
         .cancellable(id: CancelID.reload, cancelInFlight: true)
     }
 
-    /// One room-history request per room the automation's devices are in.
+    /// One history request per property of the automation that the chart draws.
     private func loadDebugChart(_ state: State) -> Effect<Action> {
-        .run { [entities = state.automation.entities, start = state.start, end = state.end, hasLocation = state.location != nil] send in
+        let properties = state.automation.properties.filter { PropertyHistory.isDrawn($0) }
+        let start = state.start
+        let end = state.end
+        let hasLocation = state.location != nil
+        return .run { send in
             if !hasLocation {
-                await send(.locationResponse(Result { try await serverClient.getLocation() }))
+                await send(.locationResponse(Result { try await serverClient.getHomeLocations() }))
             }
             await send(.historiesResponse(Result {
-                var histories: [EntityHistory] = []
-                for placeId in Set(entities.map(\.placeId)) {
-                    histories += try await serverClient.getRoomHistory(placeId, start, end, true)
+                var histories: [PropertyHistory] = []
+                for property in properties {
+                    var items: [EntityHistoryItem] = []
+                    var cursor: Date?
+                    repeat {
+                        let page = try await serverClient.getFunctionHistory(property.functionId, property.valueKind, start, end, cursor, 1000, true)
+                        items += page.items
+                        cursor = page.nextCursor
+                    } while cursor != nil
+                    histories.append(PropertyHistory(property: property, items: items))
                 }
-                return histories.filter { entities.contains($0.entityId) }
+                return histories
             }))
         }
+    }
+}
+
+/// The history of one property of an automation, newest first.
+struct PropertyHistory: Sendable, Equatable {
+    let property: AutomationProperty
+    let items: [EntityHistoryItem]
+
+    var characteristicType: CharacteristicsType? { CharacteristicsType(rawValue: property.valueKind) }
+
+    /// The kinds the debug chart of an automation draws.
+    static func isDrawn(_ property: AutomationProperty) -> Bool {
+        [CharacteristicsType.switcher, .motionSensor, .lightSensor].map(\.rawValue).contains(property.valueKind)
     }
 }
 
@@ -211,17 +257,27 @@ struct AutomationDetailView: View {
                 }
             }
 
-            if !store.automation.entities.isEmpty {
+            if !store.automation.properties.isEmpty {
                 Section(String(localized: "Devices", bundle: .module)) {
-                    ForEach(store.automation.entities, id: \.self) { entityId in
-                        NavigationLink(state: AutomationsPath.State.entity(EntityHistoryDetailFeature.State(entity: EntityInfo(entityId: entityId)))) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entityId.name)
-                                Text(entityId.kindInRoom)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                    ForEach(store.automation.properties) { property in
+                        Button {
+                            store.send(.propertyTapped(property))
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(property.deviceName)
+                                    Text(property.kindInRoom)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
                             }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -257,18 +313,17 @@ extension AutomationDetailView {
         let nights = store.location.map {
             StateIntervals.nights(in: DateInterval(start: store.start, end: store.end), latitude: $0.latitude, longitude: $0.longitude)
         } ?? []
-        let lanes = store.histories
-            .filter { [.switcher, .motionSensor].contains($0.entityId.characteristicType) }
-            .map { history in
-                TimelineChart.Lane(
-                    label: history.entityId.displayName,
-                    color: ChartPalette.color(for: history.entityId.characteristicType),
-                    intervals: StateIntervals.intervals(items: history.items, isActive: \.stateValue, from: store.start, to: store.end),
-                    kind: history.entityId.characteristicType.displayName
-                )
-            }
+        let lanes = store.histories.compactMap { history -> TimelineChart.Lane? in
+            guard let type = history.characteristicType, [.switcher, .motionSensor].contains(type) else { return nil }
+            return TimelineChart.Lane(
+                label: history.property.displayName,
+                color: ChartPalette.color(for: type),
+                intervals: StateIntervals.intervals(items: history.items, isActive: \.stateValue, from: store.start, to: store.end),
+                kind: type.displayName
+            )
+        }
         let lux = store.histories
-            .filter { $0.entityId.characteristicType == .lightSensor }
+            .filter { $0.characteristicType == .lightSensor }
             .flatMap(\.items)
             .compactMap { item in item.illuminanceInLux.map { (date: item.timestamp, value: $0) } }
             .sorted { $0.date < $1.date }

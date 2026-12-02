@@ -36,16 +36,16 @@ public protocol Automatable: Sendable, Codable {
     ///
     /// - Parameters:
     ///   - event: The event that is to be evaluated.
-    ///   - hm: An instance of HomeManagable providing the current state or context of the home system.
+    ///   - homeManager: An instance of HomeManagable providing the current state or context of the home system.
     /// - Returns: A Boolean value indicating whether the event should trigger the automation.
     /// - Throws: An error if something goes wrong during the evaluation.
-    func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool
+    func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool
 
     /// Executes the defined automation process.
     ///
-    /// - Parameter hm: An instance of HomeManagable providing the current state or context of the home system.
+    /// - Parameter homeManager: An instance of HomeManagable providing the current state or context of the home system.
     /// - Throws: An error if something goes wrong during the execution.
-    func execute(using hm: HomeManagable) async throws
+    func execute(using homeManager: HomeManagable) async throws
 
     /// Whether `AutomationService` records an `AutomationRun` per execution. Off for automations
     /// that trigger every minute, which would flood the run history.
@@ -55,7 +55,7 @@ public protocol Automatable: Sendable, Codable {
     var lanePolicy: LanePolicy { get }
 
     /// Extra detail appended to the generic trigger summary, e.g. the sensor value that decided it.
-    func triggerSummary(for event: HomeEvent, using hm: HomeManagable) async -> String?
+    func triggerSummary(for event: HomeEvent, using homeManager: HomeManagable) async -> String?
 }
 
 public extension Automatable {
@@ -63,30 +63,43 @@ public extension Automatable {
 
     var lanePolicy: LanePolicy { .supersede }
 
-    func triggerSummary(for event: HomeEvent, using hm: HomeManagable) async -> String? { nil }
+    func triggerSummary(for event: HomeEvent, using homeManager: HomeManagable) async -> String? { nil }
 
     var log: Logger {
         Logger(label: String(describing: Self.self))
     }
 
-    func getEntityIds() -> [EntityId] {
-        findAllEntityIds(in: self, maxDepth: 20)
+    /// Every place the automation names, found in its stored properties (also in device classes, collections and
+    /// optionals). The deploy check resolves each once; a query without a hit refuses the deploy (ADR-009).
+    func getQueries() -> [FunctionQuery] {
+        FunctionQuery.all(in: self)
     }
 
-    /// The entities worth showing for this automation: `getEntityIds()` without duplicates and
+    /// The queries worth showing for this automation: `getQueries()` without duplicates and
     /// without battery sensors, which devices carry but no automation reads.
-    var involvedEntityIds: [EntityId] {
-        var seen = Set<EntityId>()
-        return getEntityIds().filter { $0.characteristicType != .batterySensor && seen.insert($0).inserted }
+    var involvedQueries: [FunctionQuery] {
+        var seen = Set<FunctionQuery>()
+        return getQueries().filter { $0.kind != .batterySensor && seen.insert($0).inserted }
     }
+}
 
-    private func findAllEntityIds(in object: Any, maxDepth: Int) -> [EntityId] {
+public extension FunctionQuery {
+    /// Every query in the stored properties of `object`, also in the base classes of a device class, in collections,
+    /// dictionaries and optionals.
+    static func all(in object: Any) -> [FunctionQuery] {
+        if let query = object as? FunctionQuery { return [query] }
+        return find(in: object, maxDepth: 20)
+    }
+}
+
+private extension FunctionQuery {
+    private static func find(in object: Any, maxDepth: Int) -> [FunctionQuery] {
         // If the maximum depth is reached, stop recursion
         guard maxDepth > 0 else {
             return []
         }
 
-        var entityIds: [EntityId] = []
+        var queries: [FunctionQuery] = []
         let mirror = Mirror(reflecting: object)
 
         // Devices are subclasses (`EveMotion: MotionSensorDevice`) whose ids live in the base
@@ -105,12 +118,12 @@ public extension Automatable {
 
             case .class, .struct:
                 // Recursively search for UUIDs in classes and structs
-                entityIds.append(contentsOf: findAllEntityIds(in: child.value, maxDepth: maxDepth - 1))
+                queries.append(contentsOf: find(in: child.value, maxDepth: maxDepth - 1))
 
             case .collection:
                 // Recursively search for UUIDs in collections (e.g., Arrays, Sets)
                 for element in reflectedChild.children {
-                    entityIds.append(contentsOf: findAllEntityIds(in: element.value, maxDepth: maxDepth - 1))
+                    queries.append(contentsOf: find(in: element.value, maxDepth: maxDepth - 1))
                 }
 
             case .dictionary:
@@ -120,14 +133,14 @@ public extension Automatable {
                         assertionFailure()
                         continue
                     }
-                    entityIds.append(contentsOf: findAllEntityIds(in: key, maxDepth: maxDepth - 1))
-                    entityIds.append(contentsOf: findAllEntityIds(in: value, maxDepth: maxDepth - 1))
+                    queries.append(contentsOf: find(in: key, maxDepth: maxDepth - 1))
+                    queries.append(contentsOf: find(in: value, maxDepth: maxDepth - 1))
                 }
 
             case .optional:
                 // Unwrap optional and recursively search if there's a value
                 if let unwrappedValue = reflectedChild.children.first?.value {
-                    entityIds.append(contentsOf: findAllEntityIds(in: unwrappedValue, maxDepth: maxDepth - 1))
+                    queries.append(contentsOf: find(in: unwrappedValue, maxDepth: maxDepth - 1))
                 }
 
             default:
@@ -135,12 +148,12 @@ public extension Automatable {
                 break
             }
 
-            // Check if the current value is a EntityId
-            if let entityId = child.value as? EntityId {
-                entityIds.append(entityId)
+            // Check if the current value is a FunctionQuery
+            if let query = child.value as? FunctionQuery {
+                queries.append(query)
             }
         }
 
-        return entityIds
+        return queries
     }
 }

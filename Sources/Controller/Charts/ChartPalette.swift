@@ -27,10 +27,11 @@ enum ChartPalette {
 
     static let night = Color.gray.opacity(0.15)
 
-    /// Times for a day or less, weekdays beyond that; a week of "00:00" labels says nothing.
+    /// Times for a day or less, weekdays up to a fortnight, dates beyond that; a week of "00:00" labels says nothing and
+    /// a quarter of weekdays says even less.
     static func axisFormat(for domain: ClosedRange<Date>) -> Date.FormatStyle {
-        domain.upperBound.timeIntervalSince(domain.lowerBound) > 86_400 * 1.5
-            ? .dateTime.weekday(.abbreviated)
-            : .dateTime.hour().minute()
+        let length = domain.upperBound.timeIntervalSince(domain.lowerBound)
+        if length > 86_400 * 14 { return .dateTime.day().month(.abbreviated) }
+        return length > 86_400 * 1.5 ? .dateTime.weekday(.abbreviated) : .dateTime.hour().minute()
     }
 }

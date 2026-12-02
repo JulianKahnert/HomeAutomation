@@ -24,6 +24,8 @@ import Testing
 @MainActor
 @Suite("Heating detail snapshots", .serialized)
 struct HeatingDetailSnapshotTests {
+    init() { SnapshotLanguage.pinEnglish() }
+
     enum Device: String, CaseIterable {
         case iPhone, mac
         var layout: HeatingLayout { self == .iPhone ? .compact : .regular }
@@ -54,7 +56,7 @@ struct HeatingDetailSnapshotTests {
             .background(Color(white: scheme == .dark ? 0.08 : 0.96))
             .environment(\.colorScheme, scheme)
             .environment(\.locale, Locale(identifier: "en_US"))
-            .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+            .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
     }
 
     @Test("room detail renders as designed", arguments: Scenario.allCases)
@@ -82,7 +84,7 @@ struct HeatingDetailSnapshotTests {
             HeatingFeature()
         } withDependencies: {
             $0.serverClient.getHeatingOverview = { try await Task.never() }
-            $0.serverClient.getFireplace = { try await Task.never() }
+            $0.serverClient.getFireplaces = { try await Task.never() }
         }
         store.send(.refresh)
         let view = NSHostingView(rootView: screen(store, .iPhone, .light))
@@ -92,7 +94,7 @@ struct HeatingDetailSnapshotTests {
 
     @Test("the crosshair replaces the header and names the valve")
     func crosshair() {
-        let detail = HeatingPreviewData.rooms.first { $0.id == "Küche" }!.detail(.day)
+        let detail = HeatingPreviewData.rooms.first { $0.id == "Küche" }.unwrapped.detail(.day)
         let moment = HeatingPreviewData.now.addingTimeInterval(-6 * 3_600)
         for scheme in [ColorScheme.light, .dark] {
             let view = HeatingRoomDetailView(detail: detail, range: .constant(.day), crosshair: moment)
@@ -101,17 +103,19 @@ struct HeatingDetailSnapshotTests {
                 .background(Color(white: scheme == .dark ? 0.08 : 0.96))
                 .environment(\.colorScheme, scheme)
                 .environment(\.locale, Locale(identifier: "en_US"))
-                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
             let hosting = NSHostingView(rootView: view)
             hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-            assertSnapshot(of: hosting, as: .image(size: CGSize(width: 402, height: 600), scale: 2),
-                           named: "iPhone-\(scheme == .dark ? "dark" : "light")", testName: "detail-crosshair")
+            assertSnapshot(of: hosting,
+                           as: .image(size: CGSize(width: 402, height: 600), scale: 2),
+                           named: "iPhone-\(scheme == .dark ? "dark" : "light")",
+                           testName: "detail-crosshair")
         }
     }
 
     @Test("the crosshair in a fireplace band names the cause instead of plan and deviation")
     func crosshairInOffBand() {
-        let detail = HeatingPreviewData.rooms.first { $0.id == "Küche" }!.detail(.day)
+        let detail = HeatingPreviewData.rooms.first { $0.id == "Küche" }.unwrapped.detail(.day)
         let moment = HeatingPreviewData.moment(15, 18, 15)
         for scheme in [ColorScheme.light, .dark] {
             let view = HeatingRoomDetailView(detail: detail, range: .constant(.day), crosshair: moment)
@@ -120,11 +124,13 @@ struct HeatingDetailSnapshotTests {
                 .background(Color(white: scheme == .dark ? 0.08 : 0.96))
                 .environment(\.colorScheme, scheme)
                 .environment(\.locale, Locale(identifier: "en_US"))
-                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
             let hosting = NSHostingView(rootView: view)
             hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-            assertSnapshot(of: hosting, as: .image(size: CGSize(width: 402, height: 600), scale: 2),
-                           named: "iPhone-\(scheme == .dark ? "dark" : "light")", testName: "detail-crosshairOffBand")
+            assertSnapshot(of: hosting,
+                           as: .image(size: CGSize(width: 402, height: 600), scale: 2),
+                           named: "iPhone-\(scheme == .dark ? "dark" : "light")",
+                           testName: "detail-crosshairOffBand")
         }
     }
 
@@ -137,7 +143,7 @@ struct HeatingDetailSnapshotTests {
                 let view = HeatingRoomDetailView(detail: detail, range: .constant(range), crosshair: crosshair)
                     .frame(width: 370)
                     .environment(\.locale, Locale(identifier: "en_US"))
-                    .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+                    .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
                 return NSHostingView(rootView: view).fittingSize.height
             }
             let resting = height(nil)

@@ -22,20 +22,20 @@ public struct TurnOnForDuration: Automatable {
         self.switches = switches
     }
 
-    public func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        return time.isEqual(event)
+    public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        return time.isEqual(event, home: FunctionQuery.all(in: self).first?.home)
     }
 
-    public func execute(using hm: HomeManagable) async throws {
+    public func execute(using homeManager: HomeManagable) async throws {
         log.debug("Turning on devices")
         for device in switches {
-            await device.turnOn(with: hm)
+            await device.turnOn(with: homeManager)
         }
 
         try await Task.sleep(for: duration)
 
         for device in switches {
-            await device.turnOff(with: hm)
+            await device.turnOff(with: homeManager)
         }
     }
 }

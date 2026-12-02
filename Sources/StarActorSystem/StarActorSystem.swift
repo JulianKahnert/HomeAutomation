@@ -24,7 +24,12 @@ public final class StarActorSystem: DistributedActorSystem, @unchecked Sendable 
     public typealias ResultHandler = StarResultHandler
 
     /// Current wire protocol version. Bump only for incompatible changes (additive-only rule).
-    static let protocolVersion = 3
+    /// 4: the adapter passes raw reports and takes raw writes, reads and subscription lists; an adapter or server of
+    /// version 3 is turned away at the handshake instead of failing at its first call.
+    /// 5: the server addresses properties by `PropertyKey`. The messages between adapter and server (raw reports, writes,
+    /// reads) are the same as in 4; the bump only keeps a server of the house model from talking to an adapter that
+    /// predates it.
+    static let protocolVersion = 5
 
     private let name: String
     private let remoteCallTimeout: Duration

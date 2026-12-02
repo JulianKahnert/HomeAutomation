@@ -103,11 +103,11 @@ struct HomeEventProcessingJob: Job, Log {
         log.debug("Handle write", metadata: ["command": "\(command.kind.name)"])
         do {
             switch command.kind {
-            case .setState(let entityId, let value):
+            case .setState(let key, let value):
                 // The report sets the state at once, yields the change into this stream (already checked) and answers
                 // the state it left. A refusal by a precondition cannot happen: there is none.
-                guard let change = try await homeManager.reportState(entityId, value: value, origin: .app, ifCurrent: { _ in true }) else {
-                    throw CoreCommandError.stateUnreadable(entityId)
+                guard let change = try await homeManager.reportState(key, value: value, origin: .app, ifCurrent: { _ in true }) else {
+                    throw CoreCommandError.stateUnreadable(key)
                 }
                 command.complete(.success(change))
                 return
@@ -116,8 +116,8 @@ struct HomeEventProcessingJob: Job, Log {
                 return
             case .stopAutomation(let name):
                 await automationService.stopAutomation(with: name)
-            case .deploy(let automations, let location):
-                let saved = await automationService.startDeploy(automations, location: location)
+            case .deploy(let automations, let homes):
+                let saved = await automationService.startDeploy(automations, homes: homes)
                 // The automations are swapped in memory, so automations that react see the new ones.
                 await automationService.trigger(with: .configDeployed)
                 complete(command, after: saved)
@@ -140,13 +140,14 @@ struct HomeEventProcessingJob: Job, Log {
         log.debug("Trigger automation", metadata: ["event": "\(event.description)"])
 
         // add item to history
-        if case .change(let item) = event {
+        if case .change(let reading) = event {
+            let item = reading.item
             // A value-identical replay carries no new information: the adapter re-yields its
             // full entity state on every rescan (reconnect resync, reachability flap), and
             // triggering on those would supersede running automations for nothing.
             // A server-owned state was checked and set when it was reported (`HomeManagable.report`, whatever the
             // origin: app, server or a polling job); checking it again would find it equal and drop the event.
-            if !(item.entityId.isServerOwned && item.origin != .homekit) {
+            if !(item.key.isServerOwned && item.origin != .homekit) {
                 guard await homeManager.addEntityHistory(item) else { return }
             }
         }

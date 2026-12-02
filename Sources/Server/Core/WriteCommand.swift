@@ -19,15 +19,15 @@ enum HomeInput: Sendable {
 /// A write of the API layer on its way into the event loop, with the handle the loop answers on.
 struct WriteCommand: Sendable {
     enum Kind: Sendable {
-        case setState(EntityId, Value)
+        case setState(PropertyKey, Value)
         case setAutomationActive(name: String, isActive: Bool)
         case stopAutomation(name: String)
-        case deploy([any Automatable], location: Location)
+        case deploy([any Automatable], homes: [HomeLocation])
 
         /// For the log line of a command that timed out.
         var name: String {
             switch self {
-            case .setState(let entityId, _): return "setState(\(entityId))"
+            case .setState(let key, _): return "setState(\(key))"
             case .setAutomationActive(let name, let isActive): return "\(isActive ? "activate" : "deactivate")(\(name))"
             case .stopAutomation(let name): return "stop(\(name))"
             case .deploy: return "deploy"
@@ -77,12 +77,12 @@ struct EventFlowCommandPort: CommandPort, Log {
 
     let sink: HomeEventSink
     var timeout: Duration = Self.defaultTimeout
-    /// Of the entities a deploy names: those HomeKit does not know. Asked before the command enters the loop, so a slow
-    /// adapter never holds the loop.
-    let unknownEntities: @Sendable (Set<EntityId>) async throws -> Set<EntityId>
+    /// Of the queries a deploy names: those that fit no function of the directory. Asked before the command enters the
+    /// loop, so a slow answer never holds the loop.
+    let unmatchedQueries: @Sendable ([FunctionQuery]) async throws -> [FunctionQuery]
 
-    func setState(_ entityId: EntityId, value: Value) async throws -> StateChange {
-        guard let change = try await send(.setState(entityId, value)) else { throw CoreCommandError.stateUnreadable(entityId) }
+    func setState(_ key: PropertyKey, value: Value) async throws -> StateChange {
+        guard let change = try await send(.setState(key, value)) else { throw CoreCommandError.stateUnreadable(key) }
         return change
     }
 
@@ -94,18 +94,19 @@ struct EventFlowCommandPort: CommandPort, Log {
         _ = try await send(.stopAutomation(name: name))
     }
 
-    func deploy(_ automations: [any Automatable], location: Location, skipValidation: Bool) async throws {
+    func deploy(_ automations: [any Automatable], homes: [HomeLocation], skipValidation: Bool) async throws {
         if skipValidation {
-            // Deliberate escape hatch for deploying a config before all devices exist in HomeKit (or while the adapter
-            // is offline). It must never be silent: automations referencing unknown entities fail at runtime and flood
-            // the critical-log notifier.
-            let count = Set(automations.flatMap { $0.getEntityIds() }).count
-            log.warning("⚠️ Accepting config with skipValidation=true - \(count) referenced entities were NOT validated against HomeKit")
+            // Deliberate escape hatch for deploying a config before all devices exist in HomeKit (or while the inventory
+            // is not there yet). It must never be silent: an automation whose query fits nothing does nothing.
+            let count = Set(automations.flatMap { $0.getQueries() }).count
+            log.warning("Accepting config with skipValidation=true, queries were not checked against the directory", metadata: ["queries": "\(count)"])
         } else {
-            let missing = try await unknownEntities(Set(automations.flatMap { $0.getEntityIds() }))
-            guard missing.isEmpty else { throw CoreCommandError.unknownEntities(missing) }
+            var seen = Set<FunctionQuery>()
+            let queries = automations.flatMap { $0.getQueries() }.filter { seen.insert($0).inserted }
+            let missing = try await unmatchedQueries(queries)
+            guard missing.isEmpty else { throw CoreCommandError.unmatchedQueries(missing) }
         }
-        _ = try await send(.deploy(automations, location: location))
+        _ = try await send(.deploy(automations, homes: homes))
     }
 
     private func send(_ kind: WriteCommand.Kind) async throws -> StateChange? {

@@ -23,7 +23,7 @@ final class ServerOwnedEntityTests: XCTestCase {
         app.environment.arguments = ["serve"]
         app.authToken = token
         app.authDisabled = false
-        app.homeAutomationConfigService = HomeAutomationConfigService(location: Location(latitude: 52.52, longitude: 13.405), persist: { _ in })
+        app.homeAutomationConfigService = HomeAutomationConfigService(persist: { _ in })
         app.automationService = try await makeAutomationService(automations: [])
         app.starActorSystem = StarActorSystem(name: "server-owned-tests")
         app.databases.use(InMemoryDatabaseConfiguration(), as: DatabaseID(string: "in-memory"), isDefault: true)
@@ -42,44 +42,24 @@ final class ServerOwnedEntityTests: XCTestCase {
         app = nil
     }
 
-    private func deploy(naming entityId: EntityId) async throws -> HTTPStatus {
-        let window = WindowOpen("window", windowContact: ContactSensorDevice(contactSensorId: entityId, batterySensorId: nil))
-        let dto = ConfigDTO(location: Location(latitude: 52.52, longitude: 13.405), automations: [AnyAutomation.create(from: window)])
-        let body = try JSONEncoder().encode(dto)
-        var status: HTTPStatus = .internalServerError
-        try await app.test(.POST, "/config", beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer \(token)")
-            req.headers.contentType = .json
-            req.body = ByteBuffer(data: body)
-        }, afterResponse: { res async in status = res.status })
-        return status
-    }
-
-    func testDeployAcceptsAConfigThatNamesAServerOwnedEntity() async throws {
-        let status = try await deploy(naming: .serverOwned(name: "holiday", characteristic: .contactSensor))
-        XCTAssertEqual(status, .ok)
-    }
-
-    func testDeployStillChecksAHomeKitEntity() async throws {
-        let status = try await deploy(naming: EntityId(placeId: "room", name: "contact", characteristicsName: nil, characteristic: .contactSensor))
-        XCTAssertNotEqual(status, .ok)
-    }
-
     func testAReportedChangeReachesAnAutomationOnceWithOriginServer() async throws {
-        let holiday = EntityId.serverOwned(name: "holiday", characteristic: .switcher)
+        let holiday = PropertyKey.serverOwned(name: "holiday", characteristic: .switcher)
         let (stream, continuation) = AsyncStream.makeStream(of: HomeInput.self)
         // wired like configure.swift
         let homeManager = await HomeManager(getAdapter: { nil },
                                             storageRepo: MemoryStorage(),
                                             notificationSender: SilentSender(),
                                             location: Location(latitude: 52.52, longitude: 13.405),
-                                            onReportedChange: { continuation.yield(.event(.change(entity: $0))) })
-        let seen = Mutex<[EntityStorageItem]>([])
-        let automation = RecordingAutomation(entityId: holiday, onTrigger: { item in seen.withLock { $0.append(item) } })
+                                            directory: TestIDsDirectory(),
+                                            onReportedChange: { continuation.yield(.event(.change($0))) })
+        let seen = Mutex<[Reading]>([])
+        let automation = RecordingAutomation(key: holiday, onTrigger: { item in seen.withLock { $0.append(item) } })
         let automationService = try AutomationService(using: homeManager, runs: NoRuns(), automations: [automation])
         let loop = Task {
-            await HomeEventProcessingJob(gauge: EventLoopGauge(), homeEventsStream: stream,
-                                         automationService: automationService, homeManager: homeManager).run()
+            await HomeEventProcessingJob(gauge: EventLoopGauge(),
+                                         homeEventsStream: stream,
+                                         automationService: automationService,
+                                         homeManager: homeManager).run()
         }
         defer { loop.cancel() }
 
@@ -99,11 +79,12 @@ final class ServerOwnedEntityTests: XCTestCase {
     }
 
     func testAReportedStateAppearsInTheHistoryRoute() async throws {
-        let holiday = EntityId.serverOwned(name: "holiday", characteristic: .switcher)
+        let holiday = PropertyKey.serverOwned(name: "holiday", characteristic: .switcher)
         let homeManager = await HomeManager(getAdapter: { nil },
                                             storageRepo: app.entityStorageDbRepository,
                                             notificationSender: SilentSender(),
-                                            location: Location(latitude: 52.52, longitude: 13.405))
+                                            location: Location(latitude: 52.52, longitude: 13.405),
+                                            directory: TestIDsDirectory())
         app.homeManager = homeManager
 
         try await homeManager.report(holiday, value: .bool(true))
@@ -111,7 +92,7 @@ final class ServerOwnedEntityTests: XCTestCase {
         // the background queue stores the report
         var body = Data()
         try await waitUntil {
-            body = try await self.get("/entities/history?placeId=server&name=holiday&characteristicType=switcher")
+            body = try await self.get("/entities/history?level=\(holiday.owner.level.rawValue)&id=\(holiday.owner.rawID.uuidString)&characteristicType=switcher")
             return try JSONDecoder().decode(History.self, from: body).items.isEmpty == false
         }
         let history = try JSONDecoder().decode(History.self, from: body)
@@ -122,7 +103,9 @@ final class ServerOwnedEntityTests: XCTestCase {
 
     private func get(_ path: String) async throws -> Data {
         var body = Data()
-        try await app.test(.GET, path, beforeRequest: { req in
+        try await app.test(.GET,
+                           path,
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer \(token)")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
@@ -152,24 +135,26 @@ final class ServerOwnedEntityTests: XCTestCase {
 private struct RecordingAutomation: Automatable {
     var isActive = true
     let name = "recording"
-    let entityId: EntityId
-    let onTrigger: @Sendable (EntityStorageItem) -> Void
+    let key: PropertyKey
+    let onTrigger: @Sendable (Reading) -> Void
     var lanePolicy: LanePolicy { .runEach }
 
-    init(entityId: EntityId, onTrigger: @escaping @Sendable (EntityStorageItem) -> Void) {
-        self.entityId = entityId
+    init(key: PropertyKey, onTrigger: @escaping @Sendable (Reading) -> Void) {
+        self.key = key
         self.onTrigger = onTrigger
     }
 
+    // Decodable demands this initializer, so it cannot be marked unavailable; the test never decodes the automation.
+    // swiftlint:disable:next unavailable_function
     init(from decoder: any Decoder) throws { fatalError("not decoded in tests") }
 
     func encode(to encoder: any Encoder) throws {}
 
-    func shouldTrigger(with event: HomeEvent, using hm: HomeManagable) async throws -> Bool {
-        guard case .change(let item) = event, item.entityId == entityId else { return false }
+    func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
+        guard case .change(let item) = event, item.key == key else { return false }
         onTrigger(item)
         return false
     }
 
-    func execute(using hm: HomeManagable) async throws {}
+    func execute(using homeManager: HomeManagable) async throws {}
 }

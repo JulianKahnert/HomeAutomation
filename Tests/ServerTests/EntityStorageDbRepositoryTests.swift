@@ -20,7 +20,7 @@ struct EntityStorageMappingTests {
         (.valve, .bool(false)), (.targetTemperature, .number(19.5)), (.heatingMode, .number(2)),
         (.valvePosition, .number(42)), (.temperatureCalibration, .number(-0.5)),
         (.energyPrice, .number(0.31)),
-        (.deadline, .text("running 1800000000.0"))
+        (.deadline, .text("running 1800000000.0")), (.fireplaceState, .bool(true)), (.fireplaceQuestion, .text("overdue 1800000000.0"))
     ]
 
     @Test("every value kind is covered by a sample")
@@ -30,10 +30,10 @@ struct EntityStorageMappingTests {
 
     @Test("every value kind is stored and read back unchanged", arguments: samples)
     func roundTrip(type: CharacteristicsType, value: Value) throws {
-        let id = EntityId(placeId: "Kitchen", name: "Device", characteristicsName: "Name", characteristic: type)
-        let item = try #require(EntityStorageItem(entityId: id, timestamp: Date(timeIntervalSince1970: 1_735_333_200), value: value, origin: .server))
+        let id = testKey(placeId: "Kitchen", name: "Device", characteristicsName: "Name", characteristic: type)
+        let item = try #require(EntityStorageItem(key: id, timestamp: Date(timeIntervalSince1970: 1_735_333_200), value: value, origin: .server))
         let stored = try #require(item.value)
-        let entity = EntityDbItem(placeId: id.placeId, serviceName: id.name, characteristicType: type.rawValue, characteristicsName: id.characteristicsName)
+        let entity = EntityDbItem(key: id)
         let change = EntityChangeDbItem(entityId: UUID(), timestamp: item.timestamp, value: stored, shape: ValueDescriptor.descriptor(for: type).shape, origin: item.origin.rawValue)
 
         let restored = try #require(EntityStorageItem(entity: entity, change: change))
@@ -61,7 +61,7 @@ struct EntityStorageMappingTests {
 
     @Test("a heating mode this server does not know is read as an item without value")
     func unknownHeatingMode() throws {
-        let entity = EntityDbItem(placeId: "Kitchen", serviceName: "Thermo", characteristicType: CharacteristicsType.heatingMode.rawValue, characteristicsName: nil)
+        let entity = EntityDbItem(key: testKey(placeId: "Kitchen", name: "Thermo", characteristic: .heatingMode))
         let change = EntityChangeDbItem(entityId: UUID(), timestamp: Date(), value: .number(9), origin: "homekit")
 
         let item = try #require(EntityStorageItem(entity: entity, change: change))
@@ -71,7 +71,8 @@ struct EntityStorageMappingTests {
 
     @Test("an entity of an unknown characteristic type is skipped")
     func unknownType() {
-        let entity = EntityDbItem(placeId: "Hall", serviceName: "Gone", characteristicType: "noLongerKnown", characteristicsName: nil)
+        let entity = EntityDbItem(key: testKey(placeId: "Hall", name: "Gone", characteristic: .switcher))
+        entity.characteristicType = "noLongerKnown"
         let change = EntityChangeDbItem(entityId: UUID(), timestamp: Date(), value: .bool(true), origin: "homekit")
         #expect(EntityStorageItem(entity: entity, change: change) == nil)
     }

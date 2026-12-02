@@ -4,20 +4,20 @@
 //
 
 import Foundation
-import HAModels
+@testable import HAModels
 @testable import Server
 import Testing
 
 /// The repository queries need MySQL; these cover the row and API mappings without a database.
 struct JournalMappingTests {
-    private let entityId = EntityId(placeId: "Hallway", name: "Eve Motion", characteristicsName: "Motion", characteristic: .motionSensor)
+    private let key = testKey(placeId: "Hallway", name: "Eve Motion", characteristicsName: "Motion", characteristic: .motionSensor)
 
     @Test(arguments: AutomationRun.Outcome.allCases)
     func dbItemRoundTripKeepsAllFields(outcome: AutomationRun.Outcome) throws {
         let run = AutomationRun(automationName: "Night light",
                                 startedAt: Date(timeIntervalSince1970: 1_000),
                                 endedAt: Date(timeIntervalSince1970: 1_060),
-                                trigger: AutomationTrigger(kind: .entityChange, entityId: entityId, summary: "Motion · Eve Motion (Hallway)"),
+                                trigger: AutomationTrigger(kind: .entityChange, key: key, summary: "Motion · Eve Motion (Hallway)"),
                                 outcome: outcome,
                                 errorDescription: "boom")
 
@@ -28,7 +28,7 @@ struct JournalMappingTests {
     func dbItemRoundTripWithoutEntity(kind: AutomationTrigger.Kind) throws {
         let run = AutomationRun(automationName: "a",
                                 startedAt: Date(timeIntervalSince1970: 0),
-                                trigger: AutomationTrigger(kind: kind, entityId: nil, summary: "s"),
+                                trigger: AutomationTrigger(kind: kind, key: nil, summary: "s"),
                                 outcome: .running)
 
         #expect(try JournalDbItem(run).toRun() == run)
@@ -38,7 +38,7 @@ struct JournalMappingTests {
     func commandRoundTripKeepsAllFields(status: ActionLogItem.Status) throws {
         let runId = UUID()
         let command = ActionLogItem(timestamp: Date(timeIntervalSince1970: 500),
-                                    action: .setTargetTemperature(entityId, celsius: 21),
+                                    action: .setTargetTemperature(key, celsius: 21),
                                     status: status,
                                     runId: runId,
                                     reason: .plan)
@@ -52,7 +52,7 @@ struct JournalMappingTests {
 
     @Test
     func commandWithoutRunOrReasonRoundTrips() throws {
-        let command = ActionLogItem(timestamp: Date(timeIntervalSince1970: 1), action: .turnOn(entityId))
+        let command = ActionLogItem(timestamp: Date(timeIntervalSince1970: 1), action: .turnOn(key))
 
         #expect(try JournalDbItem(command).toCommand() == command)
     }
@@ -69,7 +69,7 @@ struct JournalMappingTests {
 
     @Test
     func runRowCarriesItsOwnIdAsRunId() {
-        let run = AutomationRun(automationName: "a", startedAt: Date(), trigger: AutomationTrigger(kind: .sunset, entityId: nil, summary: "s"), outcome: .running)
+        let run = AutomationRun(automationName: "a", startedAt: Date(), trigger: AutomationTrigger(kind: .sunset, key: nil, summary: "s"), outcome: .running)
 
         #expect(JournalDbItem(run).runId == run.id)
     }
@@ -84,7 +84,7 @@ struct JournalMappingTests {
 
     @Test(arguments: AutomationRun.Outcome.allCases)
     func apiSchemaCarriesEveryOutcome(outcome: AutomationRun.Outcome) {
-        let run = AutomationRun(automationName: "a", startedAt: Date(), trigger: AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset"), outcome: outcome)
+        let run = AutomationRun(automationName: "a", startedAt: Date(), trigger: AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset"), outcome: outcome)
 
         let schema = Components.Schemas.AutomationRun(run)
 

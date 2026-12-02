@@ -8,14 +8,14 @@
 import Shared
 
 open class ValveDevice: Codable, @unchecked Sendable, Log {
-    public let valveId: EntityId
+    public let valveQuery: FunctionQuery
 
-    public init(valveId: EntityId) {
-        self.valveId = valveId
+    public init(valveQuery: FunctionQuery) {
+        self.valveQuery = valveQuery
     }
 
-    public func turn(on active: Bool, with hm: HomeManagable) async {
-        await hm.perform(.setValve(valveId, active: active))
+    public func turn(on active: Bool, with homeManager: HomeManagable) async {
+        await homeManager.perform(.setValve(valveQuery, active: active))
     }
 
 }

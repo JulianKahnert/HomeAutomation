@@ -9,11 +9,11 @@ import Foundation
 import HAModels
 
 public final class GenericSwitch: SwitchDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query, skipColorTemperature: Bool = false) {
-        self.init(switchId: EntityId(query: query, characteristic: .switcher),
-                  brightnessId: nil,
-                  colorTemperatureId: nil,
-                  rgbId: nil,
+    public convenience init(query: DeviceQuery, skipColorTemperature: Bool = false) {
+        self.init(switchQuery: FunctionQuery(query, kind: .switcher),
+                  brightnessQuery: nil,
+                  colorTemperatureQuery: nil,
+                  rgbQuery: nil,
                   skipColorTemperature: skipColorTemperature)
     }
 }

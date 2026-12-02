@@ -14,9 +14,9 @@ struct MotionAtNightSunGateTests {
     // Oldenburg, Germany
     private let location = Location(latitude: 53.14194, longitude: 8.21292)
 
-    private let deviceEveMotion = EveMotion(query: .init(placeId: "room1", name: "motion1"))
-    private let deviceLightBulb = GenericSwitch(query: .init(placeId: "room1", name: "switch1"))
-    private let deviceWindowContact = WindowContactSensor(query: .init(placeId: "room1", name: "contact1"))
+    private let deviceEveMotion = EveMotion(query: .init(room: "room1", device: "motion1"))
+    private let deviceLightBulb = GenericSwitch(query: .init(room: "room1", device: "switch1"))
+    private let deviceWindowContact = WindowContactSensor(query: .init(room: "room1", device: "contact1"))
 
     private var automation: MotionAtNight {
         MotionAtNight("motion-at-night",

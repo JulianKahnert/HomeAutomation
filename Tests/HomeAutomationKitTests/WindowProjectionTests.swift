@@ -27,11 +27,12 @@ struct WindowProjectionTests {
         manager = await HomeManager(getAdapter: { nil },
                                     storageRepo: MockStorageRepository(),
                                     notificationSender: sender,
-                                    location: Location(latitude: 52.52, longitude: 13.405))
+                                    location: Location(latitude: 52.52, longitude: 13.405),
+                                    directory: TestIDsDirectory())
     }
 
-    private static func deadlineId(_ name: String, in room: String) -> EntityId {
-        .serverOwned(name: "\(room)/\(name)", characteristic: .deadline)
+    private static func deadlineId(_ name: String, in room: String) -> PropertyKey {
+        FunctionQuery(home: testHome, room: RoomName(room), kind: .deadline, device: DeviceName(name)).testKey
     }
 
     /// Reports a window's deadline like `WindowOpen` and runs the projection for that change.
@@ -39,7 +40,7 @@ struct WindowProjectionTests {
     private func report(_ deadline: Deadline, _ name: String, in room: String) async throws -> EntityStorageItem {
         let id = Self.deadlineId(name, in: room)
         try await manager.report(id, value: .text(deadline.text))
-        let item = try #require(await manager.states(of: .deadline).first { $0.entityId == id })
+        let item = try #require(await manager.states(of: .deadline).first { $0.key == id })
         try await AutomationRunContext.$event.withValue(.change(entity: item)) {
             try await projection.execute(using: manager)
         }
@@ -56,7 +57,7 @@ struct WindowProjectionTests {
 
     private func markOverdue(_ name: String, in room: String) async throws {
         let id = Self.deadlineId(name, in: room)
-        let end = try #require(await manager.states(of: .deadline).first { $0.entityId == id }?.deadline?.end)
+        let end = try #require(await manager.states(of: .deadline).first { $0.key == id }?.deadline?.end)
         try await report(.overdue(since: end), name, in: room)
     }
 
@@ -119,14 +120,15 @@ struct WindowProjectionTests {
         let end = base.addingTimeInterval(1_500)
         let opened = base
         let stored = MockStorageRepository(items: [
-            EntityStorageItem(entityId: id, timestamp: opened, deadline: .running(until: end)),
-            EntityStorageItem(entityId: id, timestamp: end, deadline: .overdue(since: end))
+            EntityStorageItem(key: id, timestamp: opened, deadline: .running(until: end)),
+            EntityStorageItem(key: id, timestamp: end, deadline: .overdue(since: end))
         ])
         let restarted = await HomeManager(
             getAdapter: { nil },
             storageRepo: stored,
             notificationSender: sender,
-            location: Location(latitude: 52.52, longitude: 13.405)
+            location: Location(latitude: 52.52, longitude: 13.405),
+            directory: TestIDsDirectory()
         )
         await restarted.loadCurrentStates(timeout: .seconds(5))
 
@@ -143,16 +145,17 @@ struct WindowProjectionTests {
         let end = base.addingTimeInterval(1_500)
         let reopened = base.addingTimeInterval(600)
         let stored = MockStorageRepository(items: [
-            EntityStorageItem(entityId: id, timestamp: base, deadline: .running(until: end)),
-            EntityStorageItem(entityId: id, timestamp: base.addingTimeInterval(300), deadline: Deadline.none),
-            EntityStorageItem(entityId: id, timestamp: reopened, deadline: .running(until: end)),
-            EntityStorageItem(entityId: id, timestamp: end, deadline: .overdue(since: end))
+            EntityStorageItem(key: id, timestamp: base, deadline: .running(until: end)),
+            EntityStorageItem(key: id, timestamp: base.addingTimeInterval(300), deadline: Deadline.none),
+            EntityStorageItem(key: id, timestamp: reopened, deadline: .running(until: end)),
+            EntityStorageItem(key: id, timestamp: end, deadline: .overdue(since: end))
         ])
         let restarted = await HomeManager(
             getAdapter: { nil },
             storageRepo: stored,
             notificationSender: sender,
-            location: Location(latitude: 52.52, longitude: 13.405)
+            location: Location(latitude: 52.52, longitude: 13.405),
+            directory: TestIDsDirectory()
         )
         await restarted.loadCurrentStates(timeout: .seconds(5))
 
@@ -218,9 +221,9 @@ struct WindowProjectionTests {
         try await open("Fenster", in: "Küche", minutesAfterStart: 0)
         try await open("Tür", in: "Flur", minutesAfterStart: 1)
         let id = Self.deadlineId("Tür", in: "Flur")
-        let end = try #require(await manager.states(of: .deadline).first { $0.entityId == id }?.deadline?.end)
+        let end = try #require(await manager.states(of: .deadline).first { $0.key == id }?.deadline?.end)
         try await manager.report(id, value: .text(Deadline.overdue(since: end).text))
-        let overdue = try #require(await manager.states(of: .deadline).first { $0.entityId == id })
+        let overdue = try #require(await manager.states(of: .deadline).first { $0.key == id })
         try await manager.report(id, value: .text(Deadline.none.text))
 
         try await AutomationRunContext.$event.withValue(.change(entity: overdue)) {
@@ -261,15 +264,15 @@ struct WindowProjectionTests {
         #expect(await sender.events.count == eventsBefore)
     }
 
-    @Test("opening and closing a window send priority-10 updates without an alert")
-    func openAndCloseSendHighPriorityWithoutAlert() async throws {
+    @Test("opening and closing a window send quiet priority-5 updates without an alert")
+    func openAndCloseSendLowPriorityWithoutAlert() async throws {
         try await open("Fenster", in: "Küche", minutesAfterStart: 0)
         try await open("Tür", in: "Flur", minutesAfterStart: 1)
         try await close("Tür", in: "Flur")
 
         let options = await sender.updates.map(\.options)
         #expect(options.count == 3)
-        #expect(options.allSatisfy { $0.priority == .high && $0.alert == nil })
+        #expect(options.allSatisfy { $0.priority == .low && $0.alert == nil })
     }
 
     @Test("the stale date is the earliest Fensterschließzeit among windows not yet überschritten")
@@ -331,7 +334,7 @@ struct WindowProjectionTests {
         try await open("Fenster", in: "Küche", minutesAfterStart: 0)
         #expect(try #require(await sender.contentStates.last).outdoorTemperature == nil)
 
-        try await manager.report(.outdoorTemperature, value: .number(7.5))
+        try await manager.report(testOutdoorTemperatureKey, value: .number(7.5))
         try await open("Tür", in: "Flur", minutesAfterStart: 1)
         #expect(try #require(await sender.contentStates.last).outdoorTemperature == 7.5)
     }
@@ -360,7 +363,7 @@ struct WindowProjectionTests {
     @Test("the quiet refresh sends priority 5 without an alert and with the current outdoor temperature")
     func quietRefreshIsLowPriority() async throws {
         try await open("Fenster", in: "Küche", minutesAfterStart: 0)
-        try await manager.report(.outdoorTemperature, value: .number(5.5))
+        try await manager.report(testOutdoorTemperatureKey, value: .number(5.5))
 
         try await AutomationRunContext.$event.withValue(Self.clockTick(minute: 15)) {
             try await projection.execute(using: manager)
@@ -386,7 +389,7 @@ struct WindowProjectionTests {
     @Test("only deadline changes trigger, and the lane collapses nothing and never cuts a run")
     func triggersAndLane() async throws {
         let deadline = try await report(.running(until: Self.start), "Fenster", in: "Küche")
-        let other = EntityStorageItem(entityId: .outdoorTemperature, temperatureInC: .init(value: 1, unit: .celsius))
+        let other = EntityStorageItem(key: testOutdoorTemperatureKey, temperatureInC: .init(value: 1, unit: .celsius))
 
         #expect(try await projection.shouldTrigger(with: .change(entity: deadline), using: manager))
         #expect(try await projection.shouldTrigger(with: .change(entity: other), using: manager) == false)

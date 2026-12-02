@@ -8,13 +8,13 @@ import Foundation
 import Testing
 
 struct SetTargetTemperatureActionTests {
-    private let id = EntityId(placeId: "Kitchen", name: "Radiator", characteristicsName: nil, characteristic: .targetTemperature)
+    private let id = testKey(placeId: "Kitchen", name: "Radiator", characteristicsName: nil, characteristic: .targetTemperature)
 
     @Test("The action names its entity and the written value")
     func describesItself() {
         let action = HomeManagableAction.setTargetTemperature(id, celsius: 21.5)
 
-        #expect(action.entityId == id)
+        #expect(action.key == id)
         #expect(action.actionName == "setTargetTemperature")
         #expect(action.description == "setTargetTemperature(celsius: 21.5)")
     }
@@ -30,9 +30,9 @@ struct SetTargetTemperatureActionTests {
     func contradiction() {
         let action = HomeManagableAction.setTargetTemperature(id, celsius: 21.0)
 
-        #expect(action.isContradicted(by: EntityStorageItem(entityId: id, targetTemperatureInC: 19.0)) == true)
-        #expect(action.isContradicted(by: EntityStorageItem(entityId: id, targetTemperatureInC: 21.0)) == false)
-        #expect(action.isContradicted(by: EntityStorageItem(entityId: id, targetTemperatureInC: nil)) == false)
+        #expect(action.isContradicted(by: EntityStorageItem(key: id, targetTemperatureInC: 19.0)) == true)
+        #expect(action.isContradicted(by: EntityStorageItem(key: id, targetTemperatureInC: 21.0)) == false)
+        #expect(action.isContradicted(by: EntityStorageItem(key: id, targetTemperatureInC: nil)) == false)
     }
 
     @Test("The action survives the adapter wire")

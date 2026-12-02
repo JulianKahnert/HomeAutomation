@@ -14,7 +14,7 @@ struct OutdoorTemperatureJobTests {
 
     @Test func storesOneTypedRowPerHour() async throws {
         let store = InMemoryHours()
-        var job = OutdoorTemperatureJob(location: location, hours: store)
+        var job = OutdoorTemperatureJob(location: location, hours: store, homes: { [testHome] })
         let data = response
         job.fetch = { _ in data }
 
@@ -35,7 +35,11 @@ struct OutdoorTemperatureJobTests {
 
     @Test func reportsTheCurrentHoursTemperatureAsServerOwnedEntity() async throws {
         let reports = Reports()
-        var job = OutdoorTemperatureJob(location: location, hours: InMemoryHours(), report: { await reports.add($0, $1, $2) })
+        var job = OutdoorTemperatureJob(location: location,
+                                        hours: InMemoryHours(),
+                                        homes: { [testHome] },
+                                        outdoorKey: { Self.outdoorKey(of: $0) },
+                                        report: { await reports.add($0, $1, $2) })
         let data = response
         job.fetch = { _ in data }
 
@@ -43,15 +47,88 @@ struct OutdoorTemperatureJobTests {
 
         let all = await reports.all
         #expect(all.count == 1)
-        #expect(all[0].0 == OutdoorTemperatureJob.entityId)
-        #expect(all[0].0 == .serverOwned(name: "outdoor", characteristic: .temperatureSensor))
+        #expect(all[0].0 == testOutdoorTemperatureKey)
+        // a value of the home: it hangs on the home, no room and no device
+        #expect(all[0].0.owner.level == .home)
         #expect(all[0].1 == .number(7.9))
         #expect(all[0].2 == .job("OutdoorTemperatureJob"))
     }
 
+    private static func outdoorKey(of home: HomeName) -> PropertyKey {
+        PropertyKey(home: TestIDs.shared.homeID(home), type: .temperatureSensor)
+    }
+
+    /// Two homes with two locations: each home reports the temperature of its own location on its own key; each fetches the weather
+    /// of its own location.
+    @Test func reportsTheOutdoorTemperatureOfEveryHomeFromItsOwnLocation() async throws {
+        let farm = Location(latitude: -33.9, longitude: 151.2)
+        let service = HomeAutomationConfigService(homes: [HomeLocation(home: "Zuhause", location: location), HomeLocation(home: "Hof", location: farm)], persist: { _ in })
+        let reports = Reports()
+        let store = InMemoryHours()
+        let fetched = Fetched()
+        var job = OutdoorTemperatureJob(location: service,
+                                        hours: store,
+                                        homes: { ["Zuhause", "Hof"] },
+                                        outdoorKey: { Self.outdoorKey(of: $0) },
+                                        report: { await reports.add($0, $1, $2) })
+        let home = Data(#"{"hourly":{"time":["2026-11-14T11:00"],"temperature_2m":[7.9]}}"#.utf8)
+        let hof = Data(#"{"hourly":{"time":["2026-11-14T11:00"],"temperature_2m":[24.5]}}"#.utf8)
+        job.fetch = { url in
+            await fetched.add(url)
+            return url.absoluteString.contains("latitude=-33.9") ? hof : home
+        }
+
+        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800))
+
+        let all = await reports.all
+        #expect(all.count == 2)
+        #expect(all.first { $0.0 == Self.outdoorKey(of: "Zuhause") }?.1 == .number(7.9))
+        #expect(all.first { $0.0 == Self.outdoorKey(of: "Hof") }?.1 == .number(24.5))
+        #expect(all.allSatisfy { $0.0.owner.level == .home && $0.0.type == .temperatureSensor })
+        #expect(Self.outdoorKey(of: "Zuhause") != Self.outdoorKey(of: "Hof"))
+        // the weather rows are stored per location
+        #expect(Set(await store.rows.map(\.locationKey)) == ["52.5,13.4", "-33.9,151.2"])
+        #expect(await fetched.urls.count == 2)
+    }
+
+    @Test func homesAtOneLocationShareTheWeatherButReportEach() async throws {
+        let reports = Reports()
+        let fetched = Fetched()
+        var job = OutdoorTemperatureJob(location: location,
+                                        hours: InMemoryHours(),
+                                        homes: { ["Zuhause", "Hof"] },
+                                        outdoorKey: { Self.outdoorKey(of: $0) },
+                                        report: { await reports.add($0, $1, $2) })
+        let data = response
+        job.fetch = { url in
+            await fetched.add(url)
+            return data
+        }
+
+        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800))
+
+        #expect(await fetched.urls.count == 1)
+        #expect(await reports.all.count == 2)
+    }
+
+    @Test func aHomeTheDirectoryDoesNotKnowReportsNothing() async throws {
+        let reports = Reports()
+        var job = OutdoorTemperatureJob(location: location,
+                                        hours: InMemoryHours(),
+                                        homes: { [testHome] },
+                                        outdoorKey: { _ in nil },
+                                        report: { await reports.add($0, $1, $2) })
+        let data = response
+        job.fetch = { _ in data }
+
+        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800))
+
+        #expect(await reports.all.isEmpty)
+    }
+
     @Test func rejectsResponseWithoutHourlyBlock() async {
         let store = InMemoryHours()
-        var job = OutdoorTemperatureJob(location: location, hours: store)
+        var job = OutdoorTemperatureJob(location: location, hours: store, homes: { [testHome] })
         job.fetch = { _ in Data(#"{"reason":"rate limit"}"#.utf8) }
 
         await #expect(throws: (any Error).self) { try await job.recordOnce() }
@@ -70,19 +147,19 @@ struct OutdoorTemperatureJobTests {
     }
 
     @Test func historyItemExposesHeatingFields() {
-        func id(_ type: CharacteristicsType) -> EntityId {
-            EntityId(placeId: "Kitchen", name: "Thermo", characteristicsName: nil, characteristic: type)
+        func id(_ type: CharacteristicsType) -> PropertyKey {
+            testKey(placeId: "Kitchen", name: "Thermo", characteristic: type)
         }
-        #expect(EntityHistoryItem(EntityStorageItem(entityId: id(.targetTemperature), targetTemperatureInC: 20.5)).targetTemperatureInC == 20.5)
-        #expect(EntityHistoryItem(EntityStorageItem(entityId: id(.heatingMode), heatingMode: .heat)).heatingMode == .heat)
-        #expect(EntityHistoryItem(EntityStorageItem(entityId: id(.valvePosition), valvePositionPercent: 35)).valvePositionPercent == 35)
+        #expect(EntityHistoryItem(EntityStorageItem(key: id(.targetTemperature), targetTemperatureInC: 20.5)).targetTemperatureInC == 20.5)
+        #expect(EntityHistoryItem(EntityStorageItem(key: id(.heatingMode), heatingMode: .heat)).heatingMode == .heat)
+        #expect(EntityHistoryItem(EntityStorageItem(key: id(.valvePosition), valvePositionPercent: 35)).valvePositionPercent == 35)
     }
 
     @Test(arguments: HeatingMode.allCases)
     func heatingModeKeepsHAPRawValueAndApiValue(_ mode: HeatingMode) {
         #expect(HeatingMode(name: mode.name) == mode)
-        let id = EntityId(placeId: "Kitchen", name: "Thermo", characteristicsName: nil, characteristic: .heatingMode)
-        let api = Components.Schemas.EntityHistoryItem(EntityStorageItem(entityId: id, heatingMode: mode))
+        let id = testKey(placeId: "Kitchen", name: "Thermo", characteristic: .heatingMode)
+        let api = Components.Schemas.EntityHistoryItem(EntityStorageItem(key: id, heatingMode: mode))
         #expect(api.valueKind == "heatingMode")
         #expect(api.value == .case2(Double(mode.rawValue)))
         #expect(HeatingMode(rawValue: 4) == nil)
@@ -90,11 +167,16 @@ struct OutdoorTemperatureJobTests {
     }
 
     @Test func historyItemExposesTemperatureCalibration() {
-        let id = EntityId(placeId: "Kitchen", name: "Thermo", characteristicsName: nil, characteristic: .temperatureCalibration)
-        let item = EntityStorageItem(entityId: id, temperatureCalibrationInC: -0.5)
+        let id = testKey(placeId: "Kitchen", name: "Thermo", characteristic: .temperatureCalibration)
+        let item = EntityStorageItem(key: id, temperatureCalibrationInC: -0.5)
         #expect(EntityHistoryItem(item).temperatureCalibrationInC == -0.5)
         #expect(Components.Schemas.EntityHistoryItem(item).value == .case2(-0.5))
     }
+}
+
+private actor Fetched {
+    private(set) var urls: [URL] = []
+    func add(_ url: URL) { urls.append(url) }
 }
 
 private actor InMemoryHours: WeatherHourStoring {
@@ -105,8 +187,8 @@ private actor InMemoryHours: WeatherHourStoring {
 }
 
 actor Reports {
-    private(set) var all: [(EntityId, Value, Origin)] = []
-    func add(_ id: EntityId, _ value: Value, _ origin: Origin) -> Bool {
+    private(set) var all: [(PropertyKey, Value, Origin)] = []
+    func add(_ id: PropertyKey, _ value: Value, _ origin: Origin) -> Bool {
         all.append((id, value, origin))
         return true
     }

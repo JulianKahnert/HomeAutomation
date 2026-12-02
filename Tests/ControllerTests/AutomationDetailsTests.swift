@@ -14,11 +14,11 @@ import Testing
 @Suite("AutomationDetails")
 struct AutomationDetailsTests {
     private let now = Date(timeIntervalSince1970: 1_000_000)
-    private let motion = EntityId(placeId: "Hall", name: "Eve Motion", characteristicsName: nil, characteristic: .motionSensor)
-    private let thermo = EntityId(placeId: "Hall", name: "Thermo", characteristicsName: nil, characteristic: .temperatureSensor)
+    private let motion = AutomationProperty(functionId: UUID(), deviceId: UUID(), deviceName: "Eve Motion", roomName: "Hall", homeName: "Zuhause", valueKind: "motionSensor")
+    private let thermo = AutomationProperty(functionId: UUID(), deviceId: UUID(), deviceName: "Thermo", roomName: "Hall", valueKind: "temperatureSensor")
 
-    private func info(type: String, recordsRuns: Bool = true, isRunning: Bool = false, entities: [EntityId] = []) -> AutomationInfo {
-        AutomationInfo(name: "Night Light", isActive: true, isRunning: isRunning, type: type, recordsRuns: recordsRuns, entities: entities)
+    private func info(type: String, recordsRuns: Bool = true, isRunning: Bool = false, properties: [AutomationProperty] = []) -> AutomationInfo {
+        AutomationInfo(name: "Night Light", isActive: true, isRunning: isRunning, type: type, recordsRuns: recordsRuns, properties: properties)
     }
 
     @Test("runs of the last 24 hours are loaded when the automation records them")
@@ -26,7 +26,7 @@ struct AutomationDetailsTests {
         let recorded = AutomationRun(
             automationName: "Night Light",
             startedAt: now,
-            trigger: AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset"),
+            trigger: AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset"),
             outcome: .completed
         )
         let store = TestStore(initialState: AutomationDetails.State(automation: Shared(value: info(type: "Turn")))) {
@@ -63,17 +63,19 @@ struct AutomationDetailsTests {
         }
     }
 
-    @Test("the MotionAtNight chart loads the location and only the histories of its devices")
+    @Test("the MotionAtNight chart loads the location and the history of the properties it draws")
     func motionAtNightChartLoadsOwnDevices() async {
-        let motionHistory = EntityHistory(entityId: motion, items: [])
+        let motionHistory = PropertyHistory(property: motion, items: [])
         let location = Location(latitude: 1, longitude: 2)
-        let store = TestStore(initialState: AutomationDetails.State(automation: Shared(value: info(type: "MotionAtNight", recordsRuns: false, entities: [motion])))) {
+        let store = TestStore(initialState: AutomationDetails.State(automation: Shared(value: info(type: "MotionAtNight", recordsRuns: false, properties: [motion, thermo])))) {
             AutomationDetails()
         } withDependencies: {
             $0.date.now = now
-            $0.serverClient.getLocation = { location }
-            $0.serverClient.getRoomHistory = { placeId, _, _, _ in
-                placeId == "Hall" ? [motionHistory, EntityHistory(entityId: thermo, items: [])] : []
+            $0.serverClient.getHomeLocations = { [HomeLocation(home: "Zuhause", location: location)] }
+            $0.serverClient.getFunctionHistory = { functionId, _, _, _, _, _, _ in
+                // Only the motion sensor is asked for: a thermometer is no part of the chart.
+                #expect(functionId == motion.functionId)
+                return EntityHistoryResponse(items: [], nextCursor: nil)
             }
         }
 
@@ -81,7 +83,7 @@ struct AutomationDetailsTests {
             $0.end = now
         }
         await store.receive(\.locationResponse.success) {
-            $0.$location.withLock { $0 = location }
+            $0.$homeLocations.withLock { $0 = [HomeLocation(home: "Zuhause", location: location)] }
         }
         await store.receive(\.historiesResponse.success) {
             $0.histories = [motionHistory]

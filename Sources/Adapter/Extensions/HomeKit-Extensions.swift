@@ -6,7 +6,6 @@
 //
 
 #if canImport(HomeKit)
-import HAModels
 import HomeKit
 import Logging
 

@@ -10,12 +10,12 @@ import Foundation
 /// Storage item representing the state of a home automation entity at a specific point in time
 public struct EntityStorageItem: Equatable, Sendable, Codable, CustomStringConvertible, Hashable {
     /// Unique identifier for the entity
-    public let entityId: EntityId
+    public let key: PropertyKey
 
     /// Timestamp when this state was recorded
     public var timestamp: Date
 
-    /// The one value of the item; its shape follows the characteristic type of ``entityId``, the one table is
+    /// The one value of the item; its shape follows the characteristic type of ``key``, the one table is
     /// ``ValueDescriptor/descriptor(for:)``. The typed accessors (`temperatureInC`, `isDeviceOn`, ...)
     /// are derived from it, see `EntityStorageItem+TypedAccess.swift`.
     public let value: Value?
@@ -35,20 +35,20 @@ public struct EntityStorageItem: Equatable, Sendable, Codable, CustomStringConve
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(self),
               let string = String(data: data, encoding: .utf8) else {
-            return "EntityStorageItem(entityId: \(entityId))"
+            return "EntityStorageItem(key: \(key))"
         }
         return string
     }
 
     /// What kind of value the item carries, the characteristic type of its entity; `nil` for an item without a value.
     public var kind: CharacteristicsType? {
-        value == nil ? nil : entityId.characteristicType
+        value == nil ? nil : key.type
     }
 
     /// Creates an item from its value as it is, without checking that it fits; the checked way in is
-    /// ``init(entityId:timestamp:value:origin:)`` (failable).
-    init(entityId: EntityId, timestamp: Date, uncheckedValue value: Value?, origin: Origin, lastReport: Date? = nil) {
-        self.entityId = entityId
+    /// ``init(key:timestamp:value:origin:)`` (failable).
+    init(key: PropertyKey, timestamp: Date, uncheckedValue value: Value?, origin: Origin, lastReport: Date? = nil) {
+        self.key = key
         self.timestamp = timestamp
         self.value = value
         self.origin = origin
@@ -56,14 +56,14 @@ public struct EntityStorageItem: Equatable, Sendable, Codable, CustomStringConve
     }
 
     /// Creates an item without a value, such as a report that only says the entity is alive.
-    public init(entityId: EntityId, timestamp: Date = Date(), origin: Origin = .homekit, lastReport: Date? = nil) {
-        self.init(entityId: entityId, timestamp: timestamp, uncheckedValue: nil, origin: origin, lastReport: lastReport)
+    public init(key: PropertyKey, timestamp: Date = Date(), origin: Origin = .homekit, lastReport: Date? = nil) {
+        self.init(key: key, timestamp: timestamp, uncheckedValue: nil, origin: origin, lastReport: lastReport)
     }
 
     /// Whether `other` carries the same information: same entity and value. Timestamp, origin and `lastReport`
     /// are no part of the value, so every field added later stays out of this compare.
     public func hasSameValue(as other: Self) -> Bool {
-        entityId == other.entityId && value == other.value
+        key == other.key && value == other.value
     }
 
     /// Retrieves a non-optional value for a given optional property key path

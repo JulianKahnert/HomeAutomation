@@ -106,15 +106,19 @@ git checkout develop && git pull && git checkout feature/123-my-feature && git m
 gh pr create --base develop --head feature/123-my-feature
 ```
 
+### Automations and the event loop
+
+An automation decides in `shouldTrigger` without waiting: a report reaches it as `HomeEvent.change(Reading)`, a reading with the key of its property and the `Place` of the device at the moment of the report, resolved once on arrival from the directory in memory. The automation checks `query.matches(reading)` (synchronous and pure: no `await`, no actor hop, no database) and never compares ids. What it reads after a hit (history, other states) may be `async`. A server-owned value is addressed with the key helpers of `HomeManagable` (`key(home:room:type:)`, `electricityPriceKey(of:)`, `outdoorTemperatureKey(of:)`, `planTargetKey(home:room:)`), never with a name. Sun events and the outdoor temperature are per home: an automation reacts to the sun of its own home (`Time.isEqual(_:home:)`).
+
 ### Database and API schema updates
 
-The database has one initial schema (`Sources/Server/Migrations/01_InitialSchema.swift`, documented in `docs/database-schema.md`). A state is a value of a **value kind**, stored generically in `entityChanges` (`EntityChangeDbItem`: a number or a text per change) under its entity (`EntityDbItem`). A new kind of value therefore needs no migration, no column and no new field on the transport models.
+The database has one initial schema (`Sources/Server/Migrations/01_InitialSchema.swift`, documented in `docs/database-schema.md`). A state is a value of a **value kind**, stored generically in `entityChanges` (`EntityChangeDbItem`: a number or a text per change) under its property (`EntityDbItem`: a function, a room or a home plus a type, addressed in code by `PropertyKey`). A new kind of value therefore needs no migration, no column and no new field on the transport models.
 
 **A new value kind costs three things:**
 
 1. A `CharacteristicsType` case (`Sources/HAModels/Entities/CharacteristicsType.swift`).
 2. Its `ValueDescriptor` in `ValueDescriptor.descriptor(for:)` (`Sources/HAModels/Entities/ValueDescriptor.swift`): the shape of the value, unit, display, constraint, whether the app may set it, and its storage rule (dead band, raw retention, hourly rollup, valid range). The switch is exhaustive, so a case without a descriptor does not compile.
-3. The adapter mapping from the HomeKit characteristic (`Sources/Adapter/HomeKitCharacteristic.swift`, `Sources/Adapter/Extensions/HMCharacteristic.swift`), when the value comes from HomeKit. A server-owned value (placeId `server`, written with `HomeManagable.report`) needs no adapter mapping.
+3. The row of the server's table from HomeKit characteristic type to our type (`HomeKitRules.standard` in `Sources/Server/AdapterBridge/HomeKitRules.swift`; the HomeKit type names come from the generated `Sources/HAHomeKitModels/Generated/HomeKitTypes.generated.swift`, see `scripts/generate-homekit-types.sh`) and, for a value that needs converting, its case in `RawValueMapping`; the adapter maps nothing and does not change (ADR-012). A server-owned value (a property of a home, a room or a contact function, written with `HomeManagable.report`; see `PropertyKey.isServerOwned` and the key helpers in `Property/ServerOwned.swift`) needs no adapter mapping. A new server-owned type is also listed in `CharacteristicsType.isServerOwned` when it hangs on a room or a home.
 
 **Not needed for a new kind:** a migration, an `EntityDbItem` change, a change of `openapi.yaml`, of `EntityHistoryItem` or of the wire format. History items, the wire format and the charts carry whatever the descriptor says.
 

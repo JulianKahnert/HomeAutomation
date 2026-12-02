@@ -15,9 +15,12 @@ public extension Timer {
 
         Task {
             // Compute the next date where the seconds are 0 (i.e. the next minute boundary).
-            var nextEventDate = Calendar.current.nextDate(after: Date(),
-                                                       matching: DateComponents(second: 0),
-                                                       matchingPolicy: .nextTime)!
+            guard let firstEventDate = Calendar.current.nextDate(after: Date(),
+                                                                 matching: DateComponents(second: 0),
+                                                                 matchingPolicy: .nextTime) else {
+                preconditionFailure("No next minute boundary after now")
+            }
+            var nextEventDate = firstEventDate
             while true {
                 // wait until the nextEventDate
                 try? await Task.sleep(for: .seconds(nextEventDate.timeIntervalSinceNow))

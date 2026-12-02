@@ -11,7 +11,7 @@ import Testing
 /// Battery level, temperature and humidity are read actively by the adapter (on every resync and every few hours),
 /// because HomeKit notifications for them are unreliable or, for the battery, deliberately not subscribed.
 struct PolledCharacteristicTests {
-    private let battery = EntityId(placeId: "room", name: "sensor", characteristicsName: nil, characteristic: .batterySensor)
+    private let battery = testKey(placeId: "room", name: "sensor", characteristicsName: nil, characteristic: .batterySensor)
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test("Exactly battery level, temperature and humidity are polled")
@@ -47,16 +47,16 @@ struct PolledCharacteristicTests {
                                         retryTicks: AsyncStream { _ in },
                                         persistRetryDelays: [.zero],
                                         now: { clock.date })
-        let first = try #require(EntityStorageItem(entityId: battery, timestamp: start, value: .number(80)))
+        let first = try #require(EntityStorageItem(key: battery, timestamp: start, value: .number(80)))
         #expect(await manager.addEntityHistory(first))
-        await eventually("the first level is stored") { storage.items.contains { $0.entityId == battery } }
+        await eventually("the first level is stored") { storage.items.contains { $0.key == battery } }
 
         let later = start.addingTimeInterval(3 * 3600)
         clock.date = later
-        let poll = try #require(EntityStorageItem(entityId: battery, timestamp: later, value: .number(80)))
+        let poll = try #require(EntityStorageItem(key: battery, timestamp: later, value: .number(80)))
         #expect(await manager.addEntityHistory(poll) == false)
 
-        #expect(storage.items.filter { $0.entityId == battery }.count == 1)
+        #expect(storage.items.filter { $0.key == battery }.count == 1)
         #expect(await manager.lastReport(of: battery) == later)
     }
 }

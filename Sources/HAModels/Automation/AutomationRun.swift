@@ -52,36 +52,37 @@ public struct AutomationTrigger: Codable, Sendable, Equatable {
     }
 
     public let kind: Kind
-    public let entityId: EntityId?
+    public let key: PropertyKey?
     public let summary: String
 
-    public init(kind: Kind, entityId: EntityId?, summary: String) {
+    public init(kind: Kind, key: PropertyKey?, summary: String) {
         self.kind = kind
-        self.entityId = entityId
+        self.key = key
         self.summary = summary
     }
 
     public func appending(_ detail: String) -> Self {
-        Self(kind: kind, entityId: entityId, summary: "\(summary) · \(detail)")
+        Self(kind: kind, key: key, summary: "\(summary) · \(detail)")
     }
 }
 
 extension HomeEvent {
     public var trigger: AutomationTrigger {
         switch self {
-        case .change(let item):
-            let summary = "\(EntityHistoryItem(item).valueDescription) · \(item.entityId.name) (\(item.entityId.placeId))"
-            return AutomationTrigger(kind: .entityChange, entityId: item.entityId, summary: summary)
+        case .change(let reading):
+            let place = reading.place
+            let summary = "\(EntityHistoryItem(reading.item).valueDescription) · \(place.device?.name ?? place.function?.name ?? reading.key.type.rawValue) (\(place.room?.name ?? place.home.name))"
+            return AutomationTrigger(kind: .entityChange, key: reading.key, summary: summary)
         case .time(let date):
-            return AutomationTrigger(kind: .time, entityId: nil, summary: "Schedule \(date.formatted(date: .omitted, time: .shortened))")
-        case .sunrise:
-            return AutomationTrigger(kind: .sunrise, entityId: nil, summary: "Sunrise")
-        case .sunset:
-            return AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset")
+            return AutomationTrigger(kind: .time, key: nil, summary: "Schedule \(date.formatted(date: .omitted, time: .shortened))")
+        case .sunrise(let home):
+            return AutomationTrigger(kind: .sunrise, key: nil, summary: "Sunrise (\(home.name))")
+        case .sunset(let home):
+            return AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset (\(home.name))")
         case .serverStarted:
-            return AutomationTrigger(kind: .serverStart, entityId: nil, summary: "Server started")
+            return AutomationTrigger(kind: .serverStart, key: nil, summary: "Server started")
         case .configDeployed:
-            return AutomationTrigger(kind: .configDeploy, entityId: nil, summary: "Configuration deployed")
+            return AutomationTrigger(kind: .configDeploy, key: nil, summary: "Configuration deployed")
         }
     }
 }

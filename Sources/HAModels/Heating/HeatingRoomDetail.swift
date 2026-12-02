@@ -57,7 +57,7 @@ public struct HeatingSample: Sendable, Codable, Equatable {
 
 /// What the room endpoint answers: the grid of a room for one range.
 public struct HeatingRoomDetail: Sendable, Codable, Equatable {
-    public let placeId: String
+    public let roomID: RoomID
     public let name: String
     public let range: HeatingRange
     public let istSource: HeatingIstSource
@@ -69,10 +69,16 @@ public struct HeatingRoomDetail: Sendable, Codable, Equatable {
     /// What happened in the range, sorted by pin position (glossary: heating event).
     public let events: [HeatingEvent]
 
-    public init(placeId: String, name: String, range: HeatingRange, istSource: HeatingIstSource, radiators: [String], samples: [HeatingSample],
-                lastIst: Date? = nil, events: [HeatingEvent] = []) {
+    public init(roomID: RoomID,
+                name: String,
+                range: HeatingRange,
+                istSource: HeatingIstSource,
+                radiators: [String],
+                samples: [HeatingSample],
+                lastIst: Date? = nil,
+                events: [HeatingEvent] = []) {
         self.events = events
-        self.placeId = placeId
+        self.roomID = roomID
         self.name = name
         self.range = range
         self.istSource = istSource

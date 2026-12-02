@@ -15,7 +15,7 @@ extension CoreCommandError: AbortError, HTTPResponseConvertible {
     public var status: HTTPResponseStatus {
         switch self {
         case .timedOut, .dropped: return .serviceUnavailable
-        case .unknownEntities, .duplicateNames: return .unprocessableEntity
+        case .unmatchedQueries, .duplicateNames: return .unprocessableEntity
         case .stateUnreadable: return .internalServerError
         case .storedConfigIncomplete: return .conflict
         }
@@ -25,7 +25,7 @@ extension CoreCommandError: AbortError, HTTPResponseConvertible {
         switch self {
         case .timedOut: return "The server core did not answer in time; the command is still handled"
         case .dropped: return "The server core is not running; the command was not handled"
-        case .unknownEntities(let missing): return "Validation failed - Could not find the following entities: \(missing)"
+        case .unmatchedQueries(let missing): return "Validation failed - No device fits these queries: \(missing.map(\.description).joined(separator: "; "))"
         case .duplicateNames(let names): return "Validation failed - Automation names must be unique, duplicated: \(names.joined(separator: ", "))"
         case .stateUnreadable: return "The state that was just set cannot be read back"
         case .storedConfigIncomplete: return "Stored configuration incomplete, deploy to fix"

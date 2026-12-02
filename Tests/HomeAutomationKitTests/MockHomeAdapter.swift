@@ -37,7 +37,7 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
 
     func perform(_ action: HomeManagableAction) async {
 
-        let item = storageItems.first(where: { $0.entityId == action.entityId })
+        let item = storageItems.first(where: { $0.key == action.key })
         performedActions.append((action, HeatingWriteContext.current))
         performedActionContinuation.yield(action)
         if let reason = HeatingWriteContext.current {
@@ -48,12 +48,12 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
         switch action {
         case .turnOn:
             guard let item = try? item.get(with: log) else { break }
-            let newItem = EntityStorageItem(entityId: item.entityId, timestamp: item.timestamp, isDeviceOn: true)
+            let newItem = EntityStorageItem(key: item.key, timestamp: item.timestamp, isDeviceOn: true)
             storageItems.append(newItem)
              entityStreamContinuation.yield(newItem)
         case .turnOff:
             guard let item = try? item.get(with: log) else { break }
-            let newItem = EntityStorageItem(entityId: item.entityId, timestamp: item.timestamp, isDeviceOn: false)
+            let newItem = EntityStorageItem(key: item.key, timestamp: item.timestamp, isDeviceOn: false)
             storageItems.append(newItem)
         case .setBrightness:
             break
@@ -63,16 +63,16 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
             break
         case .lockDoor:
             guard let item = try? item.get(with: log) else { break }
-            let newItem = EntityStorageItem(entityId: item.entityId, timestamp: item.timestamp, isDoorLocked: true)
+            let newItem = EntityStorageItem(key: item.key, timestamp: item.timestamp, isDoorLocked: true)
             storageItems.append(newItem)
         case .addEntityToScene:
             break
         case .setHeating(let id, let active):
-            storageItems.append(EntityStorageItem(entityId: id, isHeaterActive: active))
+            storageItems.append(EntityStorageItem(key: id, isHeaterActive: active))
         case .setValve:
             break
         case .setTargetTemperature(let id, let celsius):
-            storageItems.append(EntityStorageItem(entityId: id, targetTemperatureInC: celsius))
+            storageItems.append(EntityStorageItem(key: id, targetTemperatureInC: celsius))
         }
 
         let actionString: String
@@ -102,10 +102,6 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
         traceMap["action.\(actionString)", default: 0] += 1
     }
 
-    func setUsedEntityIds(_ entityIds: Set<HAModels.EntityId>) async {
-        traceMap["setUsedEntityIds.count:\(entityIds.count)", default: 0] += 1
-    }
-
     /// How often `perform` ran an action, by the action's name, e.g. `"setBrightness"`.
     func actionCount(_ actionName: String) -> Int {
         traceMap["action.\(actionName)", default: 0]
@@ -120,8 +116,8 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     func trigger(scene sceneName: String) async {
     }
 
-    func getCurrentEntity(with entityId: EntityId) async throws -> EntityStorageItem {
-        guard let item = storageItems.last(where: { $0.entityId == entityId }) else {
+    func getCurrentEntity(with key: PropertyKey) async throws -> EntityStorageItem {
+        guard let item = storageItems.last(where: { $0.key == key }) else {
             throw OptionalError.notFound
         }
         return item
@@ -130,29 +126,85 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     /// The writes the server made to radiators: seeded by a test, and every action `perform` ran in a heating context.
     var heatingWrites: [ActionLogItem] = []
 
-    func lastHeatingWrite(of radiator: EntityId) async -> ActionLogItem? {
-        heatingWrites.last { $0.placeId == radiator.placeId && $0.entityId.name == radiator.name }
+    func lastHeatingWrite(of radiator: FunctionID) async -> ActionLogItem? {
+        heatingWrites.last { $0.function == radiator }
     }
 
     /// The mock never fails a command, so nothing waits to be sent again.
-    func queuedRetry(of entityId: EntityId) async -> HomeManagableAction? { nil }
+    func queuedRetry(of key: PropertyKey) async -> HomeManagableAction? { nil }
 
-    /// The fireplace as a test seeds and reads it: the states of `Fireplace.stateId`, oldest first.
+    /// The fireplace of the room `fireplaceRoom` as a test seeds and reads it: its states, oldest first.
+    var fireplaceRoom = testFireplaceRoom
     var fireplaceSwitches: [FireplaceSwitch] {
         get {
-            storageItems.filter { $0.entityId == Fireplace.stateId }.compactMap { item in item.isDeviceOn.map { FireplaceSwitch(timestamp: item.timestamp, isOn: $0) } }
+            let key = fireplaceRoom.stateQuery.testKey
+            return storageItems.filter { $0.key == key }.compactMap { item in item.isFireplaceOn.map { FireplaceSwitch(timestamp: item.timestamp, isOn: $0) } }
         }
         set {
-            storageItems.removeAll { $0.entityId == Fireplace.stateId }
-            storageItems += newValue.map { EntityStorageItem(entityId: Fireplace.stateId, timestamp: $0.timestamp, isDeviceOn: $0.isOn) }
+            let key = fireplaceRoom.stateQuery.testKey
+            storageItems.removeAll { $0.key == key }
+            storageItems += newValue.map { EntityStorageItem(key: key, timestamp: $0.timestamp, isFireplaceOn: $0.isOn) }
         }
     }
 
-    func knownEntityIds() async throws -> Set<EntityId> { Set(storageItems.map(\.entityId)) }
+    /// The directory of the test: the properties its devices have, by where they stand. A test registers a device or an
+    /// automation (`register(_:)`); once a test registers anything, whatever is not registered does not exist for a query; a test that
+    /// registers nothing gets the property each query names.
+    var directory: [FunctionEntry] = []
+    private var registered: [Any] = []
 
-    func listThermostats() async throws -> [Thermostat] { [] }
+    /// Puts every query of the given devices or automations into the directory, as one property each.
+    func register(_ values: Any...) {
+        registered += values
+        for value in values {
+            for query in FunctionQuery.all(in: value) where query.kind.serverOwnedLevel == nil && !directory.contains(where: { $0.key == query.testKey }) {
+                directory.append(FunctionEntry(key: query.testKey, place: query.testPlace))
+            }
+        }
+    }
 
-    func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] { [] }
+    func resolve(_ query: FunctionQuery) async -> [PropertyKey] {
+        if query.kind.serverOwnedLevel != nil { return [query.testKey] }
+        // a test that registered nothing has the properties its queries name, one each, where they say they are
+        if directory.isEmpty { return [query.testKey] }
+        return directory.filter { query.matches(place: $0.place, type: $0.type) }.map(\.key)
+    }
+
+    func place(of key: PropertyKey) async -> Place? {
+        if case .function = key.owner, !directory.isEmpty { return directory.first { $0.key == key }?.place }
+        return key.testPlace
+    }
+
+    func homeID(named name: HomeName) async -> HomeID? { TestIDs.shared.homeID(name) }
+
+    func roomID(home: HomeName, room: RoomName) async -> RoomID? { TestIDs.shared.roomID(home: home, room: room) }
+
+    /// The kinds a query automation asked for, in order, and the items reported with an origin.
+    private(set) var queriedKinds: [[CharacteristicsType]] = []
+    private(set) var fed: [(item: EntityStorageItem, origin: Origin)] = []
+    /// What `query(_:origin:)` answers.
+    var queryAnswer: [EntityStorageItem] = []
+
+    func query(_ kinds: [CharacteristicsType], origin: Origin) async throws -> Int {
+        queriedKinds.append(kinds)
+        for item in queryAnswer where kinds.contains(item.key.type) { await feed(item, origin: origin) }
+        return queryAnswer.count
+    }
+
+    func feed(_ item: EntityStorageItem, origin: Origin) async {
+        fed.append((item, origin))
+    }
+
+    /// The thermostats a query of valves finds, and what reading each gives.
+    var thermostats: [Thermostat] = []
+    var thermostatItems: [Thermostat: [EntityStorageItem]] = [:]
+
+    func listThermostats() async throws -> [Thermostat] { thermostats }
+
+    func readThermostat(_ thermostat: Thermostat) async throws -> [EntityStorageItem] {
+        guard let items = thermostatItems[thermostat] else { throw OptionalError.notFound }
+        return items
+    }
 
     func getAllEntitiesLive() async throws -> [EntityStorageItem] {
         return storageItems
@@ -161,7 +213,7 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     @discardableResult
     func addEntityHistory(_ item: EntityStorageItem) async -> Bool {
         let didChange: Bool
-        if var knownItem = storageItems.last(where: { $0.entityId == item.entityId }) {
+        if var knownItem = storageItems.last(where: { $0.key == item.key }) {
             knownItem.timestamp = item.timestamp
             didChange = knownItem != item
         } else {
@@ -172,7 +224,7 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
         return didChange
     }
 
-    func getLocation() async -> Location {
+    func getLocation(of home: HomeName) async -> Location? {
         return Location(latitude: 0, longitude: 0)
     }
 
@@ -207,14 +259,14 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     func lastReports() async -> [String: Date] { [:] }
 
     /// Server-owned states reported by an automation under test, with the origin they were reported with.
-    func reportState(_ entityId: EntityId, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
+    func reportState(_ key: PropertyKey, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
         // like `HomeManager`: a superseded (cancelled) run cannot report
         try Task.checkCancellation()
-        guard entityId.isServerOwned else { throw ReportError.notServerOwned(entityId) }
-        guard let item = EntityStorageItem(entityId: entityId, value: value, origin: origin) else {
-            throw ReportError.valueDoesNotFit(entityId)
+        guard key.isServerOwned else { throw ReportError.notServerOwned(key) }
+        guard let item = EntityStorageItem(key: key, value: value, origin: origin) else {
+            throw ReportError.valueDoesNotFit(key)
         }
-        let current = storageItems.last { $0.entityId == entityId }
+        let current = storageItems.last { $0.key == key }
         guard ifCurrent(current) else { return nil }
         // like `HomeManager`: a value-identical replay changes nothing
         guard current?.value != item.value else { return current.flatMap { StateChange(item: $0, changed: false) } }
@@ -223,26 +275,46 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     }
 
     func states(of type: CharacteristicsType) async -> [EntityStorageItem] {
-        var latest: [EntityId: EntityStorageItem] = [:]
-        for item in storageItems { latest[item.entityId] = item }
-        return latest.values.filter { $0.entityId.characteristicType == type }
+        var latest: [PropertyKey: EntityStorageItem] = [:]
+        for item in storageItems { latest[item.key] = item }
+        return latest.values.filter { $0.key.type == type }
     }
 
     /// When each entity last reported, for a test that places a report in the past.
-    var lastReports: [EntityId: Date] = [:]
+    var lastReports: [PropertyKey: Date] = [:]
 
-    func lastReport(of entityId: EntityId) async -> Date? { lastReports[entityId] }
+    func lastReport(of key: PropertyKey) async -> Date? { lastReports[key] }
+
+    func getCurrentEntities(with keys: [PropertyKey]) async -> [EntityStorageItem] {
+        keys.compactMap { key in storageItems.last { $0.key == key } }
+    }
+
+    func lastReport(ofAny keys: [PropertyKey]) async -> Date? { keys.compactMap { lastReports[$0] }.max() }
+
+    func getEntityHistory(with keys: [PropertyKey], since: Date) async -> [EntityStorageItem] {
+        storageItems.filter { keys.contains($0.key) && $0.timestamp >= since }.sorted { $0.timestamp > $1.timestamp }
+    }
+
+    func getFullEntityHistory(with keys: [PropertyKey], limit: Int) async -> [EntityStorageItem] {
+        Array(storageItems.filter { keys.contains($0.key) }.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
+    }
+
+    func lastHeatingWrite(ofAny functions: [FunctionID]) async -> ActionLogItem? {
+        heatingWrites.last { write in write.function.map(functions.contains) ?? false }
+    }
+
+    func queuedRetry(ofAny keys: [PropertyKey]) async -> HomeManagableAction? { nil }
 
     func lastNotificationDate(id: String) async -> Date? {
         notificationDates[id]
     }
 
-    func getEntityHistory(with entityId: EntityId, since: Date) async -> [EntityStorageItem] {
-        storageItems.filter { $0.entityId == entityId && $0.timestamp >= since }.sorted { $0.timestamp > $1.timestamp }
+    func getEntityHistory(with key: PropertyKey, since: Date) async -> [EntityStorageItem] {
+        storageItems.filter { $0.key == key && $0.timestamp >= since }.sorted { $0.timestamp > $1.timestamp }
     }
 
-    func getFullEntityHistory(with entityId: EntityId, limit: Int) async -> [EntityStorageItem] {
-        Array(storageItems.filter { $0.entityId == entityId }.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
+    func getFullEntityHistory(with key: PropertyKey, limit: Int) async -> [EntityStorageItem] {
+        Array(storageItems.filter { $0.key == key }.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
     }
 
     func performStorageUpkeep(_ step: StorageUpkeepStep, now: Date) async throws {
@@ -259,3 +331,6 @@ struct FireplaceSwitch: Equatable {
     let timestamp: Date
     let isOn: Bool
 }
+
+/// The fireplace room of the tests.
+let testFireplaceRoom = FireplaceRoom(home: testHome, room: "Cellar")

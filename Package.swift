@@ -11,7 +11,7 @@ let package = Package(
         // Products define the executables and libraries a package produces, making them visible to other packages.
         .library(
             name: "HomeAutomationKit",
-            targets: ["Adapter", "HAModels", "HAImplementations", "HAApplicationLayer", "Shared", "StarActorSystem"]
+            targets: ["Adapter", "HAHomeKitModels", "HAModels", "HAImplementations", "HAApplicationLayer", "Shared", "StarActorSystem"]
         ),
         .library(
             name: "ControllerKit",
@@ -52,6 +52,7 @@ let package = Package(
             name: "Server",
             dependencies: [
                 "Adapter",
+                "HAHomeKitModels",
                 "HAModels",
                 "HAApplicationLayer",
                 "HAImplementations",
@@ -88,6 +89,7 @@ let package = Package(
         .target(
             name: "Adapter",
             dependencies: [
+                "HAHomeKitModels",
                 "HAModels",
                 "Shared",
                 "StarActorSystem",
@@ -98,6 +100,14 @@ let package = Package(
             name: "HAModels",
             dependencies: [
                 "Shared"
+            ]
+        ),
+        // The format between adapter and server (raw reports, inventory, read requests) and the table of HomeKit
+        // types. Imported by Adapter and Server only, never by the Controller.
+        .target(
+            name: "HAHomeKitModels",
+            dependencies: [
+                "HAModels"
             ]
         ),
         .target(
@@ -152,9 +162,17 @@ let package = Package(
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
                 "Adapter",
+                "HAHomeKitModels",
                 "HAModels",
                 "HAImplementations",
                 "HAApplicationLayer"
+            ]
+        ),
+        .testTarget(
+            name: "HAHomeKitModelsTests",
+            dependencies: [
+                "HAHomeKitModels",
+                "HAModels"
             ]
         ),
         .testTarget(
@@ -171,6 +189,7 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "XCTVapor", package: "vapor"),
                 "Server",
+                "HAHomeKitModels",
                 "HAModels"
             ],
             path: "Tests/ServerTests"
@@ -179,6 +198,7 @@ let package = Package(
             name: "StarActorSystemTests",
             dependencies: [
                 "StarActorSystem",
+                "HAHomeKitModels",
                 // needed for the golden thunk-ID test of the receiver actors in module Adapter
                 "Adapter",
                 .product(name: "Logging", package: "swift-log")

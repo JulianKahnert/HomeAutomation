@@ -15,6 +15,7 @@ import SwiftUI
 @Reducer
 enum AutomationsPath {
     case details(AutomationDetails)
+    case device(DeviceDetailFeature)
     case entity(EntityHistoryDetailFeature)
     case run(RunDetailFeature)
 }
@@ -159,6 +160,20 @@ struct AutomationsFeature: Sendable {
                 state.path.pop(from: id)
                 return .none
 
+            case let .path(.element(_, .details(.delegate(.openDevice(property))))):
+                guard let deviceId = property.deviceId else { return .none }
+                state.path.append(.device(DeviceDetailFeature.State(
+                    deviceId: deviceId,
+                    title: property.deviceName,
+                    focus: .init(functionId: property.functionId, valueKind: property.valueKind)
+                )))
+                return .none
+
+            case let .path(.element(_, .details(.delegate(.openProperty(property))))):
+                guard let type = CharacteristicsType(rawValue: property.valueKind) else { return .none }
+                state.path.append(.entity(EntityHistoryDetailFeature.State(functionId: property.functionId, valueKind: type, title: property.displayName)))
+                return .none
+
             case .path:
                 return .none
             }
@@ -230,12 +245,14 @@ struct AutomationsView: View {
             case let .details(detailsStore):
                 AutomationDetailView(store: detailsStore)
                     .navigationTitle(detailsStore.automation.name)
+            case let .device(deviceStore):
+                DeviceDetailView(store: deviceStore)
             case let .entity(entityStore):
                 EntityHistoryDetailView(store: entityStore)
-                    .navigationTitle(entityStore.entity.displayName)
+                    .navigationTitle(entityStore.title)
             case let .run(runStore):
-                RunDetailView(store: runStore) {
-                    AutomationsPath.State.entity(EntityHistoryDetailFeature.State(entity: EntityInfo(entityId: $0)))
+                RunDetailView(store: runStore) { key, title in
+                    AutomationsPath.State.entity(EntityHistoryDetailFeature.State(entity: EntityInfo(key: key, title: title)))
                 }
             }
         }

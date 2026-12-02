@@ -97,9 +97,11 @@ struct JournalDbRepository: JournalStore {
         return try await query.all().map { try $0.toCommand() }
     }
 
-    func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] {
+    func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] {
+        guard !functions.isEmpty else { return [] }
         var query = entries(.command)
-            .filter(\.$entityPlaceId == placeId)
+            .filter(\.$entityLevel == PropertyOwner.Level.function.rawValue)
+            .filter(\.$entityOwnerId ~~ functions.map(\.raw))
             .filter(\.$reason != nil)
             .filter(\.$commandValue != nil)
             .filter(\.$status == ActionLogItem.Status.executed.rawValue)
@@ -117,16 +119,16 @@ struct JournalDbRepository: JournalStore {
             .filter(\.$reason != nil)
             .filter(\.$commandValue != nil)
             .filter(\.$status == ActionLogItem.Status.executed.rawValue)
-            .field(\.$entityPlaceId)
-            .field(\.$entityName)
+            .filter(\.$entityLevel == PropertyOwner.Level.function.rawValue)
+            .field(\.$entityOwnerId)
             .unique()
             .all()
         var commands: [ActionLogItem] = []
         for radiator in radiators {
-            guard let placeId = radiator.entityPlaceId, let name = radiator.entityName else { continue }
+            guard let ownerId = radiator.entityOwnerId else { continue }
             let last = try await entries(.command)
-                .filter(\.$entityPlaceId == placeId)
-                .filter(\.$entityName == name)
+                .filter(\.$entityLevel == PropertyOwner.Level.function.rawValue)
+                .filter(\.$entityOwnerId == ownerId)
                 .filter(\.$reason != nil)
                 .filter(\.$commandValue != nil)
                 .filter(\.$status == ActionLogItem.Status.executed.rawValue)

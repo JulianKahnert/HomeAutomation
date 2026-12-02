@@ -9,8 +9,8 @@ import HAModels
 import Testing
 
 struct JournalTests {
-    private let radiator = EntityId(placeId: "Kitchen", name: "Radiator", characteristicsName: nil, characteristic: .targetTemperature)
-    private let switchId = EntityId(placeId: "room", name: "light", characteristicsName: nil, characteristic: .switcher)
+    private let radiator = testKey(placeId: "Kitchen", name: "Radiator", characteristicsName: nil, characteristic: .targetTemperature)
+    private let switchId = testKey(placeId: "room", name: "light", characteristicsName: nil, characteristic: .switcher)
 
     private func makeHomeManager(journal: Journal, adapter: (any EntityAdapterable)? = nil) async -> HomeManager {
         await HomeManager(getAdapter: { adapter },
@@ -90,7 +90,7 @@ struct JournalTests {
         let journal = Journal(store: store)
         let now = Date(timeIntervalSince1970: 1_000_000)
         let old = now.addingTimeInterval(-40 * 86_400)
-        let trigger = AutomationTrigger(kind: .sunset, entityId: nil, summary: "Sunset")
+        let trigger = AutomationTrigger(kind: .sunset, key: nil, summary: "Sunset")
         try await store.add(AutomationRun(automationName: "old", startedAt: old, trigger: trigger, outcome: .completed))
         try await store.add(AutomationRun(automationName: "new", startedAt: now, trigger: trigger, outcome: .completed))
         try await store.addCommand(ActionLogItem(timestamp: old, action: .turnOn(switchId)))
@@ -141,7 +141,7 @@ private actor StallingStore: JournalStore {
     func addCommand(_ command: ActionLogItem) async throws { try await stall() }
     func setCommandStatus(_ id: UUID, to status: ActionLogItem.Status) async throws { try await stall() }
     func commands(limit: Int?, runId: UUID?) async throws -> [ActionLogItem] { [] }
-    func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] { [] }
+    func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] { [] }
     func lastHeatingWrites() async throws -> [ActionLogItem] { [] }
     func addPush(_ push: JournalPush) async throws { try await stall() }
     func pushes(runId: UUID?) async throws -> [JournalPush] { [] }
@@ -161,7 +161,7 @@ private actor FlakyStore: JournalStore {
     func addCommand(_ command: ActionLogItem) async throws { throw StoreError() }
     func setCommandStatus(_ id: UUID, to status: ActionLogItem.Status) async throws { throw StoreError() }
     func commands(limit: Int?, runId: UUID?) async throws -> [ActionLogItem] { throw StoreError() }
-    func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] { throw StoreError() }
+    func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] { throw StoreError() }
     func lastHeatingWrites() async throws -> [ActionLogItem] { throw StoreError() }
     func addPush(_ push: JournalPush) async throws { pushes.append(push) }
     func pushes(runId: UUID?) async throws -> [JournalPush] { pushes }

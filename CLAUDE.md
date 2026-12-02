@@ -81,8 +81,9 @@ docker exec -it homeautomation-config-template-db-1 mysql -u vapor_username -pva
 # Useful commands
 SHOW TABLES;
 DESCRIBE entityChanges;
-SELECT e.placeId, e.serviceName, e.characteristicType, c.timestamp, c.number, c.text, c.origin
+SELECT HEX(e.ownerId) AS owner, e.characteristicType, c.timestamp, c.number, c.text, c.origin
 FROM entityChanges c JOIN entities e ON e.id = c.entityId ORDER BY c.timestamp DESC LIMIT 10;
+-- a property hangs on a function, a room or a home: e.functionId, e.roomId or e.homeId says which; names come from the directory (deviceFunctions, rooms, homes)
 ```
 
 View application and database logs:
@@ -158,6 +159,7 @@ AUTH_TOKEN=your-secure-token-here
 - `Adapter` — HomeKit bridge, distributed actors for Server communication
 - `Controller` — TCA features, views, Live Activities for FlowKit Controller
 - `ServerClient` — Generated OpenAPI client for Controller → Server communication
+- `HAHomeKitModels` — HomeKit vocabulary shared by adapter and server: the raw messages (`RawReport`, `RawWrite`, `HomeKitInventory`) and the generated table of HomeKit type names; only the server's AdapterBridge interprets them
 - `HAModels` — Shared domain models (entities, automations, storage items)
 - `HAApplicationLayer` — HomeManager, AutomationService
 - `HAImplementations` — Concrete automations (14 types), Tibber integration
@@ -184,8 +186,10 @@ AUTH_TOKEN=your-secure-token-here
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ EntityStorageItem (Domain Model)                            │
-│ - EntityId, timestamp, origin and one generic value         │
-│   (value kind + Bool, number or text)                       │
+│ - PropertyKey (level + id + type), timestamp, origin and    │
+│   one generic value (value kind + Bool, number or text)     │
+│ - A report on the event loop is a Reading: the item plus the│
+│   Place of its device at that moment (query.matches)        │
 │ - Typed accessors (Measurement, RGB, Deadline) derive from  │
 │   the value                                                 │
 │ - Used in: Adapter, HomeManager, Automations                │
@@ -203,8 +207,8 @@ AUTH_TOKEN=your-secure-token-here
                       ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ EntityDbItem + EntityChangeDbItem (Database/ORM Models)     │
-│ - `entities`: one row per entity; `entityChanges`: one row  │
-│   per change, a number or a text                            │
+│ - `entities`: one row per property (function, room or home  │
+│   plus type); `entityChanges`: one row per change           │
 │ - Used in: EntityStorageDbRepository                        │
 │ File: Sources/Server/Models/EntityDbItem.swift              │
 └─────────────────────┬───────────────────────────────────────┘
@@ -212,7 +216,7 @@ AUTH_TOKEN=your-secure-token-here
                       ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ EntityHistoryItem (API/Transport Model)                     │
-│ - Lightweight, no EntityId: value kind and one value        │
+│ - Lightweight, no key: value kind and one value             │
 │ - Used in: OpenAPI responses, iOS UI                        │
 │ File: Sources/HAModels/EntityHistoryItem.swift              │
 └─────────────────────────────────────────────────────────────┘

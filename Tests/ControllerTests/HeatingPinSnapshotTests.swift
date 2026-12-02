@@ -23,6 +23,8 @@ import Testing
 @MainActor
 @Suite("Heating pin snapshots", .serialized)
 struct HeatingPinSnapshotTests {
+    init() { SnapshotLanguage.pinEnglish() }
+
     enum Device: String, CaseIterable {
         case iPhone, mac
         var layout: HeatingLayout { self == .iPhone ? .compact : .regular }
@@ -32,7 +34,7 @@ struct HeatingPinSnapshotTests {
     /// The selection is picked from the pins as `device` stacks them before the chart measured itself.
     private func state(_ range: HeatingRange, room: String, select: Select, on device: Device = .iPhone) -> HeatingFeature.State {
         var state = HeatingPreviewData.state(room, range: range)
-        let detail = state.detail!
+        let detail = state.detail.unwrapped
         let slots = HeatingSollIstChart.slots(events: detail.events, samples: detail.samples, range: range, plotWidth: device.layout.plotWidthEstimate)
         switch select {
         case .none: break
@@ -50,7 +52,7 @@ struct HeatingPinSnapshotTests {
             .background(Color(white: scheme == .dark ? 0.08 : 0.96))
             .environment(\.colorScheme, scheme)
             .environment(\.locale, Locale(identifier: "en_US"))
-            .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+            .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
     }
 
     private func record<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, name: String, test: String) {
@@ -102,7 +104,7 @@ struct HeatingPinSnapshotTests {
                 .background(Color(white: scheme == .dark ? 0.16 : 1))
                 .environment(\.colorScheme, scheme)
                 .environment(\.locale, Locale(identifier: "en_US"))
-                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin")!)
+                .environment(\.timeZone, TimeZone(identifier: "Europe/Berlin").unwrapped)
             record(view, size: CGSize(width: 260, height: 260), scheme: scheme, name: "mac", test: "pins-popover")
         }
     }

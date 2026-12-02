@@ -41,14 +41,12 @@ final class JournalDbItem: Model, @unchecked Sendable {
     @Field(key: "detail")
     var detail: String
 
-    @OptionalField(key: "entityPlaceId")
-    var entityPlaceId: String?
+    /// The level the property of the row hangs on (`function`, `room` or `home`) and the id of that level.
+    @OptionalField(key: "entityLevel")
+    var entityLevel: String?
 
-    @OptionalField(key: "entityName")
-    var entityName: String?
-
-    @OptionalField(key: "entityCharacteristicsName")
-    var entityCharacteristicsName: String?
+    @OptionalField(key: "entityOwnerId")
+    var entityOwnerId: UUID?
 
     @OptionalField(key: "entityCharacteristicType")
     var entityCharacteristicType: String?
@@ -90,7 +88,7 @@ final class JournalDbItem: Model, @unchecked Sendable {
         runId = run.id
         title = run.automationName.fitted(toScalars: Self.titleLimit)
         detail = run.trigger.summary.fitted(toScalars: Self.detailLimit)
-        setEntity(run.trigger.entityId)
+        setEntity(run.trigger.key)
         triggerKind = run.trigger.kind.rawValue
         outcome = run.outcome.rawValue
         endedAt = run.endedAt
@@ -104,7 +102,7 @@ final class JournalDbItem: Model, @unchecked Sendable {
         runId = command.runId
         title = command.actionName.fitted(toScalars: Self.titleLimit)
         detail = command.detailDescription.fitted(toScalars: Self.detailLimit)
-        setEntity(command.entityId)
+        setEntity(command.key)
         status = command.status.rawValue
         reason = command.reason?.rawValue
         commandValue = command.value
@@ -120,17 +118,16 @@ final class JournalDbItem: Model, @unchecked Sendable {
         pushId = push.pushId
     }
 
-    private func setEntity(_ entityId: EntityId?) {
-        entityPlaceId = entityId?.placeId
-        entityName = entityId?.name
-        entityCharacteristicsName = entityId?.characteristicsName
-        entityCharacteristicType = entityId?.characteristicType.rawValue
+    private func setEntity(_ key: PropertyKey?) {
+        entityLevel = key?.owner.level.rawValue
+        entityOwnerId = key?.owner.rawID
+        entityCharacteristicType = key?.type.rawValue
     }
 
-    private var entityId: EntityId? {
-        guard let entityPlaceId, let entityName,
-              let characteristic = entityCharacteristicType.flatMap(CharacteristicsType.init(rawValue:)) else { return nil }
-        return EntityId(placeId: entityPlaceId, name: entityName, characteristicsName: entityCharacteristicsName, characteristic: characteristic)
+    private var key: PropertyKey? {
+        guard let entityLevel, let level = PropertyOwner.Level(rawValue: entityLevel), let entityOwnerId,
+              let type = entityCharacteristicType.flatMap(CharacteristicsType.init(rawValue:)) else { return nil }
+        return PropertyKey(owner: PropertyOwner(level: level, id: entityOwnerId), type: type)
     }
 
     private func corrupt() -> DecodingError {
@@ -146,17 +143,17 @@ final class JournalDbItem: Model, @unchecked Sendable {
                              automationName: title,
                              startedAt: timestamp,
                              endedAt: endedAt,
-                             trigger: AutomationTrigger(kind: kind, entityId: entityId, summary: detail),
+                             trigger: AutomationTrigger(kind: kind, key: key, summary: detail),
                              outcome: outcome,
                              errorDescription: errorDescription)
     }
 
     func toCommand() throws -> ActionLogItem {
-        guard let id, kind == JournalKind.command.rawValue, let entityId,
+        guard let id, kind == JournalKind.command.rawValue, let key,
               let status = status.flatMap(ActionLogItem.Status.init(rawValue:)) else { throw corrupt() }
         return ActionLogItem(id: id,
                              timestamp: timestamp,
-                             entityId: entityId,
+                             key: key,
                              actionName: title,
                              detailDescription: detail,
                              status: status,

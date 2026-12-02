@@ -33,8 +33,8 @@ enum HeatingChartData {
         var result: [[Point]] = []
         var current: [Point] = []
         for sample in samples {
-            if let v = value(sample) {
-                current.append(Point(date: sample.date, value: v))
+            if let sampleValue = value(sample) {
+                current.append(Point(date: sample.date, value: sampleValue))
             } else if !current.isEmpty {
                 result.append(current)
                 current = []

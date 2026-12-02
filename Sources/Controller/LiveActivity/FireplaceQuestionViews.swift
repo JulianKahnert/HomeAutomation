@@ -35,7 +35,7 @@ public struct FireplaceQuestionLiveActivityView: View {
                 }
                 Spacer(minLength: 0)
             }
-            FireplaceQuestionButtons()
+            FireplaceQuestionButtons(roomId: contentState.roomId)
         }
         .padding(14)
     }
@@ -43,17 +43,21 @@ public struct FireplaceQuestionLiveActivityView: View {
 
 /// "Nein" and "Ja", each answers through ``AnswerFireplaceQuestionIntent`` without opening the app.
 public struct FireplaceQuestionButtons: View {
-    public init() {}
+    let roomId: String
+
+    public init(roomId: String) {
+        self.roomId = roomId
+    }
 
     public var body: some View {
         HStack(spacing: 8) {
-            Button(intent: AnswerFireplaceQuestionIntent(stillOn: false)) {
+            Button(intent: AnswerFireplaceQuestionIntent(roomId: roomId, stillOn: false)) {
                 Text("No, it's off", bundle: .module)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
 
-            Button(intent: AnswerFireplaceQuestionIntent(stillOn: true)) {
+            Button(intent: AnswerFireplaceQuestionIntent(roomId: roomId, stillOn: true)) {
                 Text("Yes, still on", bundle: .module)
                     .frame(maxWidth: .infinity)
             }
@@ -102,7 +106,8 @@ public struct FireplaceQuestionCountdown: View {
 }
 
 #Preview("Kamin-Frage") {
-    FireplaceQuestionLiveActivityView(contentState: FireplaceContentState(since: .now.addingTimeInterval(-7_200),
+    FireplaceQuestionLiveActivityView(contentState: FireplaceContentState(roomId: "",
+                                                                          since: .now.addingTimeInterval(-7_200),
                                                                           endsAt: .now.addingTimeInterval(1_800)))
 }
 #endif

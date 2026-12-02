@@ -20,6 +20,8 @@ import Testing
 @MainActor
 @Suite("Heating heatmap snapshots", .serialized)
 struct HeatingHeatmapSnapshotTests {
+    init() { SnapshotLanguage.pinEnglish() }
+
     private let devices: [(name: String, width: CGFloat)] = [("iPhone", 402), ("mac", 420)]
 
     private func render(selection: HeatingHeatmapView.Selection?, test: String) {
@@ -27,7 +29,7 @@ struct HeatingHeatmapSnapshotTests {
         for device in devices {
             for scheme in [ColorScheme.light, .dark] {
                 let size = CGSize(width: device.width, height: 240)
-                let view = HeatingHeatmapView(rooms: state.rooms, cells: state.heatmap, selectedPlaceId: "Bad OG", selection: selection)
+                let view = HeatingHeatmapView(rooms: state.rooms, cells: state.heatmap, selectedRoomID: HeatingPreviewData.roomID(named: "Bad OG"), selection: selection)
                     .padding(16)
                     .frame(width: size.width, height: size.height, alignment: .top)
                     .background(Color(white: scheme == .dark ? 0.08 : 0.96))
@@ -47,8 +49,8 @@ struct HeatingHeatmapSnapshotTests {
 
     @Test("a selected cell shows its value")
     func selected() {
-        let day = HeatingPreviewData.state("Bad OG").heatmap.map(\.day).max()!
-        render(selection: .init(placeId: "Bad OG", day: day, segment: 3), test: "heatmap-selected")
+        let day = HeatingPreviewData.state("Bad OG").heatmap.map(\.day).max().unwrapped
+        render(selection: .init(roomID: HeatingPreviewData.roomID(named: "Bad OG"), day: day, segment: 3), test: "heatmap-selected")
     }
 }
 #endif

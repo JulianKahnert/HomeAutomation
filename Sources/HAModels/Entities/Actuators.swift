@@ -8,7 +8,7 @@
 import Foundation
 
 public final class HeatSwitch: HeatSwitchDevice, @unchecked Sendable {
-    public convenience init(query: EntityId.Query) {
-        self.init(heatSwitchId: EntityId(query: query, characteristic: .heating))
+    public convenience init(query: DeviceQuery) {
+        self.init(heatSwitchQuery: FunctionQuery(query, kind: .heating))
     }
 }

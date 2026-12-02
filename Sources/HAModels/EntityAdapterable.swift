@@ -13,9 +13,9 @@ public protocol EntityAdapterable: DistributedActor {
     distributed func perform(_ action: HomeManagableAction) async throws
     distributed func trigger(scene sceneName: String) async throws
 
-    /// The entities HomeKit knows, from its object graph without reading a value, so a sleeping battery device is
-    /// still listed and the call answers fast in a large home.
-    distributed func knownEntityIds() async throws -> Set<EntityId>
+    /// Reads every readable property of these kinds and answers the items; a property that does not answer is left out.
+    /// A query automation asks for values HomeKit does not report by itself (battery, temperature, humidity).
+    distributed func read(kinds: [CharacteristicsType]) async throws -> [EntityStorageItem]
 
     /// The thermostats whose valve position and offset can be read.
     distributed func listThermostats() async throws -> [Thermostat]

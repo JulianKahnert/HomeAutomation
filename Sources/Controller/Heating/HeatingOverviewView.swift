@@ -13,29 +13,31 @@ import SwiftUI
 struct HeatingOverviewView: View {
     @Environment(\.locale) private var locale
     let rooms: [HeatingOverviewRoom]
-    let selectedPlaceId: String?
+    let selectedRoomID: RoomID?
     /// The fireplace burns: the rooms that follow it show the flame and a soft orange area.
     let fireplaceOn: Bool
     /// The room the info bubble shows; driven by the chart's selection (drag or hover), preset in previews.
-    @State var hoveredPlaceId: String?
-    let onSelect: (String?) -> Void
+    @State var hoveredChartRoom: String?
+    let onSelect: (RoomID?) -> Void
 
     @Environment(\.colorScheme) private var scheme
     /// The chart's width, so each room's label stays inside its own column.
     @State private var chartWidth: CGFloat = 0
 
-    init(rooms: [HeatingOverviewRoom], selectedPlaceId: String?, fireplaceOn: Bool = false,
-         hoveredPlaceId: String? = nil,
-         onSelect: @escaping (String?) -> Void) {
+    init(rooms: [HeatingOverviewRoom],
+         selectedRoomID: RoomID?,
+         fireplaceOn: Bool = false,
+         hoveredRoomID: RoomID? = nil,
+         onSelect: @escaping (RoomID?) -> Void) {
         self.fireplaceOn = fireplaceOn
         self.rooms = rooms
-        self.selectedPlaceId = selectedPlaceId
-        self._hoveredPlaceId = State(initialValue: hoveredPlaceId)
+        self.selectedRoomID = selectedRoomID
+        self._hoveredChartRoom = State(initialValue: hoveredRoomID?.raw.uuidString)
         self.onSelect = onSelect
     }
 
     private let limit = HeatingPalette.barScale
-    private var hovered: HeatingOverviewRoom? { rooms.first { $0.placeId == hoveredPlaceId } }
+    private var hovered: HeatingOverviewRoom? { rooms.first { $0.chartRoom == hoveredChartRoom } }
 
     var body: some View {
         HeatingSection {
@@ -52,7 +54,7 @@ struct HeatingOverviewView: View {
             // The fireplace burns: a soft warm column behind the bars of the rooms that follow it.
             if fireplaceOn {
                 ForEach(rooms.filter(\.followsFireplace)) { room in
-                    RectangleMark(x: .value(ChartLabel.room, room.placeId), yStart: .value(ChartLabel.delta, -(limit + 0.5)), yEnd: .value(ChartLabel.delta, limit + 0.5), width: .ratio(0.9))
+                    RectangleMark(x: .value(ChartLabel.room, room.chartRoom), yStart: .value(ChartLabel.delta, -(limit + 0.5)), yEnd: .value(ChartLabel.delta, limit + 0.5), width: .ratio(0.9))
                         .foregroundStyle(Color.orange.opacity(0.14))
                         .clipShape(.rect(cornerRadius: 8))
                 }
@@ -65,25 +67,25 @@ struct HeatingOverviewView: View {
             ForEach(rooms) { room in
                 if let delta = room.delta {
                     let extent = HeatingChartData.barExtent(forDelta: delta)
-                    BarMark(x: .value(ChartLabel.room, room.placeId), yStart: .value(ChartLabel.delta, extent.lowerBound), yEnd: .value(ChartLabel.delta, extent.upperBound), width: .ratio(0.55))
+                    BarMark(x: .value(ChartLabel.room, room.chartRoom), yStart: .value(ChartLabel.delta, extent.lowerBound), yEnd: .value(ChartLabel.delta, extent.upperBound), width: .ratio(0.55))
                         .foregroundStyle(HeatingPalette.color(forDelta: delta, scheme: scheme))
                         .clipShape(.rect(cornerRadius: 6))
                 } else {
                     // Keeps the category on the axis; the hatched box is drawn in the overlay.
-                    BarMark(x: .value(ChartLabel.room, room.placeId), yStart: .value(ChartLabel.delta, -0.6), yEnd: .value(ChartLabel.delta, 0.6), width: .ratio(0.55))
+                    BarMark(x: .value(ChartLabel.room, room.chartRoom), yStart: .value(ChartLabel.delta, -0.6), yEnd: .value(ChartLabel.delta, 0.6), width: .ratio(0.55))
                         .foregroundStyle(Color.clear)
                 }
             }
         }
         // The fireplace columns come first in the chart; without a fixed domain they would move their rooms to the left.
-        .chartXScale(domain: rooms.map(\.placeId))
+        .chartXScale(domain: rooms.map(\.chartRoom))
         .chartYScale(domain: -(limit + 0.5)...(limit + 0.5))
         .chartYAxis(.hidden)
         .chartXAxis {
             AxisMarks { value in
                 AxisValueLabel {
-                    if let placeId = value.as(String.self), let axisRoom = rooms.first(where: { $0.placeId == placeId }) {
-                        let isSelected = placeId == selectedPlaceId
+                    if let chartRoom = value.as(String.self), let axisRoom = rooms.first(where: { $0.chartRoom == chartRoom }) {
+                        let isSelected = axisRoom.roomID == selectedRoomID
                         VStack(spacing: 2) {
                             // Selection as a soft tinted pill; the bars keep their full colour.
                             Text(axisRoom.shortName)
@@ -118,13 +120,13 @@ struct HeatingOverviewView: View {
                     Rectangle().fill(.clear).contentShape(Rectangle())
                         .onTapGesture { location in
                             guard let room = room(at: location.x, proxy: proxy, geo: geo) else { return }
-                            onSelect(selectedPlaceId == room.placeId ? nil : room.placeId)
+                            onSelect(selectedRoomID == room.roomID ? nil : room.roomID)
                         }
                 }
             }
         }
         // Drag (touch) or hover (pointer) shows the info bubble of the room under it.
-        .chartXSelection(value: $hoveredPlaceId)
+        .chartXSelection(value: $hoveredChartRoom)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chartWidth = $0 }
     }
 
@@ -135,13 +137,13 @@ struct HeatingOverviewView: View {
     }
 
     private func room(at x: CGFloat, proxy: ChartProxy, geo: GeometryProxy) -> HeatingOverviewRoom? {
-        guard let plot = proxy.plotFrame, let placeId: String = proxy.value(atX: x - geo[plot].minX) else { return nil }
-        return rooms.first { $0.placeId == placeId }
+        guard let plot = proxy.plotFrame, let chartRoom: String = proxy.value(atX: x - geo[plot].minX) else { return nil }
+        return rooms.first { $0.chartRoom == chartRoom }
     }
 
     @ViewBuilder
     private func bubble(proxy: ChartProxy, geo: GeometryProxy) -> some View {
-        if let room = hovered, let plot = proxy.plotFrame, let x = proxy.position(forX: room.placeId) {
+        if let room = hovered, let plot = proxy.plotFrame, let x = proxy.position(forX: room.chartRoom) {
             let frame = geo[plot]
             // A top-aligned box puts the bubble's top edge on the plot top; it floats over the bars.
             HeatingInfoBubble(room: room)
@@ -159,7 +161,7 @@ struct HeatingOverviewView: View {
             let width = frame.width / CGFloat(max(rooms.count, 1)) * 0.55
             let card = HeatingPalette.card
             ForEach(rooms) { room in
-                if let x = proxy.position(forX: room.placeId) {
+                if let x = proxy.position(forX: room.chartRoom) {
                     if let delta = room.delta {
                         if abs(delta) > limit, let tip = proxy.position(forY: delta < 0 ? -limit : limit) {
                             LinearGradient(colors: [card.opacity(0), card.opacity(0.75)],
@@ -169,7 +171,7 @@ struct HeatingOverviewView: View {
                                 .position(x: frame.minX + x, y: frame.minY + tip + (delta < 0 ? -9 : 9))
                         }
                     } else if let top = proxy.position(forY: 0.6), let bottom = proxy.position(forY: -0.6) {
-                        HeatingHatch(isSelected: room.placeId == selectedPlaceId)
+                        HeatingHatch(isSelected: room.roomID == selectedRoomID)
                             .clipShape(.rect(cornerRadius: 6))
                             .frame(width: width, height: bottom - top)
                             .position(x: frame.minX + x, y: frame.minY + (top + bottom) / 2)
@@ -229,7 +231,7 @@ struct HeatingInfoBubble: View {
 
 #Preview("Overview") {
     let rooms = HeatingFeature.sorted(HeatingPreviewData.overviewRooms)
-    HeatingOverviewView(rooms: rooms, selectedPlaceId: nil) { _ in }
+    HeatingOverviewView(rooms: rooms, selectedRoomID: nil) { _ in }
         .padding(16)
         .frame(width: 402)
 }

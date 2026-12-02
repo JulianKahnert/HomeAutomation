@@ -8,14 +8,14 @@
 import Shared
 
 open class HeatSwitchDevice: Codable, @unchecked Sendable, Log {
-    public let heatSwitchId: EntityId
+    public let heatSwitchQuery: FunctionQuery
 
-    public init(heatSwitchId: EntityId) {
-        self.heatSwitchId = heatSwitchId
+    public init(heatSwitchQuery: FunctionQuery) {
+        self.heatSwitchQuery = heatSwitchQuery
     }
 
-    public func turn(on active: Bool, with hm: HomeManagable) async {
-        await hm.perform(.setHeating(heatSwitchId, active: active))
+    public func turn(on active: Bool, with homeManager: HomeManagable) async {
+        await homeManager.perform(.setHeating(heatSwitchQuery, active: active))
     }
 
 }

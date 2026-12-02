@@ -33,6 +33,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # The table of HomeKit type UUIDs is read from the SDK with a small Mac Catalyst program; a changed
+      # SDK or an edited file shows up as a diff (see scripts/generate-homekit-types.sh).
+      - name: Check the generated HomeKit type table
+        run: |
+          scripts/generate-homekit-types.sh
+          git diff --exit-code -- Sources/HAHomeKitModels/Generated
+
       - name: Build Swift Package
         run: swift build
 

@@ -13,7 +13,8 @@ struct HeatingFixture {
     let planTargetInC: Double?
 
     var timestamp: Date { command.timestamp }
-    var placeId: String { command.placeId }
+    /// The room of the radiator the command went to (the test registered its place).
+    var room: RoomName { command.key.testPlace?.room ?? "Bad" }
 
     init(timestamp: Date = Date(), action: HomeManagableAction, reason: HeatingWriteReason, planTargetInC: Double? = nil) {
         command = ActionLogItem(timestamp: timestamp, action: action, reason: reason)
@@ -22,7 +23,7 @@ struct HeatingFixture {
 
     /// The stored state of the room's plan target entity that goes with this write, `nil` without a plan target.
     func planTargetItem() -> EntityStorageItem? {
-        planTargetInC.map { EntityStorageItem(entityId: HeatingRoomSources.planTargetId(placeId: placeId), timestamp: timestamp, targetTemperatureInC: $0, origin: .server) }
+        planTargetInC.map { EntityStorageItem(key: testPlanTargetKey(room: room), timestamp: timestamp, targetTemperatureInC: $0, origin: .server) }
     }
 }
 
@@ -44,9 +45,9 @@ actor StartSpyJournal: JournalStore {
 
     init(_ store: InMemoryJournalStore) { self.store = store }
 
-    func heatingWrites(placeId: String, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] {
+    func heatingWrites(functions: Set<FunctionID>, startDate: Date?, endDate: Date?) async throws -> [ActionLogItem] {
         requestedStarts.append(startDate)
-        return try await store.heatingWrites(placeId: placeId, startDate: startDate, endDate: endDate)
+        return try await store.heatingWrites(functions: functions, startDate: startDate, endDate: endDate)
     }
 
     func add(_ run: AutomationRun) async throws { try await store.add(run) }

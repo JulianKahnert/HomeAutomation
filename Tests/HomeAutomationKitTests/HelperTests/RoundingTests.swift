@@ -51,12 +51,12 @@ struct RGBRoundingTests {
 }
 
 struct HomeManagableActionRoundingTests {
-    private let testEntityId = EntityId(placeId: "test", name: "entity", characteristicsName: nil, characteristic: .brightness)
+    private let sampleKey = testKey(placeId: "test", name: "entity", characteristicsName: nil, characteristic: .brightness)
 
     @Test("Test setBrightness rounding")
     func testSetBrightnessRounding() throws {
         // Test rounding down
-        let action1 = HomeManagableAction.setBrightness(testEntityId, 0.12345)
+        let action1 = HomeManagableAction.setBrightness(sampleKey, 0.12345)
         let rounded1 = action1.rounded()
         guard case .setBrightness(_, let value1) = rounded1 else {
             throw TestError.unexpectedActionType
@@ -64,7 +64,7 @@ struct HomeManagableActionRoundingTests {
         #expect(value1 == 0.12)
 
         // Test rounding up
-        let action2 = HomeManagableAction.setBrightness(testEntityId, 0.675)
+        let action2 = HomeManagableAction.setBrightness(sampleKey, 0.675)
         let rounded2 = action2.rounded()
         guard case .setBrightness(_, let value2) = rounded2 else {
             throw TestError.unexpectedActionType
@@ -72,7 +72,7 @@ struct HomeManagableActionRoundingTests {
         #expect(value2 == 0.68)
 
         // Test already rounded value
-        let action3 = HomeManagableAction.setBrightness(testEntityId, 0.50)
+        let action3 = HomeManagableAction.setBrightness(sampleKey, 0.50)
         let rounded3 = action3.rounded()
         guard case .setBrightness(_, let value3) = rounded3 else {
             throw TestError.unexpectedActionType
@@ -83,7 +83,7 @@ struct HomeManagableActionRoundingTests {
     @Test("Test setColorTemperature rounding")
     func testSetColorTemperatureRounding() throws {
         // Test rounding down
-        let action1 = HomeManagableAction.setColorTemperature(testEntityId, 0.12345)
+        let action1 = HomeManagableAction.setColorTemperature(sampleKey, 0.12345)
         let rounded1 = action1.rounded()
         guard case .setColorTemperature(_, let value1) = rounded1 else {
             throw TestError.unexpectedActionType
@@ -91,7 +91,7 @@ struct HomeManagableActionRoundingTests {
         #expect(value1 == 0.12)
 
         // Test rounding up
-        let action2 = HomeManagableAction.setColorTemperature(testEntityId, 0.995)
+        let action2 = HomeManagableAction.setColorTemperature(sampleKey, 0.995)
         let rounded2 = action2.rounded()
         guard case .setColorTemperature(_, let value2) = rounded2 else {
             throw TestError.unexpectedActionType
@@ -102,7 +102,7 @@ struct HomeManagableActionRoundingTests {
     @Test("Test setRGB rounding")
     func testSetRGBRounding() throws {
         let rgb = RGB(red: 0.12345, green: 0.67891, blue: 0.99999)
-        let action = HomeManagableAction.setRGB(testEntityId, rgb: rgb)
+        let action = HomeManagableAction.setRGB(sampleKey, rgb: rgb)
         let rounded = action.rounded()
 
         guard case .setRGB(_, let roundedRGB) = rounded else {
@@ -117,27 +117,27 @@ struct HomeManagableActionRoundingTests {
     @Test("Test non-float actions remain unchanged")
     func testNonFloatActionsUnchanged() throws {
         // Test turnOn
-        let turnOn = HomeManagableAction.turnOn(testEntityId)
+        let turnOn = HomeManagableAction.turnOn(sampleKey)
         let roundedTurnOn = turnOn.rounded()
         #expect(roundedTurnOn == turnOn)
 
         // Test turnOff
-        let turnOff = HomeManagableAction.turnOff(testEntityId)
+        let turnOff = HomeManagableAction.turnOff(sampleKey)
         let roundedTurnOff = turnOff.rounded()
         #expect(roundedTurnOff == turnOff)
 
         // Test lockDoor
-        let lockDoor = HomeManagableAction.lockDoor(testEntityId)
+        let lockDoor = HomeManagableAction.lockDoor(sampleKey)
         let roundedLockDoor = lockDoor.rounded()
         #expect(roundedLockDoor == lockDoor)
 
         // Test setHeating
-        let setHeating = HomeManagableAction.setHeating(testEntityId, active: true)
+        let setHeating = HomeManagableAction.setHeating(sampleKey, active: true)
         let roundedSetHeating = setHeating.rounded()
         #expect(roundedSetHeating == setHeating)
 
         // Test setValve
-        let setValve = HomeManagableAction.setValve(testEntityId, active: false)
+        let setValve = HomeManagableAction.setValve(sampleKey, active: false)
         let roundedSetValve = setValve.rounded()
         #expect(roundedSetValve == setValve)
     }
@@ -148,7 +148,7 @@ struct HomeManagableActionRoundingTests {
         let values: [Float] = [0.124, 0.1241, 0.1242, 0.1243, 0.1244]
 
         for value in values {
-            let action = HomeManagableAction.setBrightness(testEntityId, value)
+            let action = HomeManagableAction.setBrightness(sampleKey, value)
             let rounded = action.rounded()
 
             guard case .setBrightness(_, let roundedValue) = rounded else {
@@ -162,7 +162,7 @@ struct HomeManagableActionRoundingTests {
         let values2: [Float] = [0.125, 0.1251, 0.1252, 0.1253, 0.1254]
 
         for value in values2 {
-            let action = HomeManagableAction.setBrightness(testEntityId, value)
+            let action = HomeManagableAction.setBrightness(sampleKey, value)
             let rounded = action.rounded()
 
             guard case .setBrightness(_, let roundedValue) = rounded else {
@@ -174,8 +174,8 @@ struct HomeManagableActionRoundingTests {
     }
 
     @Test("Test entity ID preserved after rounding")
-    func testEntityIdPreservedAfterRounding() throws {
-        let entityId = EntityId(placeId: "bedroom", name: "light", characteristicsName: nil, characteristic: .brightness)
+    func testKeyPreservedAfterRounding() throws {
+        let entityId = testKey(placeId: "bedroom", name: "light", characteristicsName: nil, characteristic: .brightness)
 
         // Test with different action types
         let actions: [HomeManagableAction] = [
@@ -188,7 +188,7 @@ struct HomeManagableActionRoundingTests {
 
         for action in actions {
             let rounded = action.rounded()
-            #expect(rounded.entityId == entityId)
+            #expect(rounded.key == entityId)
         }
     }
 }

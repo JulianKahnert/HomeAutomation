@@ -3,7 +3,7 @@
 Domain language of HomeAutomation's heating control. German UI terms in parentheses.
 
 **Report** (Meldung)
-One state of one entity as a source sends it to the server (`HomeEvent.change`). A source may report as often as it wants, also a value it reported before; the server alone decides whether a report is a change. A report whose values differ from the entity's current state, or the first report of an entity the server has never seen, is a change: it is stored and reaches the automations.
+One state of one property as a source sends it to the server (`HomeEvent.change(Reading)`: the property's key, the value, and the place the device stands at at that moment, resolved once when the report arrives). A source may report as often as it wants, also a value it reported before; the server alone decides whether a report is a change. A report whose values differ from the property's current state, or the first report of a property the server has never seen, is a change: it is stored and reaches the automations.
 _Avoid_: event (for a single report), update
 
 **Replay** (Wiederholung)
@@ -12,8 +12,11 @@ A report whose values equal the entity's current state; only its timestamp diffe
 An older report is neither: a report with origin `homekit` whose timestamp is older than the timestamp of the entity's current state, when that state also has origin `homekit`, is dropped. It is not stored, triggers no automation and leaves the current state as it is, so a late answer from HomeKit (a slow read of a resync) cannot overwrite a newer one. Reports of different origins are not compared, because adapter and server have their own clocks; an equal timestamp is not older.
 
 **Room** (Raum)
-A place (`PlaceId`) whose radiators are controlled together. Radiators, window contacts and sensors of a room are named explicitly in its configuration. One heating automation owns one room and is the only writer of that room's radiator targets.
-_Avoid_: zone, area
+A room of HomeKit in which devices stand; it belongs to exactly one home. Automations name rooms in queries (`home`, `room`), no longer entity ids. Garage and garden are rooms without heating.
+_Avoid_: area
+
+**Heating room** (Heizraum)
+A room with a heating configuration: its radiators are controlled together and one heating automation is the only writer of its radiator targets. Every heating room is a room, not every room a heating room. Radiators, window contacts and sensors of a heating room are found by queries.
 
 **Radiator** (Heizkörper)
 One thermostat valve device, e.g. an Eve Thermo. A room has one or more.
@@ -43,19 +46,19 @@ All radiators of a room are off while any of its window contacts has been open f
 A sensor of a room that switches radiators off while it is open: a window contact or the fireplace mode (`RoomContact.window`, `RoomContact.fireplace`). A room names its contacts explicitly; an unreachable contact counts as closed. A window affects every radiator of the room; the fireplace affects the radiators listed with it (`.fireplace(radiators: [...])`), all of them when it lists none. Precedence is per radiator: a radiator is off while any contact that affects it is open, whatever the cause. It goes off when the first such contact has reached its own delay (the window delay for a window, counted from that contact's last state change so a restart does not restart it; none for the fireplace) and returns to its plan target at once when the last one closes, but only if the server switched it off: the room's own last write to the radiator is an off write, whichever contact's reason it carries (a duplicate off is not recorded, so after a handover between two contacts it can carry the earlier one's). An off write that failed and still waits for its retry counts as switched off too: a contact that closes before the retry went through writes the plan, and that command replaces the queued off. A contact that closes within the delay, or one the adapter re-sends as closed after a restart, writes nothing, however old its stored open row is. The off write carries the reason of the contact that took the radiator off (`window` or `fireplace`); the return to the plan carries the reason of the contact that just closed. A switch point or deploy while a contact is open leaves the radiators it affects off and records the new plan target for them without sending it (see plan history).
 
 **Plan history** (Planverlauf)
-The plan line of the room detail follows the stored states of the room's plan target entity (a server-owned entity). At a switch point while a radiator is off nothing is sent to it, but the server still reports the new plan target, so the plan line and Δ follow the plan. That report is no state of the radiator: it is no event, no observed change and not the "last write" that decides whether the radiator returns to the plan.
+The plan line of the room detail follows the stored states of the room's plan target (a server-owned property of the room). At a switch point while a radiator is off nothing is sent to it, but the server still reports the new plan target, so the plan line and Δ follow the plan. That report is no state of the radiator: it is no event, no observed change and not the "last write" that decides whether the radiator returns to the plan.
 
 **Fireplace mode** (Kamin-Modus)
-The configured radiators are off while the fireplace is on: every radiator of a room that lists the fireplace as a contact, or only the radiators listed with it. The fireplace mode is a server-owned entity (`Fireplace.stateId`); no HomeKit entity stands behind it. It counts like an open window contact, but without the window delay. Only rooms that list it as a contact follow it, and they react at once: every change of the entity reaches them as a `HomeEvent.change`. It is switched only from the FlowKit Controller app, the Heizung tab (toolbar button), the push action "Kamin an?" and the answer "Nein" of the fireplace question, never from Siri, the Home app or a HomeKit scene. The app switches it through `PUT /entities/state`; the new state holds at once, and `GET /heating/fireplace` says whether it is on, since when, when the server asks (`asksAt`, `isAsking`) and when it ends without an answer. A repeated "on" does not restart the two hours.
+The configured radiators are off while the fireplace is on: every radiator of a room that lists the fireplace as a contact, or only the radiators listed with it. The fireplace mode is a server-owned property of the room the fireplace stands in (`fireplaceState` on a `.room` key, named in the configuration by a `FireplaceRoom`); no HomeKit property stands behind it, and there are as many fireplaces as the configuration names rooms for. It counts like an open window contact, but without the window delay. Only rooms that list a fireplace as a contact follow it, and they react at once: every change of the property reaches them as a `HomeEvent.change`. It is switched only from the FlowKit Controller app, the Heizung tab (toolbar button), the push action "Kamin an?" and the answer "Nein" of the fireplace question, never from Siri, the Home app or a HomeKit scene. The app switches it through `PUT /entities/state`; the new state holds at once, and `GET /heating/fireplaces` lists the fireplaces with their room ids and says for each whether it is on, since when, when the server asks (`asksAt`, `isAsking`) and when it ends without an answer. A repeated "on" does not restart the two hours.
 
 **Fireplace reminder** (Kamin-Erinnerung)
 The push "Kamin an? Heizkörper ausschalten" (`FireplaceReminder`), sent when the temperature of the fireplace room's sensor has risen by the *rise* (default 1,0 K) within the *window* (default 30 minutes), measured against the lowest reading in the window. It is not sent while the fireplace is on, and not again within the *minimum interval* (default 2 hours, counted from the last reminder of this server process). It carries the fireplace category, whose action switches the fireplace on; the server never switches it by itself.
 
 **Fireplace state** (Kamin-Zustand)
-The state of the server-owned fireplace entity; a fireplace never switched is off. It does not depend on HomeKit: a degraded HomeKit (`HomeKitHealth.degraded`) stops the radiator writes, which are retried, not the fire, so the state stays what the owner switched. A switch the database could not save still holds in the server process, so an end stays an end. The history of the former Homebridge switch `Keller_Kamin_switcher` was carried over once; its old rows stay, but nothing reads them for the fireplace. The fireplace question and its end bound the damage of a fireplace left on.
+The state of a server-owned fireplace property; a fireplace never switched is off. It does not depend on HomeKit: a degraded HomeKit (`HomeKitHealth.degraded`) stops the radiator writes, which are retried, not the fire, so the state stays what the owner switched. A switch the database could not save still holds in the server process, so an end stays an end. The history of the former Homebridge switch `Keller_Kamin_switcher` was carried over once; its old rows stay, but nothing reads them for the fireplace. The fireplace question and its end bound the damage of a fireplace left on.
 
 **Fireplace question** (Kamin-Rückfrage)
-Two hours (`Fireplace.maxDuration`) after the fireplace went on, and two hours after each answer "Ja", the `FireplaceTimeout` automation asks "Ist der Kamin noch an?" with a Live Activity on every device (`FireplaceAttributes`, started by push with an alert). Its buttons "Ja, noch an" and "Nein, aus" answer through `POST /heating/fireplace/answer` without opening the app: "Nein" switches the fireplace off, "Ja" sets the next question two hours ahead. Once one resident answered, or the fireplace went off another way, the server ends the Live Activity on every device. The question is the server-owned deadline `Fireplace.questionId`: `running(until:)` is the next question after a "Ja", `overdue(since:)` the open question; one older than the switch-on belongs to an earlier fire and counts as none. The times are measured from the stored values, so a restart neither restarts nor skips them.
+Two hours (`Fireplace.maxDuration`) after the fireplace went on, and two hours after each answer "Ja", the `FireplaceTimeout` automation asks "Ist der Kamin noch an?" with a Live Activity on every device (`FireplaceAttributes`, started by push with an alert). Its buttons "Ja, noch an" and "Nein, aus" answer through `POST /heating/fireplaces/{roomId}/answer` without opening the app (the Live Activity carries the room id): "Nein" switches the fireplace off, "Ja" sets the next question two hours ahead. Once one resident answered, or the fireplace went off another way, the server ends the Live Activity on every device. The question is the server-owned deadline `fireplaceQuestion` of the same room: `running(until:)` is the next question after a "Ja", `overdue(since:)` the open question; one older than the switch-on belongs to an earlier fire and counts as none. The times are measured from the stored values, so a restart neither restarts nor skips them.
 
 **Fireplace end** (Kamin-Ende)
 Without an answer the `FireplaceTimeout` automation ends the fireplace 30 minutes (`Fireplace.answerTimeout`) after it asked, by setting the server's state, and sends the push "Kamin aus". The push goes out only from the run that switched it off, so once per question nobody answered.
@@ -86,10 +89,10 @@ The samples of a room detail: one every 5 minutes (30 minutes for 7 days), endin
 Two meanings, kept apart. In the data: a stretch of the time grid without an actual value; lines are not drawn across it. In the chart: the area between the actual line and the plan line, coloured by Δ (blue too cold, grey in the comfort band, orange too warm).
 
 **Room detail** (Raumdetail)
-What `GET /heating/rooms/{placeId}?range=2h|24h|7d` answers and the Heizung tab draws for one room: actual, plan target, Δ and one valve percentage per radiator on the time grid. The plan target comes from the stored states of the room's plan target entity and falls back to the room's plan before the first state in the range.
+What `GET /heating/rooms/{roomId}?range=2h|24h|7d` answers and the Heizung tab draws for one room: actual, plan target, Δ and one valve percentage per radiator on the time grid. The plan target comes from the stored states of the room's plan target and falls back to the room's plan before the first state in the range.
 
 **Overview** (Übersicht)
-The first view of the Heizung tab: one Δ bar per room, coldest first, rooms without an actual value last. Per room the server answers actual, plan target, Δ and the source of the actual value (`GET /heating/overview`); the room's name and axis label come from the optional `displayName` and `shortLabel` of its `RoomHeating` (place id and a label derived from the name without them); sorting is derived in the Controller, and bars and selection are matched by place id, never by label. The bars run on a fixed scale of ±3 K; a bar beyond it runs off the end of the plot instead of rescaling it.
+The first view of the Heizung tab: one Δ bar per room, coldest first, rooms without an actual value last. Per room the server answers actual, plan target, Δ and the source of the actual value (`GET /heating/overview`); the room's name and axis label come from the optional `displayName` and `shortLabel` of its `RoomHeating` (the room name and a label derived from it without them); sorting is derived in the Controller, and bars and selection are matched by room id (`RoomID`), never by label. The bars run on a fixed scale of ±3 K; a bar beyond it runs off the end of the plot instead of rescaling it.
 
 **Heatmap cell** (Heatmap-Zelle)
 One cell of the week heatmap: the mean Δ of one room over one six-hour segment (0–6, 6–12, 12–18, 18–24 o'clock) of a local day in Europe/Berlin, computed from the 30-minute grid of the room detail. A cell is `null` (hatched in the app) when more than half of the samples of its segment have no actual value (exactly half still counts). Days and segments follow the local clock, so a day with 23 or 25 hours has shorter or longer segments. The overview endpoint carries the cells of the last seven local days, today included; the current segment counts only the samples up to now.
@@ -102,6 +105,35 @@ Something that happened in a room, in the room detail's `events` (`source`, titl
 
 **Pin** (Pin)
 The small SF Symbol above the room detail's chart for one event: `calendar` plan, `window.vertical.open` window, `flame` fireplace, `hand.raised` observed, `gearshape` system. At most two rows; a pin that finds both rows taken joins the last pin of the second row as a "+n" pin that lists all of them. Plan pins show up to 24 h only. Tapping or hovering shows the reason, as a popover on Mac and iPad and as an inline card on iPhone. Window and fireplace events with a duration also draw an area over the plot. There is no legend.
+
+## Home model
+
+Terms of the home model (ADR-009, ADR-010, ADR-011), aligned with the knowledge base glossary. The names the code uses: `HomeName`, `RoomName`, `DeviceName` and `FunctionName` (what HomeKit calls them; a query names them), `HomeID`, `RoomID`, `DeviceID` and `FunctionID` (the server's own identities), `PropertyKey` (the level a property hangs on plus its type), `Place` (where a device stands at the moment of a report), `Reading` (a report with key and place), `DeviceQuery`, `FunctionQuery` (`matches(_:)` decides on a `Reading` alone). A home names its location in the configuration (`HomeLocation`); a home without an entry has no location, and nothing that needs the sun or the weather runs there (there is no standard location).
+
+**Home** (Zuhause)
+A home of HomeKit, the top level. Every room belongs to exactly one home, and the home is part of the identity of everything below it.
+
+**Zone** (Zone)
+A named group of rooms of a home (EG, OG, UG, Außen). It only groups and is no part of an identity.
+
+**Device** (Gerät)
+Mostly one physical product in a room, otherwise a virtual switch; it has one or more functions. Its identity is the server's; name, room and serial number are traits that may change.
+
+**Function** (Funktion)
+A part of a device that does something on its own, e.g. the motion sensor and the battery of an Eve Motion. In HomeKit a service. Every property of a device belongs to exactly one function.
+
+**Placement** (Aufstellung)
+The time span in which a device stands in a room: device, room, from, to. The measurements hang on the device, the placement says for which room they counted at which time. A placement is never deleted, it only ends. The adapter reports a room change as soon as HomeKit knows it; the server then pulls the inventory and ends the open placement.
+
+**Orphaned function** (verwaiste Funktion)
+A function without a device (`deviceFunctions.deviceId` is NULL): the history of a service that HomeKit no longer shows. The move of the histories creates one per such service so its values stay readable; it has no placement and no room.
+
+**Property** (Eigenschaft)
+A single measurement or state: motion, battery level, price, plan target. It hangs on one level of the model, a home, a room or a function, and is addressed by its `PropertyKey`: the level with its own id type (`HomeID`, `RoomID`, `FunctionID`) plus the type of the property. Its origin does not change that. The old `EntityId` (room, accessory and service names) and `PlaceId` are gone.
+
+**Query** (Abfrage)
+How an automation names places: home, room, a kind of property and optionally a device and a function (`FunctionQuery`; the configuration writes a `DeviceQuery` without the kind, each device class adds its kind). A query is resolved at each event and each command against the current state of the model, never stored as an entity id. Several hits are the normal case: every hit triggers, every hit is commanded; "is it open" means any hit. A query without a hit refuses a deploy (HTTP 422, the queries are named). A device moved to another room no longer fits the queries of its old room, from its next report on.
+_Avoid_: entity id (for what an automation names)
 
 ## Server core
 
@@ -128,10 +160,10 @@ Where a change came from: `homekit`, `server`, `app`, or the name of a polling j
 **Report** (Meldung)
 Telling the `HomeManager` a new state: an adapter reports what a device says, the server reports what it owns itself. A report is checked and set at once, tells the caller whether it changed, and a repeat changes nothing. It is not a command; the command path stays reserved for devices (ADR-003).
 
-**Server-owned entity** (servereigene Entity)
-An entity no device stands behind: the server keeps its state itself and reports it with origin `server` or, when the app sets it, `app`. Examples: the fireplace, a window's deadline, the plan target of a room.
+**Server-owned property** (servereigene Eigenschaft)
+A property no device stands behind: the server keeps its state itself and reports it with origin `server` or, when the app sets it, `app`. Examples: the fireplace, a window's deadline, the plan target of a room. It hangs on the home (outdoor temperature, electricity price: each home has its own, the location comes from the configuration at the home), a room (plan target, fireplace state and question) or a function (a window's deadline, on the contact's function). There is no room `server`; the property key says where it hangs (`PropertyKey.isServerOwned`).
 
-**Polling job** (Abfrage-Job)
+**Polling job** (Polling-Job)
 A job of the scheduler with a cadence that polls a source (valves, weather, price), feeds the result into the event stream with the job's name as origin and logs an error once per disturbance.
 
 **Polled characteristic** (aktiv gelesene Eigenschaft)

@@ -25,7 +25,7 @@ struct FireplaceQuestionConfiguration: Widget {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Ist der Kamin noch an?")
                             .font(.headline)
-                        FireplaceQuestionButtons()
+                        FireplaceQuestionButtons(roomId: context.state.roomId)
                     }
                 }
             } compactLeading: {

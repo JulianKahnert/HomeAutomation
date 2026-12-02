@@ -17,16 +17,20 @@ struct RoomHeatingTests {
         .init(weekdays: [.saturday, .sunday],
               switchPoints: [SwitchPoint(hour: 8, targetInC: 22), SwitchPoint(hour: 23, targetInC: 17)])
     ])
-    private let left = Radiator(query: .init(placeId: "Kitchen", name: "Left"))
-    private let right = Radiator(query: .init(placeId: "Kitchen", name: "Right"))
-    private let windowA = WindowContactSensor(query: .init(placeId: "Kitchen", name: "Window A"))
-    private let windowB = WindowContactSensor(query: .init(placeId: "Kitchen", name: "Window B"))
-    private let otherWindow = WindowContactSensor(query: .init(placeId: "Bath", name: "Window"))
+    private let left = Radiator(query: .init(room: "Kitchen", device: "Left"))
+    private let right = Radiator(query: .init(room: "Kitchen", device: "Right"))
+    private let windowA = WindowContactSensor(query: .init(room: "Kitchen", device: "Window A"))
+    private let windowB = WindowContactSensor(query: .init(room: "Kitchen", device: "Window B"))
+    private let otherWindow = WindowContactSensor(query: .init(room: "Bath", device: "Window"))
     private let sleeper = ManualSleeper()
     private let homeManager = MockHomeAdapter()
 
+    init() {
+        homeManager.register(left, right, windowA, windowB, otherWindow)
+    }
+
     private func room(plan: HeatingPlan? = nil) -> RoomHeating {
-        RoomHeating("heating-kitchen", placeId: "Kitchen", radiators: [left, right], contacts: [.window(windowA), .window(windowB)], plan: plan, configuration: HeatingConfiguration(standardPlan: standardPlan))
+        RoomHeating("heating-kitchen", home: testHome, room: "Kitchen", radiators: [left, right], contacts: [.window(windowA), .window(windowB)], plan: plan, configuration: HeatingConfiguration(standardPlan: standardPlan))
     }
 
     /// 2026-11-18 is a Wednesday, 2026-11-21 a Saturday.
@@ -59,8 +63,8 @@ struct RoomHeatingTests {
 
         let writes = homeManager.performedActions
         #expect(writes.map(\.action) == [
-            .setHeating(left.heatingId, active: true), .setTargetTemperature(left.targetTemperatureId, celsius: 21),
-            .setHeating(right.heatingId, active: true), .setTargetTemperature(right.targetTemperatureId, celsius: 21)
+            .setHeating(left.heatingQuery.testKey, active: true), .setTargetTemperature(left.targetTemperatureQuery.testKey, celsius: 21),
+            .setHeating(right.heatingQuery.testKey, active: true), .setTargetTemperature(right.targetTemperatureQuery.testKey, celsius: 21)
         ])
         #expect(writes.allSatisfy { $0.heating == .plan })
     }
@@ -86,13 +90,13 @@ struct RoomHeatingTests {
     @Test("A server start and the ticks between switch points write nothing, so a manual change survives")
     func manualChangeSurvivesRestartAndTicks() async throws {
         let room = room()
-        homeManager.storageItems = [EntityStorageItem(entityId: left.targetTemperatureId, targetTemperatureInC: 25)]  // set by hand at the device
+        homeManager.storageItems = [EntityStorageItem(key: left.targetTemperatureQuery.testKey, targetTemperatureInC: 25)]  // set by hand at the device
 
         #expect(try await !room.shouldTrigger(with: .serverStarted, using: homeManager))
         for minute in [1, 2, 30, 59] {
             #expect(try await !room.shouldTrigger(with: .time(date: date(day: 18, hour: 7, minute: minute)), using: homeManager))
         }
-        #expect(try await !room.shouldTrigger(with: .change(entity: EntityStorageItem(entityId: left.targetTemperatureId, targetTemperatureInC: 25)), using: homeManager))
+        #expect(try await !room.shouldTrigger(with: .change(entity: EntityStorageItem(key: left.targetTemperatureQuery.testKey, targetTemperatureInC: 25)), using: homeManager))
         #expect(homeManager.performedActions.isEmpty)
 
         // the next switch point overwrites it
@@ -123,12 +127,15 @@ struct RoomHeatingTests {
 
     @Test("A deploy writes the plan target with reason system to the radiators the fireplace does not switch off")
     func deployWritesPlanTargetToRadiatorsNotOff() async throws {
-        let room = RoomHeating("heating-kitchen", placeId: "Kitchen", radiators: [left, right],
-                               contacts: [.window(windowA), .fireplace(radiators: [left])],
+        let room = RoomHeating("heating-kitchen",
+                               home: testHome,
+                               room: "Kitchen",
+                               radiators: [left, right],
+                               contacts: [.window(windowA), .fireplace(testFireplaceRoom, radiators: [left])],
                                configuration: HeatingConfiguration(standardPlan: standardPlan))
         let now = date(day: 18, hour: 12, minute: 17)
         homeManager.storageItems = [
-            EntityStorageItem(entityId: windowA.contactSensorId, timestamp: now.addingTimeInterval(-3600), isContactOpen: false)
+            EntityStorageItem(key: windowA.contactSensorQuery.testKey, timestamp: now.addingTimeInterval(-3600), isContactOpen: false)
         ]
         homeManager.fireplaceSwitches = [FireplaceSwitch(timestamp: now.addingTimeInterval(-600), isOn: true)]
 
@@ -139,8 +146,8 @@ struct RoomHeatingTests {
 
         let writes = homeManager.performedActions
         #expect(writes.map(\.action) == [
-            .setHeating(left.heatingId, active: false),
-            .setHeating(right.heatingId, active: true), .setTargetTemperature(right.targetTemperatureId, celsius: 21)
+            .setHeating(left.heatingQuery.testKey, active: false),
+            .setHeating(right.heatingQuery.testKey, active: true), .setTargetTemperature(right.targetTemperatureQuery.testKey, celsius: 21)
         ])
         #expect(writes.map(\.heating) == [
             .fireplace,
@@ -159,7 +166,7 @@ struct RoomHeatingTests {
         let decodedRoom = try #require(decoded.automation as? RoomHeating)
         #expect(decodedRoom.name == "heating-kitchen")
         #expect(decodedRoom.effectivePlan == standardPlan)
-        #expect(Set(decodedRoom.getEntityIds()).isSuperset(of: [left.heatingId, left.targetTemperatureId, right.heatingId, right.targetTemperatureId]))
+        #expect(Set(decodedRoom.getQueries()).isSuperset(of: [left.heatingQuery, left.targetTemperatureQuery, right.heatingQuery, right.targetTemperatureQuery]))
     }
 
     // MARK: - window-off
@@ -167,25 +174,25 @@ struct RoomHeatingTests {
     private let noon = Date(timeIntervalSinceReferenceDate: 800_000_000)  // not at a switch point, whatever the zone is
 
     private func setWindow(_ window: WindowContactSensor, open: Bool, at date: Date) {
-        homeManager.storageItems.append(EntityStorageItem(entityId: window.contactSensorId, timestamp: date, isContactOpen: open))
+        homeManager.storageItems.append(EntityStorageItem(key: window.contactSensorQuery.testKey, timestamp: date, isContactOpen: open))
     }
 
     /// The server switched both radiators off for `reason` at `date`.
     private func seedOffWrites(reason: HeatingWriteReason = .window, at date: Date) {
         for radiator in [left, right] {
-            homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setHeating(radiator.heatingId, active: false), reason: reason))
+            homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setHeating(radiator.heatingQuery.testKey, active: false), reason: reason))
         }
     }
 
     /// The server returned both radiators to the plan target at `date`.
     private func seedPlanWrites(reason: HeatingWriteReason = .window, at date: Date, target: Double = 21) {
         for radiator in [left, right] {
-            homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setTargetTemperature(radiator.targetTemperatureId, celsius: target), reason: reason))
+            homeManager.heatingWrites.append(seededWrite(timestamp: date, action: .setTargetTemperature(radiator.targetTemperatureQuery.testKey, celsius: target), reason: reason))
         }
     }
 
     private func change(_ window: WindowContactSensor) -> HomeEvent {
-        .change(entity: homeManager.storageItems.last { $0.entityId == window.contactSensorId }!)
+        .change(entity: homeManager.storageItems.last { $0.key == window.contactSensorQuery.testKey }.unwrapped)
     }
 
     private func run(_ room: RoomHeating, now: Date) -> Task<Void, any Error> {
@@ -209,7 +216,7 @@ struct RoomHeatingTests {
         sleeper.wake()
         try await task.value
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false), .setHeating(right.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false), .setHeating(right.heatingQuery.testKey, active: false)])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .window })
     }
 
@@ -251,7 +258,7 @@ struct RoomHeatingTests {
 
         #expect(try await room.shouldTrigger(with: change(windowA), using: homeManager))
         try await room.execute(using: homeManager, now: afterA, sleep: { _ in })
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false), .setHeating(right.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false), .setHeating(right.heatingQuery.testKey, active: false)])
 
         homeManager.performedActions.removeAll()
         let afterB = noon.addingTimeInterval(120)
@@ -259,13 +266,35 @@ struct RoomHeatingTests {
         #expect(try await room.shouldTrigger(with: change(windowB), using: homeManager))
         try await room.execute(using: homeManager, now: afterB, sleep: { _ in })
 
-        #expect(targets() == [room.effectivePlan.planTarget(at: afterB)!, room.effectivePlan.planTarget(at: afterB)!])
+        #expect(targets() == [room.effectivePlan.planTarget(at: afterB).unwrapped, room.effectivePlan.planTarget(at: afterB).unwrapped])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .window })
+    }
+
+    /// One query that names no device fits both contacts of the room: every match counts, not the first.
+    @Test("A contact query that fits two contacts counts both: open while either is, since the first one opened")
+    func oneQueryFittingTwoContactsCountsBoth() async throws {
+        let both = WindowContactSensor(query: .init(room: "Kitchen"))
+        let contact = RoomContact.window(both)
+
+        setWindow(windowA, open: false, at: noon)
+        setWindow(windowB, open: false, at: noon.addingTimeInterval(10))
+        let closed = try #require(await contact.currentState(with: homeManager))
+        #expect(!closed.isOpen)
+        #expect(closed.since == noon.addingTimeInterval(10), "closed since the last of them closed")
+
+        setWindow(windowB, open: true, at: noon.addingTimeInterval(60))
+        let oneOpen = try #require(await contact.currentState(with: homeManager))
+        #expect(oneOpen.isOpen, "the second contact alone opens the room's window")
+        #expect(oneOpen.since == noon.addingTimeInterval(60))
+
+        setWindow(windowA, open: true, at: noon.addingTimeInterval(30))
+        let bothOpen = try #require(await contact.currentState(with: homeManager))
+        #expect(bothOpen.since == noon.addingTimeInterval(30), "counted since the first of the open ones opened")
     }
 
     @Test("Closing returns to the plan target, not to an old manual value")
     func closeReturnsToPlan() async throws {
-        homeManager.storageItems = [EntityStorageItem(entityId: left.targetTemperatureId, targetTemperatureInC: 25)]  // manual value before
+        homeManager.storageItems = [EntityStorageItem(key: left.targetTemperatureQuery.testKey, targetTemperatureInC: 25)]  // manual value before
         setWindow(windowA, open: true, at: noon)
         setWindow(windowA, open: false, at: noon.addingTimeInterval(600))
         seedOffWrites(at: noon.addingTimeInterval(10))
@@ -273,7 +302,7 @@ struct RoomHeatingTests {
 
         try await room().execute(using: homeManager, now: now, sleep: { _ in })
 
-        let target = standardPlan.planTarget(at: now)!
+        let target = standardPlan.planTarget(at: now).unwrapped
         #expect(targets() == [target, target])
         #expect(!targets().contains(25))
     }
@@ -286,7 +315,7 @@ struct RoomHeatingTests {
         try await room().execute(using: homeManager, now: switchPoint, sleep: { _ in })
 
         #expect(targets().isEmpty)
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false), .setHeating(right.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false), .setHeating(right.heatingQuery.testKey, active: false)])
     }
 
     @Test("A switch point while the room is off reports the new plan target without sending it")
@@ -296,12 +325,12 @@ struct RoomHeatingTests {
 
         try await room().execute(using: homeManager, now: switchPoint, sleep: { _ in })
 
-        let planTargets = homeManager.storageItems.filter { $0.entityId == HeatingRoomSources.planTargetId(placeId: "Kitchen") }
+        let planTargets = homeManager.storageItems.filter { $0.key == testPlanTargetKey(room: "Kitchen") }
         #expect(planTargets.map(\.targetTemperatureInC) == [17])
         #expect(planTargets.first?.origin == .server)
         // nothing but the off writes went to the adapter, and the last write that reached a radiator is still the off write
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false), .setHeating(right.heatingId, active: false)])
-        #expect(await homeManager.lastHeatingWrite(of: left.heatingId)?.isActive == false)
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false), .setHeating(right.heatingQuery.testKey, active: false)])
+        #expect(await homeManager.lastHeatingWrite(of: left.heatingQuery.testKey.function.unwrapped)?.isActive == false)
     }
 
     @Test("A switch point while a window waits out its delay sends the plan target when the window closes in time")
@@ -335,7 +364,7 @@ struct RoomHeatingTests {
         try await room().execute(using: homeManager, now: noon, sleep: { _ in })
 
         #expect(targets().isEmpty)
-        let planTargets = homeManager.storageItems.filter { $0.entityId == HeatingRoomSources.planTargetId(placeId: "Kitchen") }
+        let planTargets = homeManager.storageItems.filter { $0.key == testPlanTargetKey(room: "Kitchen") }
         #expect(planTargets.count == 1)
     }
 
@@ -343,7 +372,7 @@ struct RoomHeatingTests {
     func otherRoomUnaffected() async throws {
         setWindow(otherWindow, open: true, at: noon)
 
-        #expect(try await !room().shouldTrigger(with: .change(entity: EntityStorageItem(entityId: otherWindow.contactSensorId, timestamp: noon, isContactOpen: true)), using: homeManager))
+        #expect(try await !room().shouldTrigger(with: .change(entity: EntityStorageItem(key: otherWindow.contactSensorQuery.testKey, timestamp: noon, isContactOpen: true)), using: homeManager))
     }
 
     @Test("A restart with an open window switches the room off by itself; a restart with closed windows writes nothing")
@@ -356,7 +385,7 @@ struct RoomHeatingTests {
         #expect(try await room.shouldTrigger(with: .serverStarted, using: homeManager))
         try await room.execute(using: homeManager, now: noon, sleep: { _ in Issue.record("must not wait"); })
 
-        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingId, active: false), .setHeating(right.heatingId, active: false)])
+        #expect(homeManager.performedActions.map(\.action) == [.setHeating(left.heatingQuery.testKey, active: false), .setHeating(right.heatingQuery.testKey, active: false)])
         #expect(homeManager.performedActions.allSatisfy { $0.heating == .window })
         #expect(targets().isEmpty)
     }
@@ -378,9 +407,9 @@ struct RoomHeatingTests {
         setWindow(windowA, open: false, at: noon.addingTimeInterval(-7000))
         seedOffWrites(at: noon.addingTimeInterval(-7190))
         seedPlanWrites(at: noon.addingTimeInterval(-7000))   // the room went back to the plan then
-        homeManager.heatingWrites += [seededWrite(timestamp: noon.addingTimeInterval(-600), action: .setTargetTemperature(left.targetTemperatureId, celsius: 25), reason: .system)]
+        homeManager.heatingWrites += [seededWrite(timestamp: noon.addingTimeInterval(-600), action: .setTargetTemperature(left.targetTemperatureQuery.testKey, celsius: 25), reason: .system)]
         // the adapter's resync after the restart: the state did not change, so it is not stored, but it is an event
-        let resync = HomeEvent.change(entity: EntityStorageItem(entityId: windowA.contactSensorId, timestamp: noon, isContactOpen: false))
+        let resync = HomeEvent.change(entity: EntityStorageItem(key: windowA.contactSensorQuery.testKey, timestamp: noon, isContactOpen: false))
 
         #expect(try await !room.shouldTrigger(with: resync, using: homeManager))
         #expect(homeManager.performedActions.isEmpty)
@@ -391,7 +420,7 @@ struct RoomHeatingTests {
         let room = room()
         setWindow(windowA, open: true, at: noon.addingTimeInterval(-3600))   // open for a while, then closed again
         setWindow(windowA, open: false, at: noon.addingTimeInterval(-3590))  // within the delay: the room never went off
-        let resync = HomeEvent.change(entity: EntityStorageItem(entityId: windowA.contactSensorId, timestamp: noon, isContactOpen: false))   // the resync two hours later
+        let resync = HomeEvent.change(entity: EntityStorageItem(key: windowA.contactSensorQuery.testKey, timestamp: noon, isContactOpen: false))   // the resync two hours later
 
         #expect(try await !room.shouldTrigger(with: resync, using: homeManager))
         #expect(homeManager.performedActions.isEmpty)
@@ -408,14 +437,21 @@ struct RoomHeatingTests {
     }
 
     @Test("The overview names the room by its display name and short label, and falls back to the place")
-    func displayNames() {
-        let plain = room().heatingSources
+    func displayNames() async {
+        let directory = testDirectory(room())
+        let roomID = TestIDs.shared.roomID(home: testHome, room: "Kitchen")
+        let plain = await room().heatingSources(roomID: roomID, directory: directory)
         #expect(plain.name == "Kitchen")
         #expect(plain.shortName == nil)
 
-        let named = RoomHeating("heating-kitchen", placeId: "Kitchen", radiators: [left], displayName: "Küche unten", shortLabel: "Küche",
-                                configuration: HeatingConfiguration(standardPlan: standardPlan)).heatingSources
-        #expect(named.placeId == "Kitchen")
+        let named = await RoomHeating("heating-kitchen",
+                                      home: testHome,
+                                      room: "Kitchen",
+                                      radiators: [left],
+                                      displayName: "Küche unten",
+                                       shortLabel: "Küche",
+                                configuration: HeatingConfiguration(standardPlan: standardPlan)).heatingSources(roomID: roomID, directory: directory)
+        #expect(named.roomID == roomID)
         #expect(named.name == "Küche unten")
         #expect(named.shortName == "Küche")
     }
@@ -433,6 +469,6 @@ struct RoomHeatingTests {
         let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: room())))
 
         let decodedRoom = try #require(decoded.automation as? RoomHeating)
-        #expect(Set(decodedRoom.getEntityIds()).isSuperset(of: [windowA.contactSensorId, windowB.contactSensorId]))
+        #expect(Set(decodedRoom.getQueries()).isSuperset(of: [windowA.contactSensorQuery, windowB.contactSensorQuery]))
     }
 }

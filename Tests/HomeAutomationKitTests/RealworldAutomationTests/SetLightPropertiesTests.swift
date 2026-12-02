@@ -13,16 +13,16 @@ import Testing
 @HomeManagerActor
 struct SetLightPropertiesTests {
     let light1 = SwitchDevice(
-        switchId: EntityId(placeId: "room1", name: "light1", characteristicsName: nil, characteristic: .switcher),
-        brightnessId: EntityId(placeId: "room1", name: "light1", characteristicsName: nil, characteristic: .brightness),
-        colorTemperatureId: EntityId(placeId: "room1", name: "light1", characteristicsName: nil, characteristic: .colorTemperature),
-        rgbId: EntityId(placeId: "room1", name: "light1", characteristicsName: nil, characteristic: .color)
+        switchQuery: FunctionQuery(home: testHome, room: "room1", kind: .switcher, device: "light1"),
+        brightnessQuery: FunctionQuery(home: testHome, room: "room1", kind: .brightness, device: "light1"),
+        colorTemperatureQuery: FunctionQuery(home: testHome, room: "room1", kind: .colorTemperature, device: "light1"),
+        rgbQuery: FunctionQuery(home: testHome, room: "room1", kind: .color, device: "light1")
     )
     let light2 = SwitchDevice(
-        switchId: EntityId(placeId: "room1", name: "light2", characteristicsName: nil, characteristic: .switcher),
-        brightnessId: EntityId(placeId: "room1", name: "light2", characteristicsName: nil, characteristic: .brightness),
-        colorTemperatureId: EntityId(placeId: "room1", name: "light2", characteristicsName: nil, characteristic: .colorTemperature),
-        rgbId: EntityId(placeId: "room1", name: "light2", characteristicsName: nil, characteristic: .color)
+        switchQuery: FunctionQuery(home: testHome, room: "room1", kind: .switcher, device: "light2"),
+        brightnessQuery: FunctionQuery(home: testHome, room: "room1", kind: .brightness, device: "light2"),
+        colorTemperatureQuery: FunctionQuery(home: testHome, room: "room1", kind: .colorTemperature, device: "light2"),
+        rgbQuery: FunctionQuery(home: testHome, room: "room1", kind: .color, device: "light2")
     )
 
     @Test("Test with only RGB set")
@@ -38,6 +38,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
         try await automation.execute(using: mockAdapter)
 
         let traceMap = mockAdapter.getSortedTraceMap()
@@ -62,6 +63,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
         try await automation.execute(using: mockAdapter)
 
         let traceMap = mockAdapter.getSortedTraceMap()
@@ -86,6 +88,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
         try await automation.execute(using: mockAdapter)
 
         let traceMap = mockAdapter.getSortedTraceMap()
@@ -110,6 +113,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
         try await automation.execute(using: mockAdapter)
 
         let traceMap = mockAdapter.getSortedTraceMap()
@@ -133,6 +137,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
         try await automation.execute(using: mockAdapter)
 
         let traceMap = mockAdapter.getSortedTraceMap()
@@ -157,6 +162,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
         let startTime = ContinuousClock.now
         try await automation.execute(using: mockAdapter)
         let endTime = ContinuousClock.now
@@ -171,12 +177,12 @@ struct SetLightPropertiesTests {
     @Test("Test parallel execution within property groups")
     func executeParallelWithinPropertyGroups() async throws {
         // Create many lights to test parallel execution
-        let manyLights = (1...10).map { i in
+        let manyLights = (1...10).map { index in
             SwitchDevice(
-                switchId: EntityId(placeId: "room1", name: "light\(i)", characteristicsName: nil, characteristic: .switcher),
-                brightnessId: EntityId(placeId: "room1", name: "light\(i)", characteristicsName: nil, characteristic: .brightness),
-                colorTemperatureId: EntityId(placeId: "room1", name: "light\(i)", characteristicsName: nil, characteristic: .colorTemperature),
-                rgbId: EntityId(placeId: "room1", name: "light\(i)", characteristicsName: nil, characteristic: .color)
+                switchQuery: FunctionQuery(home: testHome, room: "room1", kind: .switcher, device: DeviceName("light\(index)")),
+                brightnessQuery: FunctionQuery(home: testHome, room: "room1", kind: .brightness, device: DeviceName("light\(index)")),
+                colorTemperatureQuery: FunctionQuery(home: testHome, room: "room1", kind: .colorTemperature, device: DeviceName("light\(index)")),
+                rgbQuery: FunctionQuery(home: testHome, room: "room1", kind: .color, device: DeviceName("light\(index)"))
             )
         }
 
@@ -191,6 +197,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(manyLights)
         try await automation.execute(using: mockAdapter)
 
         let traceMap = mockAdapter.getSortedTraceMap()
@@ -211,6 +218,7 @@ struct SetLightPropertiesTests {
         )
 
         let mockAdapter = MockHomeAdapter()
+        mockAdapter.register(light1, light2)
 
         // Create a date at exactly 20:30
         var components = DateComponents()

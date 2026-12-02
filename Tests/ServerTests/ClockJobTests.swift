@@ -86,3 +86,12 @@ struct ClockJobTests {
         #expect(all.allSatisfy { if case .time = $0 { true } else { false } })
     }
 }
+
+struct WarnedHomesTests {
+    @Test func aHomeIsWarnedAboutOnce() async {
+        let warned = WarnedHomes()
+        #expect(await warned.isFirstWarning(for: "Buschstr. 18a"))
+        #expect(await !warned.isFirstWarning(for: "Buschstr. 18a"))
+        #expect(await warned.isFirstWarning(for: "Zuhause"))
+    }
+}

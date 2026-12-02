@@ -19,6 +19,7 @@ import Shared
 struct OutdoorTemperatureJob: ScheduledJob, Log {
     let location: any LocationProviding
     let hours: any WeatherHourStoring
+    private let warnedHomes = WarnedHomes()
     /// The homes of the directory; with none nothing is fetched.
     var homes: @Sendable () async -> [HomeName] = { [] }
     /// The outdoor temperature property of a home (`HomeManagable.outdoorTemperatureKey(of:)`); the window projection and
@@ -71,7 +72,9 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
         var byLocation: [String: [WeatherHour]] = [:]
         for home in homes {
             guard let location = await self.location.location(of: home) else {
-                log.warning("No outdoor temperature for a home without a location in the config", metadata: ["home": "\(home)"])
+                if await warnedHomes.isFirstWarning(for: home) {
+                    log.warning("No outdoor temperature for a home without a location in the config", metadata: ["home": "\(home)"])
+                }
                 continue
             }
             let locationKey = Self.locationKey(for: location)

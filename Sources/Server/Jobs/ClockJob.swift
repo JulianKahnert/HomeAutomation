@@ -18,6 +18,7 @@ struct ClockJob: ScheduledJob, Log {
     /// The homes of the directory; empty while it is not known yet (then there is no sun event).
     let homes: @Sendable () async -> [HomeName]
     let homeEventSink: HomeEventSink
+    private let warnedHomes = WarnedHomes()
 
     func run(plannedAt date: Date) async throws {
         // trigger stream event
@@ -26,7 +27,9 @@ struct ClockJob: ScheduledJob, Log {
         // trigger sunset/sunrise event
         for home in await homes() {
             guard let location = await self.location.location(of: home) else {
-                log.warning("No sun events for a home without a location in the config", metadata: ["home": "\(home)"])
+                if await warnedHomes.isFirstWarning(for: home) {
+                    log.warning("No sun events for a home without a location in the config", metadata: ["home": "\(home)"])
+                }
                 continue
             }
             if Sun.sunriseElevation(for: date, latitude: location.latitude, longitude: location.longitude) == .horizon {

@@ -143,8 +143,8 @@ struct StoragePolicyTests {
 
     @Test func warnsOncePerNoisyEntityAndDay() async throws {
         let store = RecordingRetentionStore(counts: [
-            EntityRowCount(level: "function", ownerId: UUID(), characteristicType: "carbonDioxideSensorId", rows: 2_300),
-            EntityRowCount(level: "function", ownerId: UUID(), characteristicType: "someFutureType", rows: 600)
+            EntityRowCount(level: "function", ownerId: UUID(), characteristicType: "carbonDioxideSensorId", rows: 23_000),
+            EntityRowCount(level: "function", ownerId: UUID(), characteristicType: "someFutureType", rows: 6_000)
         ])
         let sender = RecordingNotificationSender()
         let warner = NoisyEntityWarner(notificationSender: sender)
@@ -152,10 +152,10 @@ struct StoragePolicyTests {
         try await warner.check(store, now: now)
         try await warner.check(store, now: now.addingTimeInterval(23 * 3600))
         #expect(await sender.ids.count == 2)
-        #expect(await store.countQueries.first?.limit == 500)
+        #expect(await store.countQueries.first?.limit == 5_000)
         #expect(await store.countQueries.first?.since == now.addingTimeInterval(-86_400))
         let message = try #require(await sender.messages.first)
-        #expect(message.contains("2300") && message.contains("dead band"))
+        #expect(message.contains("23000") && message.contains("dead band"))
 
         try await warner.check(store, now: now.addingTimeInterval(24 * 3600))
         #expect(await sender.ids.count == 4)

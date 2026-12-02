@@ -241,7 +241,7 @@ public extension HomeKitInventory {
 
         public var description: String {
             "homes=\(homes) rooms=\(rooms) accessories=\(accessories) services=\(services) characteristics=\(characteristics) "
-                + "unmapped=\(unmappedCharacteristics) unreachable=\(unreachableAccessories)"
+                + "mapped=\(characteristics - unmappedCharacteristics) ignored=\(unmappedCharacteristics) (no property: name, firmware, identify, vendor extras) unreachable=\(unreachableAccessories)"
         }
     }
 

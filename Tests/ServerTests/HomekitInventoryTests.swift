@@ -82,6 +82,14 @@ struct HomekitInventoryTests {
         #expect(Self.sample.accessoryLines.count == 3)
     }
 
+    @Test("The summary line names unmapped characteristics as ignored: most are name, firmware or identify")
+    func summaryDescription() {
+        let text = Self.sample.summary.description
+        #expect(text.contains("mapped=1"))
+        #expect(text.contains("ignored=2"))
+        #expect(!text.contains("unmapped="))
+    }
+
     @Test("The model survives the wire")
     func codableRoundTrip() throws {
         let data = try JSONEncoder().encode(Self.sample)

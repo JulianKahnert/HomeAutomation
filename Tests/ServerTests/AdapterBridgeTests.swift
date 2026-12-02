@@ -199,6 +199,17 @@ struct AdapterBridgeTests {
         #expect(item.origin == .homekit)
     }
 
+    @Test func theDeadlineOfAFunctionStandsWhereItsFunctionStands() async throws {
+        let bridge = try await bridge()
+        let motion = try await key(bridge, "Eve Motion", "Motion", .motionSensor)
+        let deadline = PropertyKey(owner: motion.owner, type: .deadline)
+
+        let place = await bridge.place(of: deadline)
+
+        #expect(place != nil)
+        #expect(place == (await bridge.place(of: motion)))
+    }
+
     @Test func aBatteryReportIsANumber() async throws {
         let bridge = try await bridge()
         let report = try Self.raw(accessory: "A-MOTION",
@@ -477,4 +488,18 @@ private final class LockedEvents: @unchecked Sendable {
     private var stored: [HomeEvent] = []
     var events: [HomeEvent] { lock.withLock { stored } }
     @Sendable func append(_ event: HomeEvent) { lock.withLock { stored.append(event) } }
+}
+
+struct AdapterBridgeStoredInventoryTests {
+    @Test func aReportBeforeTheFirstSyncIsKnownFromTheStoredInventory() async throws {
+        let bridge = AdapterBridge(rules: .standard, emit: { _ in })
+        let json = #"{"address":{"accessory":"A-THERMO","service":"S-THERMO","characteristic":"C-VALVE"},"type":"E863F12E-079E-48FF-8F27-9C2605A29F52","value":{"int":{"_0":35}},"timestamp":1000}"#
+        let report = try JSONDecoder().decode(RawReport.self, from: Data(json.utf8))
+        #expect(await bridge.items(for: report).isEmpty)
+
+        let inventory = AdapterBridgeTests.inventory
+        await bridge.loadDirectory(from: inventory, directory: try await AdapterBridgeTests.syncedDirectory(of: inventory))
+
+        #expect(await !bridge.items(for: report).isEmpty)
+    }
 }

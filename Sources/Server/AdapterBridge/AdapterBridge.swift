@@ -85,6 +85,8 @@ actor AdapterBridge: FunctionDirectory {
     private var view: ServicePlaces?
     private var levelDirectory = LevelDirectory()
     private var placeByKey: [PropertyKey: Place] = [:]
+    /// Where each function stands: a property the server owns on a function (its deadline) has no characteristic.
+    private var placeByFunction: [PropertyOwner: Place] = [:]
     /// By the identifier of the characteristic.
     private var known: [String: Known] = [:]
     /// By the identifier of the service.
@@ -116,7 +118,7 @@ actor AdapterBridge: FunctionDirectory {
     }
 
     func place(of key: PropertyKey) async -> Place? {
-        if case .function = key.owner { return placeByKey[key] }
+        if case .function = key.owner { return placeByKey[key] ?? (key.isServerOwned ? placeByFunction[key.owner] : nil) }
         return levelDirectory.place(of: key.owner)
     }
 
@@ -170,6 +172,7 @@ actor AdapterBridge: FunctionDirectory {
             directory = Self.entries(in: lastInventory, rules: rules, directory: placed)
         }
         placeByKey = ServicePlaces.unique(directory.map { ($0.key, $0.place) }, of: "properties")
+        placeByFunction = Dictionary(directory.map { ($0.key.owner, $0.place) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The key of the property of a characteristic: the function behind its service and its type.
@@ -178,12 +181,13 @@ actor AdapterBridge: FunctionDirectory {
         return PropertyKey(function: FunctionID(function), type: type)
     }
 
-    /// Takes the directory from an inventory without learning addresses: the stored inventory a server start reads, so
+    /// Takes the directory from an inventory and the addresses without pushing subscriptions: the stored inventory a server start reads, so
     /// the automations see the devices before the adapter has connected.
     func loadDirectory(from inventory: HomeKitInventory, directory snapshot: DirectorySnapshot? = nil) {
         lastInventory = inventory
         placed = snapshot
         rebuild()
+        learnAddresses(from: inventory)
     }
 
     /// Takes the directory the server just built from the inventory: rooms, devices and functions as the directory
@@ -197,6 +201,12 @@ actor AdapterBridge: FunctionDirectory {
     func update(inventory: HomeKitInventory) async {
         lastInventory = inventory
         rebuild()
+        learnAddresses(from: inventory)
+        await pushSubscriptions()
+    }
+
+    /// Learns the addresses of the characteristics, so raw reports are known before the first handshake sync.
+    private func learnAddresses(from inventory: HomeKitInventory) {
         known = [:]
         characteristicsOfService = [:]
         thermostatList = Self.matterThermostats(in: inventory)
@@ -218,7 +228,6 @@ actor AdapterBridge: FunctionDirectory {
                 maximumValue: row.characteristic.maximumValue)
             characteristicsOfService[serviceID, default: []].append(identifier)
         }
-        await pushSubscriptions()
     }
 
     /// The Matter accessories with a heating service, which the transitional valve poll reads.

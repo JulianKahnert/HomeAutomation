@@ -38,7 +38,14 @@ enum Entrypoint {
             throw error
         }
 
-        try await app.execute()
+        do {
+            try await app.execute()
+        } catch {
+            // A failing command (`migrate-history` on an unmigrated database) still closes the connection pool.
+            app.logger.report(error: error)
+            try? await app.asyncShutdown()
+            throw error
+        }
         try await app.asyncShutdown()
     }
 }

@@ -178,30 +178,27 @@ struct BatteryListView: View {
 
     var body: some View {
         List {
-            ForEach(store.sections) { home in
-                let showsHome = store.sections.count > 1
-                ForEach(home.zones) { zone in
-                    Section {
-                        ForEach(zone.rooms) { room in
-                            roomHeader(room.name)
-                            ForEach(room.devices) { device in
-                                Button {
-                                    store.send(.deviceTapped(device))
-                                } label: {
-                                    BatteryRow(device: device, threshold: store.threshold)
-                                }
-                                .buttonStyle(.plain)
-                            }
+            ForEach(roomSections) { section in
+                Section {
+                    ForEach(section.devices) { device in
+                        Button {
+                            store.send(.deviceTapped(device))
+                        } label: {
+                            BatteryRow(device: device, threshold: store.threshold)
                         }
-                    } header: {
-                        Text(sectionTitle(home: showsHome ? home.homeName : nil, zone: zone.isDefaultRoom ? BatteryRules.defaultRoomName : zone.zone))
+                        .buttonStyle(.plain)
                     }
+                } header: {
+                    Text(section.title)
                 }
             }
             if let error = store.error {
                 Section { Text(error).foregroundStyle(.red) }
             }
         }
+        #if os(iOS)
+        .listSectionSpacing(.compact)
+        #endif
         .navigationTitle(String(localized: "Batteries", bundle: .module))
         .refreshable { await store.send(.refresh).finish() }
         .task { await store.send(.task).finish() }
@@ -231,20 +228,29 @@ struct BatteryListView: View {
         }
     }
 
-    private func sectionTitle(home: String?, zone: String?) -> String {
-        let zoneTitle = zone ?? String(localized: "No Zone", bundle: .module)
-        return home.map { "\($0) · \(zoneTitle)" } ?? zoneTitle
+    /// One section per room and zone; a room of several zones has a section under each, so the id carries the zone.
+    private struct RoomSection: Identifiable {
+        let id: String
+        let title: String
+        let devices: [DeviceListItem]
     }
 
-    private func roomHeader(_ name: String) -> some View {
-        Text(name)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .listRowSeparator(.hidden)
+    /// "Zone · Room", with the home in front when there is more than one; a room without a zone stands alone.
+    private var roomSections: [RoomSection] {
+        let showsHome = store.sections.count > 1
+        return store.sections.flatMap { home in
+            home.zones.flatMap { zone in
+                zone.rooms.map { room in
+                    let zoneName = zone.isDefaultRoom ? nil : zone.zone
+                    let title = [showsHome ? home.homeName : nil, zoneName, room.name].compactMap { $0 }.joined(separator: " · ")
+                    return RoomSection(id: "\(home.id)/\(zone.id)/\(room.id)", title: title, devices: room.devices)
+                }
+            }
+        }
     }
 }
 
-/// One device: symbol, name, subtitle and the level. The row height is fixed and a warning stays on one line.
+/// One device: symbol, name, subtitle and the level. A warning stays on one line.
 struct BatteryRow: View {
     let device: DeviceListItem
     let threshold: Int
@@ -272,7 +278,6 @@ struct BatteryRow: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
         }
-        .frame(height: 44)
         .opacity(device.hasBattery ? 1 : 0.5)
         .contentShape(Rectangle())
     }

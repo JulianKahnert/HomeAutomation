@@ -271,13 +271,12 @@ struct OverviewView: View {
     private var statusRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             connectionRow
-            let config = store.incompleteConfig
-            HStack {
-                dot(.orange)
-                Text("Configuration incomplete: \(config?.skippedAutomations ?? 0) automations not running", bundle: .module)
+            if let config = store.incompleteConfig {
+                HStack {
+                    dot(.orange)
+                    Text("Configuration incomplete: \(config.skippedAutomations) automations not running", bundle: .module)
+                }
             }
-            .opacity(config == nil ? 0 : 1)
-            .accessibilityHidden(config == nil)
         }
     }
 

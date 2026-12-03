@@ -48,7 +48,7 @@ extension SharedKey where Self == AppStorageKey<AutomationsFeature.Grouping>.Def
 }
 
 extension SharedKey where Self == FileStorageKey<[HomeLocation]>.Default {
-    /// The locations of the homes from `GET /config`, for night bands in charts
+    /// The locations of the homes from `GET /homes`, for night bands in charts
     static var homeLocations: Self {
         Self[.fileStorage(.documentsDirectory.appending(component: "homeLocations.json")), default: []]
     }

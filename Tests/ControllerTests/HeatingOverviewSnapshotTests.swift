@@ -31,7 +31,7 @@ struct HeatingOverviewSnapshotTests {
     }
 
     private func room(_ name: String, ist: Double?, plan: Double = 21) -> HeatingOverviewRoom {
-        HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: name), name: name, shortName: name, ist: ist, sollPlan: plan, istSource: .roomSensor("Eve Room"))
+        HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: name), name: name, shortName: name, ist: ist, sollPlan: plan, istSource: .roomSensors(["Eve Room"]))
     }
 
     private func render(_ content: some View, _ size: CGSize, _ scheme: ColorScheme, precision: Float = 0.988, name: String, test: String) {
@@ -78,8 +78,8 @@ struct HeatingOverviewSnapshotTests {
 
     @Test("two rooms with the same short label keep their own bar and selection")
     func sameShortLabel() {
-        let rooms = [HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: "Bad - OG"), name: "Bad OG", shortName: "Bad", ist: 19, sollPlan: 21, istSource: .roomSensor("Eve Room")),
-                     HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: "Bad - EG"), name: "Bad EG", shortName: "Bad", ist: 22, sollPlan: 21, istSource: .roomSensor("Eve Room"))]
+        let rooms = [HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: "Bad - OG"), name: "Bad OG", shortName: "Bad", ist: 19, sollPlan: 21, istSource: .roomSensors(["Eve Room"])),
+                     HeatingOverviewRoom(roomID: HeatingPreviewData.roomID(named: "Bad - EG"), name: "Bad EG", shortName: "Bad", ist: 22, sollPlan: 21, istSource: .roomSensors(["Eve Room"]))]
         for scheme in [ColorScheme.light, .dark] {
             let view = HeatingOverviewView(rooms: rooms, selectedRoomID: HeatingPreviewData.roomID(named: "Bad - EG")) { _ in }
                 .padding(16)

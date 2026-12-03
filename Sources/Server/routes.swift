@@ -7,6 +7,9 @@ import Shared
 import Vapor
 
 func routes(_ app: Application) throws {
+    // The version header goes on every response, so it is the outermost middleware.
+    app.middleware.use(ApiVersionMiddleware(), at: .beginning)
+
     // Create auth middleware
     let authMiddleware = TokenAuthenticationMiddleware(
         expectedToken: app.authToken,
@@ -44,9 +47,9 @@ func routes(_ app: Application) throws {
     // OpenAPI routes - now protected with BOTH auth + request injection
     let requestInjectionMiddleware = OpenAPIRequestInjectionMiddleware()
     let transport = VaporTransport(
-        routesBuilder: authenticatedRoutes.grouped(requestInjectionMiddleware)
+        routesBuilder: authenticatedRoutes.grouped(ConditionalGetMiddleware()).grouped(requestInjectionMiddleware)
     )
 
     let handler = OpenAPIController()
-    try handler.registerHandlers(on: transport, middlewares: [ErrorHandlingMiddleware()])
+    try handler.registerHandlers(on: transport, configuration: Configuration(dateTranscoder: FractionalDateTranscoder()), middlewares: [ErrorHandlingMiddleware()])
 }

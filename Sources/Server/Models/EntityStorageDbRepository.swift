@@ -79,7 +79,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
             .compactMap { EntityStorageItem(entity: entity, change: $0, withLastReport: true) }
     }
 
-    private func findEntity(_ key: PropertyKey) async throws -> EntityDbItem? {
+    func findEntity(_ key: PropertyKey) async throws -> EntityDbItem? {
         let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue)
         let ownerQuery = switch key.owner {
         case .function(let id): query.filter(\.$functionId == id.raw)

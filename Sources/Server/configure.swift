@@ -382,6 +382,8 @@ public func configure(_ app: Application) async throws {
     // MARK: - register routes
 
     // register routes
+    // Histories compress well; the app's URLSession decompresses by itself.
+    app.http.server.configuration.responseCompression = .enabled
     try routes(app)
 
     app.logger.notice("StarActorSystem server ready, waiting for adapter on /adapter/v1")

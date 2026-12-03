@@ -214,14 +214,17 @@ struct HeatingInfoBubble: View {
 
     private var sourceText: String {
         switch room.istSource {
-        case .roomSensor(let name): return String(localized: "Room sensor \(name)", bundle: .module)
+        case .roomSensors(let names):
+            return names.count == 1 ? String(localized: "Room sensor \(names[0])", bundle: .module) : String(localized: "Average of the room sensors", bundle: .module)
+        case .thermometers: return String(localized: "Average of room sensors and thermostats", bundle: .module)
         case .thermostats(let names): return names.count == 1 ? String(localized: "Thermostat", bundle: .module) : String(localized: "Average of \(names.count) thermostats", bundle: .module)
         }
     }
 
     private var sourceSymbol: String {
         switch room.istSource {
-        case .roomSensor: return "thermometer.medium"
+        case .roomSensors: return "thermometer.medium"
+        case .thermometers: return "thermometer.medium"
         case .thermostats: return "heater.vertical"
         }
     }

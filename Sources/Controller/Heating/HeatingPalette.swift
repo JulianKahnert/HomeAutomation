@@ -30,6 +30,15 @@ enum HeatingPalette {
         Color(white: scheme == .dark ? 0.68 : 0.38)
     }
 
+    /// The colour of a thermometer's line and key dot, stable per index in `HeatingRoomDetail.thermometers`. Blue, orange
+    /// and green are left to the gap and the valves; dark mode takes lighter tones.
+    static func thermometer(_ index: Int, scheme: ColorScheme) -> Color {
+        let light: [(Double, Double, Double)] = [(0.0, 0.6, 0.62), (0.58, 0.35, 0.82), (0.85, 0.28, 0.5), (0.55, 0.42, 0.25), (0.3, 0.35, 0.8), (0.6, 0.6, 0.1)]
+        let dark: [(Double, Double, Double)] = [(0.35, 0.82, 0.84), (0.75, 0.6, 1.0), (1.0, 0.5, 0.7), (0.82, 0.65, 0.45), (0.55, 0.62, 1.0), (0.88, 0.85, 0.35)]
+        let tone = (scheme == .dark ? dark : light)[index % light.count]
+        return Color(red: tone.0, green: tone.1, blue: tone.2)
+    }
+
     /// The neutral grey of a selection: the pill on a room name, the range segment.
     static let softFill = Color.secondary.opacity(0.14)
 

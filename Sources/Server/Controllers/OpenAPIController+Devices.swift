@@ -26,32 +26,6 @@ extension OpenAPIController {
         guard let id = UUID(uuidString: text) else { throw Abort(.badRequest, reason: "Invalid \(name) id: \(text)") }
         return id
     }
-
-    func getFunctionHistory(_ input: Operations.GetFunctionHistory.Input) async throws -> Operations.GetFunctionHistory.Output {
-        guard let type = CharacteristicsType(rawValue: input.query.characteristicType) else {
-            throw Abort(.badRequest, reason: "Invalid characteristic type: \(input.query.characteristicType)")
-        }
-        let functionId = try Self.id(input.path.functionId, named: "function")
-        let limit = Self.clampedLimit(input.query.limit)
-        let startDate = input.query.startDate
-        let cursor = input.query.cursor
-        let until = [input.query.endDate, cursor].compactMap { $0 }.min()
-        let page = try await request.application.deviceCatalog.store.history(ofFunction: functionId,
-                                                                             characteristicType: type,
-                                                                              from: startDate,
-                                                                              until: until,
-                                                                              limit: limit,
-                                                                              includePrevious: input.query.includePrevious ?? false)
-        let shown = page.items
-        let isLastPage = !page.hasMore
-        let schemaItems = shown.map { reading in
-            Components.Schemas.EntityHistoryItem(valueKind: type.rawValue,
-                                                 value: reading.value(of: type).map { .init($0) },
-                                                 timestamp: reading.timestamp)
-        }
-        let next = isLastPage ? nil : Self.nextHistoryCursor(lastTimestamp: schemaItems.last?.timestamp, startDate: startDate)
-        return .ok(.init(body: .json(.init(items: schemaItems, nextCursor: next))))
-    }
 }
 
 extension Components.Schemas.DeviceListItem {

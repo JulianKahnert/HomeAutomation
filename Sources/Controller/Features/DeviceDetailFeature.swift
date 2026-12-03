@@ -148,7 +148,7 @@ struct PropertyCardFeature: Sendable {
         let valueKind = state.property.valueKind
         let range = state.dateRange
         return .run { send in
-            var cursor: Date?
+            var cursor: String?
             repeat {
                 let response = try await serverClient.getFunctionHistory(functionId, valueKind, range.lowerBound, range.upperBound, cursor, 1000, true)
                 await send(.historyResponse(.success(response)))

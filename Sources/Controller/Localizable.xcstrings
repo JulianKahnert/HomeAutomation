@@ -321,6 +321,28 @@
         }
       }
     },
+    "Average of room sensors and thermostats": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mittel aus Raumsensoren und Thermostaten"
+          }
+        }
+      }
+    },
+    "Average of the room sensors": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mittel der Raumsensoren"
+          }
+        }
+      }
+    },
     "Average of the thermostats": {
       "extractionState": "manual",
       "localizations": {
@@ -2678,6 +2700,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Alle Werte"
+          }
+        }
+      }
+    },
+    "Room sensors": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Raumsensoren"
+          }
+        }
+      }
+    },
+    "Thermostats": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thermostate"
+          }
+        }
+      }
+    },
+    "%@: no value": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: kein Wert"
+          }
+        }
+      }
+    },
+    "%@: %@, %@ to the actual value": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %@, %@ zum Istwert"
           }
         }
       }

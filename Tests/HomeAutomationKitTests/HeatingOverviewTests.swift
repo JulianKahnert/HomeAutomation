@@ -22,8 +22,7 @@ struct HeatingOverviewTests {
                            temperatureKey: id(place, "Thermo"),
                            valvePositionKey: id(place, "Thermo", .valvePosition),
                                              functions: [id(place, "Thermo").function.unwrapped])],
-                           roomSensor: sensor,
-                           roomSensorName: sensor == nil ? nil : "Sensor",
+                           roomSensors: sensor.map { [.init(name: "Sensor", key: $0)] } ?? [],
                            plan: nil)
     }
 
@@ -59,7 +58,7 @@ struct HeatingOverviewTests {
         #expect(bad.ist == 18.5)
         #expect(bad.sollPlan == 21)
         #expect(bad.delta == -2.5)
-        #expect(bad.istSource == .roomSensor("Sensor"))
+        #expect(bad.istSource == .thermometers(["Sensor", "Thermo"]))
     }
 
     @Test("without a sensor the source is the thermostats")
@@ -131,9 +130,8 @@ struct HeatingOverviewTests {
         let old = HeatingFixture(timestamp: now.addingTimeInterval(-8 * 86_400), action: .setTargetTemperature(id("Bad", "Thermo", .heating), celsius: target), reason: .plan, planTargetInC: target)
         let detail = HeatingRoomDetailBuilder(storage: MockStorageRepository(items: items + [old.planTargetItem()].compactMap { $0 }),
                                               journal: seededJournal([old]),
-                                              now: { now },
-                                              calendar: berlin)
-        let result = try await HeatingOverviewBuilder(detail: detail, calendar: berlin).overview(for: [room("Bad", sensor: sensor)])
+                                              now: { now })
+        let result = try await HeatingOverviewBuilder(detail: detail).overview(for: [room("Bad", sensor: sensor)])
         return result.heatmap
     }
 

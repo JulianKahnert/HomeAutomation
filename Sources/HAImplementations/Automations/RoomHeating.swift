@@ -24,7 +24,7 @@ public struct RoomHeating: Automatable {
     /// `nil` for a room without a plan of its own: it follows the standard plan.
     public let plan: HeatingPlan?
     public let configuration: HeatingConfiguration
-    /// The room's own temperature sensor; `nil` when the actual value is the mean of the radiators.
+    /// The room's own temperature sensor; `nil` when the actual value is the mean of the radiators alone; with it, the mean of the room sensors and the radiators together. Display only.
     public let roomSensor: FunctionQuery?
     /// The name of the room in the Heizung tab; `nil` shows the room.
     public let displayName: String?
@@ -53,7 +53,8 @@ public struct RoomHeating: Automatable {
     /// - Parameters:
     ///   - roomID: The identity of the heating room (the directory's).
     ///   - directory: The directory the queries are resolved in.
-    public func heatingSources(roomID: RoomID, directory: any FunctionDirectory) async -> HeatingRoomSources {
+    ///   - timeZone: The time zone of the home the room stands in.
+    public func heatingSources(roomID: RoomID, directory: any FunctionDirectory, timeZone: TimeZone = HeatingRoomSources.defaultTimeZone) async -> HeatingRoomSources {
         var sourceRadiators: [HeatingRoomSources.Radiator] = []
         for radiator in radiators {
             let valves = await directory.entries(matching: radiator.valvePositionQuery)
@@ -85,18 +86,17 @@ public struct RoomHeating: Automatable {
                 }
             }
         }
-        var sensorKey: PropertyKey?
-        var sensorName: String?
-        // One series draws the room's temperature, so a room with several sensors shows the first one in the directory's order.
-        if let roomSensor, let entry = await directory.entries(matching: roomSensor).first {
-            sensorKey = entry.key
-            sensorName = entry.place.deviceLabel
+        var sensors: [HeatingRoomSources.RoomSensor] = []
+        if let roomSensor {
+            for entry in await directory.entries(matching: roomSensor) {
+                sensors.append(.init(name: entry.place.deviceLabel ?? room.name, key: entry.key))
+            }
         }
         var sources = HeatingRoomSources(roomID: roomID,
                                          name: displayName ?? room.name,
                                          radiators: sourceRadiators,
-                                         roomSensor: sensorKey,
-                                         roomSensorName: sensorName,
+                                         roomSensors: sensors,
+                                         timeZone: timeZone,
                                          plan: effectivePlan,
                                          followsFireplace: contacts.contains { $0.source == .fireplace },
                                          contacts: sourceContacts)

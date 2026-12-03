@@ -92,10 +92,13 @@ public struct HeatingOverview: Sendable, Codable, Equatable {
     public let rooms: [HeatingOverviewRoom]
     /// Room × day × segment for the last seven local days, today included.
     public let heatmap: [HeatingHeatmapCell]
+    /// The time zone the heatmap days were cut in: the home's of the first room. The week heatmap labels its days with it.
+    public let timeZone: TimeZone
 
-    public init(rooms: [HeatingOverviewRoom], heatmap: [HeatingHeatmapCell] = []) {
+    public init(rooms: [HeatingOverviewRoom], heatmap: [HeatingHeatmapCell] = [], timeZone: TimeZone = HeatingRoomSources.defaultTimeZone) {
         self.rooms = rooms
         self.heatmap = heatmap
+        self.timeZone = timeZone
     }
 }
 
@@ -103,37 +106,19 @@ public struct HeatingOverview: Sendable, Codable, Equatable {
 /// follow the very same rules as the detail.
 public struct HeatingOverviewBuilder: Sendable {
     private let detail: HeatingRoomDetailBuilder
-    private let calendar: Calendar
 
-    /// - Parameter calendar: Decides the local days and segment boundaries; Europe/Berlin by default.
-    public init(detail: HeatingRoomDetailBuilder, calendar: Calendar = HeatingOverviewBuilder.berlin) {
+    /// The days and segment boundaries follow the time zone of each room's home.
+    public init(detail: HeatingRoomDetailBuilder) {
         self.detail = detail
-        self.calendar = calendar
     }
 
-    public static let berlin: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Europe/Berlin") ?? .current
-        return calendar
-    }()
-
-    /// Loads the rooms at the same time; the result keeps their order. The overview needs no events.
+    /// Reads the week of all rooms in one history batch; the result keeps the order of the rooms. The overview needs no events.
     public func overview(for rooms: [HeatingRoomSources]) async throws -> HeatingOverview {
-        let weeks = try await withThrowingTaskGroup(of: (Int, HeatingRoomDetail).self) { group in
-            for (index, room) in rooms.enumerated() {
-                group.addTask { (index, try await detail.detail(for: room, range: .week, includeEvents: false)) }
-            }
-            var weeks: [Int: HeatingRoomDetail] = [:]
-            for try await (index, week) in group {
-                weeks[index] = week
-            }
-            return weeks
-        }
+        let weeks = try await detail.details(for: rooms, range: .week, includeEvents: false)
         var result: [HeatingOverviewRoom] = []
         var cells: [HeatingHeatmapCell] = []
-        for (index, room) in rooms.enumerated() {
-            guard let week = weeks[index] else { continue }
-            cells += Self.heatmap(for: week, calendar: calendar)
+        for (room, week) in zip(rooms, weeks) {
+            cells += Self.heatmap(for: week, calendar: room.calendar)
             result.append(HeatingOverviewRoom(roomID: room.roomID,
                                               name: room.name,
                                               shortName: room.shortName ?? Self.shortName(room.name),
@@ -142,12 +127,12 @@ public struct HeatingOverviewBuilder: Sendable {
                                               istSource: week.istSource,
                                               followsFireplace: room.followsFireplace))
         }
-        return HeatingOverview(rooms: result, heatmap: cells)
+        return HeatingOverview(rooms: result, heatmap: cells, timeZone: rooms.first?.timeZone ?? HeatingRoomSources.defaultTimeZone)
     }
 
     /// Buckets the week grid by local day and six-hour segment. Bucketing by the local clock keeps the
     /// segments right on days with 23 or 25 hours.
-    public static func heatmap(for week: HeatingRoomDetail, calendar: Calendar = berlin) -> [HeatingHeatmapCell] {
+    public static func heatmap(for week: HeatingRoomDetail, calendar: Calendar) -> [HeatingHeatmapCell] {
         guard let last = week.end else { return [] }
         let firstDay = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: last)) ?? last
         var buckets: [Date: [Int: [HeatingSample]]] = [:]
@@ -167,7 +152,7 @@ public struct HeatingOverviewBuilder: Sendable {
         }
     }
 
-    static func shortName(_ name: String) -> String {
+    public static func shortName(_ name: String) -> String {
         name.replacingOccurrences(of: " - ", with: " ")
     }
 }

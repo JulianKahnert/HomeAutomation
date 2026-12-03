@@ -100,6 +100,8 @@ docker logs -f homeautomation-config-template-db-1
 
 The Vapor HTTP server (port 8080) requires token-based authentication for all endpoints.
 
+**Every route MUST sit behind `TokenAuthenticationMiddleware`.** There is no route outside it, no exception, not even health or version checks: the server is reachable from the public internet. Register every route, OpenAPI handler and WebSocket on `authenticatedRoutes` in `Sources/Server/routes.swift`, never on `app` directly. A new endpoint gets a test that it answers 401 without a valid token.
+
 #### Configuration
 
 ```bash
@@ -223,6 +225,21 @@ AUTH_TOKEN=your-secure-token-here
 ```
 
 The schema is one initial migration, documented in `docs/database-schema.md`. A new value kind costs a `CharacteristicsType` case, its descriptor and the adapter mapping (`CODING_STANDARDS.md`, "Database and API schema updates"); no migration, no model field.
+
+## API direction
+
+The Controller's HTTP API is generic read access to stored data; display logic (charts, heating grid, heatmap, events) lives in the app, built with the shared `HAModels` builders. `X-API-Version` (now `2`, `ApiVersion.current`) goes up with every change an app of the previous version cannot read; `ServerClient.serverAPIVersion` and `supportedAPIVersion` tell "server too old/new".
+
+- `POST /history/query`: the history of up to 100 `PropertyKey`s per request (range at most 366 days, an entry budget of 100 000 across all keys served in request order, a key the budget cuts or does not reach is `truncated` and continues by its cursor, `includePrevious`, `includeOrigin`, `limitPerKey`, a tie-safe opaque cursor per key, a status per key: `ok`, `unknownKey`, `invalidKey`, `truncated`). Safe and idempotent; the only way to read a history. Function-level keys read "whatever room or name the device had" (the entity is keyed by the function id).
+- `GET /properties` (directory with place, value kind, current value), `GET /homes` (id, name, IANA time zone, location; the time zone comes from the optional `timeZone` of `HomeLocation` in the config, Europe/Berlin without it).
+- `GET /heating/rooms`: the heating configuration resolved to keys, the standard plan applied, with a weak ETag (`ConditionalGetMiddleware`); `GET /journal/commands`: the executed heating commands.
+- The heating builders (`HeatingRoomDetailBuilder`, `HeatingOverviewBuilder`, `HeatingEventBuilder`) read through `HeatingHistoryReading` (one batch of keys and a range) and `HeatingCommandReading` (reaches back `HeatingCommandLookback` before the range). The app implements both over `ServerClient` (`ServerClient+Heating.swift`: one `POST /history/query` per screen load, 100 keys at most per request, cursors followed); tests use `StorageHistoryReader`/`JournalCommandReader` over memory. The days and the plan follow `HeatingRoomSources.timeZone`, the time zone of the room's home.
+- Responses are gzip-compressed; the generated schemas of responses use open strings instead of enums (a newer server may add values), errors of the new endpoints are `Problem` (`type?`, `title`, `detail?`). Dates carry fractional seconds (`FractionalDateTranscoder`).
+
+Boundary: anything that drives a push or a Live Activity is computed by the server and only displayed by the app. Two endpoints stay domain endpoints for that reason (the removed domain-shaped reads were `GET /heating/overview`, `GET /heating/rooms/{roomId}`, `GET /entities/history` and `GET /functions/{functionId}/history`):
+
+- `GET /heating/fireplaces`: `asksAt`/`endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off; the room list also covers `FireplaceTimeout`/`FireplaceReminder` rooms, and the "Kamin an?" push action looks the room up by home/room name through it.
+- `GET /windowstates`: same content as the window Live Activity pushes.
 
 ## CI / GitHub Actions
 

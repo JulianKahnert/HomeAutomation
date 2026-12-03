@@ -86,3 +86,26 @@ public struct HeatingConfiguration: Sendable, Codable, Equatable {
         self.windowDelay = windowDelay
     }
 }
+
+public extension Time.Weekday {
+    /// The name of the weekday on the wire: lowercase English (`monday`).
+    var wireName: String {
+        switch self {
+        case .sunday: return "sunday"
+        case .monday: return "monday"
+        case .tuesday: return "tuesday"
+        case .wednesday: return "wednesday"
+        case .thursday: return "thursday"
+        case .friday: return "friday"
+        case .saturday: return "saturday"
+        }
+    }
+
+    /// `nil` for a name this version does not know.
+    init?(wireName: String) {
+        guard let day = Self.allWeekdays.first(where: { $0.wireName == wireName }) else { return nil }
+        self = day
+    }
+
+    private static let allWeekdays: [Time.Weekday] = [.sunday, .monday, .tuesday, .wednesday, .thursday, .friday, .saturday]
+}

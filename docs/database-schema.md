@@ -37,7 +37,7 @@ Key lengths: an InnoDB index key may be 3072 bytes (DYNAMIC row format) and a ut
 ## Queries and their indexes
 
 - Newest change per entity (`getAllCurrent`, once at start): a `LATERAL` subquery per directory entry, one backward dive into `idx_entityChanges_entity_timestamp` (needs MySQL 8.0.14+).
-- History and the newest changes of an entity: `idx_entityChanges_entity_timestamp`, ordered by `timestamp DESC, id DESC` (the primary key is part of every secondary index, so there is no filesort). A history page that ends on a timestamp shared by several rows can skip the rest of them: the cursor is a timestamp only.
+- History and the newest changes of an entity: `idx_entityChanges_entity_timestamp`, ordered by `timestamp DESC, id DESC` (the primary key is part of every secondary index, so there is no filesort). `POST /history/query` pages by a cursor of `(timestamp, id)`, so a page that ends on a timestamp shared by several rows continues exactly after its last row; the older `getHistory(for:...)` of `StorageRepository` (used by the heating tests and the home manager) still pages by timestamp only.
 - Retention and the hourly rollup run per entity and in bounded steps, each an exact range on `(entityId, timestamp)`: the raw-row delete in batches of 10 000, the rollup in one transaction per entity and at most one day, so a failed run resumes where it stopped.
 - Journal cleanup: one batched delete per kind (5 000 rows a statement) on `idx_journal_kind_timestamp`; a command with a heating reason stays for good.
 - Timestamps come back from DATETIME(6) at microsecond precision; the home manager compares them at that precision when it merges memory and database history.

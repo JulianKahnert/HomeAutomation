@@ -7,18 +7,30 @@
 
 import Foundation
 import HAModels
+import HTTPTypes
 import Logging
+import OpenAPIRuntime
 import OpenAPIURLSession
 import Synchronization
 
 public final class ServerClient: Sendable {
     private static let logger = Logger(label: "ServerClient")
-    private let client: Client
+    let client: Client
     private let url: URL
     private let session: URLSession
     private let ownsSession: Bool
     // A Mutex because `invalidate()` may run on any thread while requests are in flight.
     private let invalidated = Mutex(false)
+    let hooks: ClientHooks
+    /// The heating rooms of the last answer with the `ETag` that came with it: the configuration changes with a deploy only.
+    let heatingRoomsCache = Mutex<(etag: String, rooms: [HeatingRoomSources])?>(nil)
+
+    /// The version of the HTTP contract this app is built for (`X-API-Version`).
+    public static let supportedAPIVersion = 2
+
+    /// The `X-API-Version` of the newest response; `nil` before the first one, or from a server that sends none (older than 2).
+    /// An app can show "server too old" or "too new" by comparing it with ``supportedAPIVersion``.
+    public var serverAPIVersion: Int? { hooks.value }
 
     public init(url: URL, authToken: String? = nil) {
         // Create URLSession with authentication header if token is provided
@@ -39,10 +51,24 @@ public final class ServerClient: Sendable {
         self.url = url
         self.session = session
         self.ownsSession = ownsSession
+        let box = ClientHooks()
+        self.hooks = box
         self.client = Client(
             serverURL: url,
-            transport: URLSessionTransport(configuration: .init(session: session))
+            configuration: Configuration(dateTranscoder: FractionalDateTranscoder()),
+            transport: URLSessionTransport(configuration: .init(session: session)),
+            middlewares: [box]
         )
+    }
+
+    /// A client over another transport; for tests.
+    init(url: URL, transport: any ClientTransport) {
+        self.url = url
+        self.session = URLSession.shared
+        self.ownsSession = false
+        let box = ClientHooks()
+        self.hooks = box
+        self.client = Client(serverURL: url, configuration: Configuration(dateTranscoder: FractionalDateTranscoder()), transport: transport, middlewares: [box])
     }
 
     /// `true` after `invalidate()`.
@@ -92,13 +118,20 @@ public final class ServerClient: Sendable {
         return try ConfigState.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
-    /// The locations of the homes from `GET /config`, which is not part of the OpenAPI spec because its
-    /// automations are polymorphic JSON; only `homes` is decoded.
+    /// The homes of the directory with their IANA time zone, from `GET /homes`.
+    public func getHomes() async throws -> [HomeInfo] {
+        try await client.getHomes().ok.body.json.compactMap { home in
+            UUID(uuidString: home.id).map {
+                HomeInfo(id: HomeID($0), name: home.name, timeZone: home.timeZone, location: home.location.map { Location(latitude: $0.latitude, longitude: $0.longitude) })
+            }
+        }
+    }
+
+    /// The locations of the homes, for sunrise and sunset: the homes `GET /homes` gives a location for.
     public func getHomeLocations() async throws -> [HomeLocation] {
-        struct Config: Decodable { let homes: [HomeLocation]? }
-        let (data, response) = try await session.data(from: url.appending(path: "config"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try JSONDecoder().decode(Config.self, from: data).homes ?? []
+        try await getHomes().compactMap { home in
+            home.location.map { HomeLocation(home: HomeName(home.name), location: $0, timeZone: home.timeZone) }
+        }
     }
 
     public func getRuns(automation name: String, startDate: Date? = nil, endDate: Date? = nil, limit: Int? = nil) async throws -> [AutomationRun] {
@@ -170,34 +203,6 @@ public final class ServerClient: Sendable {
                                   staleDate: try body.staleDateIsoTimeStamp.map { try Date($0, strategy: .iso8601) })
     }
 
-    public func getEntityHistory(
-        key: PropertyKey,
-        startDate: Date? = nil,
-        endDate: Date? = nil,
-        cursor: Date? = nil,
-        limit: Int = 100,
-        includePrevious: Bool = false
-    ) async throws -> EntityHistoryResponse {
-        let query = try Operations.GetEntityHistory.Input.Query(
-            level: try Self.apiLevel(key.owner.level),
-            id: key.owner.rawID.uuidString,
-            characteristicType: key.type.rawValue,
-            startDate: startDate,
-            endDate: endDate,
-            cursor: cursor,
-            limit: limit,
-            includePrevious: includePrevious
-        )
-
-        let response = try await client.getEntityHistory(query: query)
-        let historyResponse = try response.ok.body.json
-
-        return EntityHistoryResponse(
-            items: historyResponse.items.map(EntityHistoryItem.init),
-            nextCursor: historyResponse.nextCursor
-        )
-    }
-
     /// All devices with battery, room, zones and the reachability the server derived.
     public func getDevices() async throws -> [DeviceListItem] {
         try await client.getDevices().ok.body.json.compactMap(DeviceListItem.init)
@@ -223,42 +228,6 @@ public final class ServerClient: Sendable {
                 return DevicePlacementInfo(roomId: roomId, roomName: placement.roomName, from: placement.from, until: placement.until)
             }
         )
-    }
-
-    /// The history of one property over its function, newest first.
-    public func getFunctionHistory(
-        functionId: UUID,
-        valueKind: String,
-        startDate: Date? = nil,
-        endDate: Date? = nil,
-        cursor: Date? = nil,
-        limit: Int = 100,
-        includePrevious: Bool = false
-    ) async throws -> EntityHistoryResponse {
-        let response = try await client.getFunctionHistory(
-            path: .init(functionId: functionId.uuidString),
-            query: .init(characteristicType: valueKind, startDate: startDate, endDate: endDate, cursor: cursor, limit: limit, includePrevious: includePrevious)
-        )
-        let body = try response.ok.body.json
-        return EntityHistoryResponse(items: body.items.map(EntityHistoryItem.init), nextCursor: body.nextCursor)
-    }
-
-    /// The rooms of the heating overview: actual, plan target and source of the actual value per room.
-    public func getHeatingOverview() async throws -> HeatingOverview {
-        let response = try await client.getHeatingOverview()
-        let body = try response.ok.body.json
-        return try HeatingOverview(rooms: body.rooms.map {
-            try HeatingOverviewRoom(roomID: RoomID(try Self.uuid($0.roomId)),
-                                    name: $0.name,
-                                    shortName: $0.shortName,
-                                    ist: $0.ist,
-                                    sollPlan: $0.sollPlan,
-                                    delta: $0.delta,
-                                istSource: HeatingIstSource($0.istSource),
-                                followsFireplace: $0.followsFireplace)
-        }, heatmap: try body.heatmap.map {
-            HeatingHeatmapCell(roomID: RoomID(try Self.uuid($0.roomId)), day: $0.day, segment: $0.segment, delta: $0.delta)
-        })
     }
 
     /// The fireplaces the configuration names, each with the room it stands in and its state (glossary: fireplace mode).
@@ -296,31 +265,6 @@ public final class ServerClient: Sendable {
         return id
     }
 
-    /// The time grid of a heating room (glossary: actual, plan target, Δ). Throws when the server answers
-    /// 400 (unknown range) or 404 (no heating automation for the room).
-    public func getHeatingRoom(roomID: RoomID, range: HeatingRange) async throws -> HeatingRoomDetail {
-        let response = try await client.getHeatingRoom(path: .init(roomId: roomID.raw.uuidString), query: .init(range: range.rawValue))
-        let body = try response.ok.body.json
-        guard let detailRange = HeatingRange(rawValue: body.range) else {
-            throw InvalidResponseError(reason: "Unknown heating range \(body.range)")
-        }
-        let source = try HeatingIstSource(body.istSource)
-        return HeatingRoomDetail(roomID: roomID,
-                                 name: body.name,
-                                 range: detailRange,
-                                 istSource: source,
-                                 radiators: body.radiators,
-                                 samples: body.samples.map { HeatingSample(date: $0.date, ist: $0.ist, sollPlan: $0.sollPlan, valves: $0.valves) },
-                                 lastIst: body.lastIst,
-                                 events: (body.events ?? []).compactMap { event in
-                                     guard let source = HeatingEventSource(rawValue: event.source) else {
-                                         // A source this app does not know is a newer server or a bug: never drop it silently.
-                                         Self.logger.warning("Dropped a heating event of an unknown source", metadata: ["source": "\(event.source)", "roomId": "\(body.roomId)"])
-                                         return nil
-                                     }
-                                     return HeatingEvent(source: source, title: event.title, reason: event.reason, start: event.start, end: event.end, pin: event.pin)
-                                 })
-    }
 }
 
 extension Components.Schemas.PropertyKey {
@@ -353,21 +297,6 @@ extension FireplaceState {
     /// Takes the question and the end the server named, so an app of another version shows when this server asks and ends.
     init(_ body: Components.Schemas.Fireplace) {
         self.init(isOn: body.isOn, since: body.since, asksAt: body.asksAt, isAsking: body.isAsking ?? false, endsAt: body.endsAt)
-    }
-}
-
-extension HeatingIstSource {
-    /// Throws when the server names a room sensor without its name: that is a server bug, not an empty name.
-    init(_ source: Components.Schemas.HeatingIstSource) throws {
-        switch source.kind {
-        case .roomSensor:
-            guard let name = source.names.first else {
-                throw InvalidResponseError(reason: "A room sensor without a name")
-            }
-            self = .roomSensor(name)
-        case .thermostats:
-            self = .thermostats(source.names)
-        }
     }
 }
 
@@ -419,16 +348,6 @@ extension AutomationRun {
                   trigger: AutomationTrigger(kind: kind, key: run.trigger.key.flatMap(PropertyKey.init), summary: run.trigger.summary),
                   outcome: outcome,
                   errorDescription: run.errorDescription)
-    }
-}
-
-extension EntityHistoryItem {
-    init(_ item: Components.Schemas.EntityHistoryItem) {
-        self.init(timestamp: item.timestamp,
-                  origin: item.origin,
-                  lastReport: item.lastReport,
-                  valueKind: item.valueKind,
-                  value: item.value.map(Value.init))
     }
 }
 
@@ -492,5 +411,75 @@ extension DeviceListItem {
                   batteryLevel: item.batteryLevel,
                   isReachable: item.isReachable,
                   lastSeen: item.lastSeen)
+    }
+}
+
+/// Two things the generated client does not do: it remembers the `X-API-Version` of the newest response, and it sends and
+/// reads the `ETag` of `GET /heating/rooms` as plain HTTP headers (the generator percent-encodes declared header values).
+final class ClientHooks: ClientMiddleware, Sendable {
+    private let stored = Mutex<Int?>(nil)
+
+    /// The conditional request of the `GET /heating/rooms` call running in this task. A task local, so overlapping calls each
+    /// have their own and the middleware reads and writes the one of its own call.
+    @TaskLocal static var conditional: ConditionalRequest?
+
+    var value: Int? { stored.withLock { $0 } }
+
+    func intercept(_ request: HTTPRequest,
+                   body: HTTPBody?,
+                   baseURL: URL,
+                   operationID: String,
+                   next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)) async throws -> (HTTPResponse, HTTPBody?) {
+        var request = request
+        let isRooms = operationID == "getHeatingRooms"
+        let conditional = isRooms ? Self.conditional : nil
+        if let tag = conditional?.send { request.headerFields[.ifNoneMatch] = tag }
+        let (response, responseBody) = try await next(request, body, baseURL)
+        conditional?.received = response.headerFields[.eTag]
+        if let name = HTTPField.Name("X-API-Version"), let header = response.headerFields[name], let version = Int(header) {
+            stored.withLock { $0 = version }
+        }
+        return (response, responseBody)
+    }
+}
+
+/// The `ETag` one call of `GET /heating/rooms` sends and the one it gets back.
+final class ConditionalRequest: Sendable {
+    let send: String?
+    private let answer = Mutex<String?>(nil)
+
+    init(send: String?) { self.send = send }
+
+    var received: String? {
+        get { answer.withLock { $0 } }
+        set { answer.withLock { $0 = newValue } }
+    }
+}
+
+/// Writes dates with fractional seconds (a history needs them to order changes inside one second) and reads both forms.
+struct FractionalDateTranscoder: DateTranscoder {
+    func encode(_ date: Date) throws -> String {
+        date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    func decode(_ dateString: String) throws -> Date {
+        if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(dateString) { return date }
+        return try Date.ISO8601FormatStyle().parse(dateString)
+    }
+}
+
+/// A home of the directory, as `GET /homes` names it.
+public struct HomeInfo: Sendable, Equatable {
+    public let id: HomeID
+    public let name: String
+    /// An IANA time zone name.
+    public let timeZone: String
+    public let location: Location?
+
+    public init(id: HomeID, name: String, timeZone: String, location: Location? = nil) {
+        self.id = id
+        self.name = name
+        self.timeZone = timeZone
+        self.location = location
     }
 }

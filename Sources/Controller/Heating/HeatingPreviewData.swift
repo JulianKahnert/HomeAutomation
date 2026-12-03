@@ -24,6 +24,10 @@ enum HeatingPreviewData {
         let id: String
         var roomID: RoomID { HeatingPreviewData.roomID(named: id) }
         let radiators: [String]
+        /// The room sensors; the actual value is the mean of the room sensors and the radiators together.
+        var roomSensors: [String] = []
+        /// Indices of `roomSensors` that never report: they are silent, and the actual value is the mean of the others.
+        var silentSensors: Set<Int> = []
         /// Δ at "now"; `nil`: the room has no actual value (and had none since `lastIst`).
         let delta: Double?
         /// A daily heat-up after the morning plan switch, so the gap shows orange and blue.
@@ -41,11 +45,17 @@ enum HeatingPreviewData {
             return HeatingRoomDetail(roomID: roomID,
                                      name: id,
                                      range: range,
-                                     istSource: .thermostats(radiators),
+                                     istSource: istSource,
                                      radiators: radiators,
+                                     thermometers: roomSensors.map { HeatingThermometer(name: $0, kind: .roomSensor) }
+                                         + radiators.map { HeatingThermometer(name: $0, kind: .thermostat) },
                                      samples: samples,
                                      lastIst: delta == nil ? HeatingPreviewData.lastIstOfSilentRoom : end,
                                      events: clipped(events, to: start...end))
+        }
+
+        var istSource: HeatingIstSource {
+            roomSensors.isEmpty ? .thermostats(radiators) : .thermometers(roomSensors + radiators)
         }
 
         /// Drops what lies outside the range and pins what began before it at the range start.
@@ -58,7 +68,7 @@ enum HeatingPreviewData {
         private func sample(at date: Date) -> HeatingSample {
             let plan = HeatingPreviewData.plan(at: date)
             guard let delta else {
-                return HeatingSample(date: date, ist: nil, sollPlan: plan, valves: radiators.map { _ in nil })
+                return HeatingSample(date: date, ist: nil, sollPlan: plan, valves: radiators.map { _ in nil }, temperatures: Array(repeating: nil, count: roomSensors.count + radiators.count))
             }
             let hours = date.timeIntervalSince1970 / 3_600
             let calendar = HeatingPreviewData.calendar
@@ -77,11 +87,30 @@ enum HeatingPreviewData {
                 let demand = (plan - (ist ?? plan)) * 18 + 10 - Double(index) * 8
                 return min(max(demand, 0), 100).rounded()
             }
-            return HeatingSample(date: date, ist: ist, sollPlan: plan, valves: valves)
+            return HeatingSample(date: date, ist: ist, sollPlan: plan, valves: valves, temperatures: temperatures(around: ist))
+        }
+
+        /// The temperature of each thermometer: the room sensors and the radiators each spread evenly around the actual
+        /// value, so their mean is the actual value.
+        private func temperatures(around ist: Double?) -> [Double?] {
+            guard let ist else { return Array(repeating: nil, count: roomSensors.count + radiators.count) }
+            func spread(_ index: Int, of count: Int, step: Double) -> Double { (Double(index) - Double(count - 1) / 2) * step }
+            let sensors = roomSensors.indices.map { ist + spread($0, of: roomSensors.count, step: 0.4) }
+            let thermostats = radiators.indices.map { ist + spread($0, of: radiators.count, step: 0.5) }
+            return (sensors + thermostats).enumerated().map { index, value in
+                silentSensors.contains(index) ? nil : (value * 10).rounded() / 10
+            }
         }
     }
 
-    static let calendar = HeatingOverviewBuilder.berlin
+    /// The time zone of the previews' home, as the overview and rooms responses carry it.
+    static let timeZone = HeatingRoomSources.defaultTimeZone
+
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar
+    }()
 
     private static func previewDate(_ components: DateComponents) -> Date {
         guard let date = calendar.date(from: components) else { preconditionFailure("Not a date: \(components)") }
@@ -97,9 +126,16 @@ enum HeatingPreviewData {
         Room(id: "Bad OG", radiators: ["Eve Thermo"], delta: -3.7),
         Room(id: "Küche", radiators: ["Eve Thermo links", "Eve Thermo rechts"], delta: -1.0, events: kitchenEvents),
         Room(id: "Schlafzimmer", radiators: ["Eve Thermo"], delta: 0.2, bursts: true, events: bedroomEvents),
-        Room(id: "Arbeitszimmer", radiators: ["Eve Thermo"], delta: 0.8),
+        Room(id: "Arbeitszimmer", radiators: ["Eve Thermo links", "Eve Thermo rechts"], roomSensors: ["Eve Room", "Eve Room Regal"], delta: 0.8),
         Room(id: "Esszimmer", radiators: ["Eve Thermo"], delta: 2.1),
         Room(id: "Kaminzimmer", radiators: ["Eve Thermo"], delta: nil)
+    ]
+
+    /// Rooms only the detail previews open (they are not in the overview): a silent room sensor next to a live one and a
+    /// thermostat, and several thermostats without a room sensor.
+    static let detailOnlyRooms: [Room] = [
+        Room(id: "Gästezimmer", radiators: ["Eve Thermo"], roomSensors: ["Eve Room", "Eve Room Fenster"], silentSensors: [1], delta: -0.4),
+        Room(id: "Hobbyraum", radiators: ["Eve Thermo links", "Eve Thermo Mitte", "Eve Thermo rechts"], delta: 0.6)
     ]
 
     /// A moment of the last days: `day` of November 2026, `hour:minute` local.
@@ -152,7 +188,7 @@ enum HeatingPreviewData {
                                        shortName: shortNames[room.id] ?? room.id,
                                        ist: latest?.ist,
                                        sollPlan: latest?.sollPlan,
-                                       istSource: .thermostats(room.radiators),
+                                       istSource: room.istSource,
                                        followsFireplace: following.contains(room.id))
         }
     }
@@ -182,9 +218,10 @@ enum HeatingPreviewData {
         state.rooms = HeatingFeature.sorted(overviewRooms)
         state.updatedAt = now
         state.heatmap = heatmap
+        state.heatmapTimeZone = timeZone
         state.selectedRoomID = roomName.map { roomID(named: $0) }
         state.range = range
-        state.detail = roomName.flatMap { id in rooms.first { $0.id == id }?.detail(range) }
+        state.detail = roomName.flatMap { id in (rooms + detailOnlyRooms).first { $0.id == id }?.detail(range) }
         return state
     }
 }

@@ -114,6 +114,30 @@ struct JournalDbRepository: JournalStore {
         return try await query.sort(\.$timestamp, .ascending).all().map { try $0.toCommand() }
     }
 
+    func heatingWritesPage(functions: Set<FunctionID>, start: Date, end: Date, after: (timestamp: Date, id: UUID)?, limit: Int) async throws -> [ActionLogItem] {
+        guard !functions.isEmpty else { return [] }
+        var query = entries(.command)
+            .filter(\.$entityLevel == PropertyOwner.Level.function.rawValue)
+            .filter(\.$entityOwnerId ~~ functions.map(\.raw))
+            .filter(\.$reason != nil)
+            .filter(\.$commandValue != nil)
+            .filter(\.$status == ActionLogItem.Status.executed.rawValue)
+            .filter(\.$timestamp >= start)
+            .filter(\.$timestamp < end)
+        if let after {
+            // After the cursor in the order (timestamp, id); the bound date is exact to the microsecond, see `Microseconds`.
+            let bound = Microseconds.bound(Microseconds.count(of: after.timestamp))
+            query = query.group(.or) { newer in
+                newer.filter(\.$timestamp > bound)
+                newer.group(.and) { tied in
+                    tied.filter(\.$timestamp == bound)
+                    tied.filter(\.$id > after.id)
+                }
+            }
+        }
+        return try await query.sort(\.$timestamp, .ascending).sort(\.$id, .ascending).limit(limit).all().map { try $0.toCommand() }
+    }
+
     func lastHeatingWrites() async throws -> [ActionLogItem] {
         let radiators = try await entries(.command)
             .filter(\.$reason != nil)

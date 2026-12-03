@@ -5,6 +5,8 @@
 //  Created by Julian Kahnert on 05.02.25.
 //
 
+import Foundation
+
 public struct Location: Sendable, Codable, Equatable {
     public let latitude: Double
     public let longitude: Double
@@ -20,11 +22,17 @@ public struct Location: Sendable, Codable, Equatable {
 public struct HomeLocation: Sendable, Codable, Equatable {
     public let home: HomeName
     public let location: Location
+    /// The IANA name of the time zone the home lives in (`Europe/Berlin`); `nil` names none, which counts as ``HeatingRoomSources/defaultTimeZone``.
+    public let timeZone: String?
 
-    public init(home: HomeName, location: Location) {
+    public init(home: HomeName, location: Location, timeZone: String? = nil) {
         self.home = home
         self.location = location
+        self.timeZone = timeZone
     }
+
+    /// The time zone of the home; the default one for a home that names none or one this system does not know.
+    public var resolvedTimeZone: TimeZone { timeZone.flatMap(TimeZone.init(identifier:)) ?? HeatingRoomSources.defaultTimeZone }
 }
 
 /// The configuration names no location for this home, so nothing that depends on the sun or the weather can run in it.

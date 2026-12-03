@@ -22,7 +22,6 @@ struct HeatingRoomDetailTests {
                            name: "Bad",
                            radiators: [.init(name: "Thermo A", temperatureKey: thermoA, valvePositionKey: valveA, functions: [thermoA.function.unwrapped]),
                                        .init(name: "Thermo B", temperatureKey: thermoB, valvePositionKey: valveB, functions: [thermoB.function.unwrapped])],
-                           roomSensor: nil,
                            plan: nil)
     }
 
@@ -50,15 +49,43 @@ struct HeatingRoomDetailTests {
         #expect(week.samples.count == 7 * 48 + 1)
     }
 
-    @Test("the room sensor wins over the thermostats")
-    func sensorWins() async throws {
+    @Test("room sensors and thermostats count together, each once")
+    func mixedMean() async throws {
         var withSensor = sources
-        withSensor.roomSensor = sensor
-        withSensor.roomSensorName = "Sensor"
-        let heatingBuilder = builder([temp(thermoA, 30, 25), temp(sensor, 30, 21)])
-        let detail = try await heatingBuilder.detail(for: withSensor, range: .twoHours)
+        withSensor.roomSensors = [.init(name: "Sensor", key: sensor)]
+        let detail = try await builder([temp(thermoA, 30, 25), temp(thermoB, 30, 22), temp(sensor, 30, 19)]).detail(for: withSensor, range: .twoHours)
+        #expect(detail.samples.last?.ist == 22)
+        #expect(detail.istSource == .thermometers(["Sensor", "Thermo A", "Thermo B"]))
+        // Thermo B has been silent for 7 h, longer than the 6 h limit.
+        let oneSilent = try await builder([temp(thermoA, 30, 25), temp(thermoB, 7 * 60, 22), temp(sensor, 30, 19)]).detail(for: withSensor, range: .twoHours)
+        #expect(oneSilent.samples.last?.ist == 22)
+        let noneAlive = try await builder([temp(thermoA, 8 * 60, 25), temp(thermoB, 7 * 60, 22), temp(sensor, 9 * 60, 19)]).detail(for: withSensor, range: .twoHours)
+        #expect(noneAlive.samples.last?.ist == nil)
+    }
+
+    @Test("several room sensors without thermostats give their mean and name them as the source")
+    func sensorMean() async throws {
+        let sensor2 = testKey(placeId: "Bad", name: "Sensor 2", characteristicsName: nil, characteristic: .temperatureSensor)
+        var onlySensors = sources
+        onlySensors.roomSensors = [.init(name: "Sensor", key: sensor), .init(name: "Sensor 2", key: sensor2)]
+        onlySensors = HeatingRoomSources(roomID: onlySensors.roomID, name: "Bad", radiators: [], roomSensors: onlySensors.roomSensors, plan: nil)
+        let detail = try await builder([temp(sensor, 30, 20), temp(sensor2, 30, 22)]).detail(for: onlySensors, range: .twoHours)
         #expect(detail.samples.last?.ist == 21)
-        #expect(detail.istSource == .roomSensor("Sensor"))
+        #expect(detail.istSource == .roomSensors(["Sensor", "Sensor 2"]))
+    }
+
+    @Test("temperatures follow the thermometers: room sensors first, then the thermostats, nil while silent")
+    func temperaturesPerThermometer() async throws {
+        var withSensor = sources
+        withSensor.roomSensors = [.init(name: "Sensor", key: sensor)]
+        let detail = try await builder([temp(thermoA, 30, 25), temp(sensor, 30, 21)]).detail(for: withSensor, range: .twoHours)
+        #expect(detail.thermometers == [.init(name: "Sensor", kind: .roomSensor),
+                                        .init(name: "Thermo A", kind: .thermostat),
+                                        .init(name: "Thermo B", kind: .thermostat)])
+        #expect(detail.samples.last?.temperatures == [21, 25, nil])
+        let plain = try await builder([temp(thermoA, 30, 25)]).detail(for: sources, range: .twoHours)
+        #expect(plain.thermometers.map(\.kind) == [.thermostat, .thermostat])
+        #expect(plain.samples.last?.temperatures == [25, nil])
     }
 
     @Test("without a sensor the actual value is the mean of the thermostats")
@@ -123,10 +150,9 @@ struct HeatingRoomDetailTests {
         let recent = try await builder([temp(thermoA, 30, 20), temp(thermoB, 10, 22)]).detail(for: sources, range: .twoHours)
         #expect(recent.lastIst == now.addingTimeInterval(-10 * 60))
         var withSensor = sources
-        withSensor.roomSensor = sensor
-        withSensor.roomSensorName = "Sensor"
-        let viaSensor = try await builder([temp(thermoA, 5, 20), temp(sensor, 50, 21)]).detail(for: withSensor, range: .twoHours)
-        #expect(viaSensor.lastIst == now.addingTimeInterval(-50 * 60))
+        withSensor.roomSensors = [.init(name: "Sensor", key: sensor)]
+        let viaSensor = try await builder([temp(thermoA, 50, 20), temp(sensor, 5, 21)]).detail(for: withSensor, range: .twoHours)
+        #expect(viaSensor.lastIst == now.addingTimeInterval(-5 * 60))
         let none = try await builder([]).detail(for: sources, range: .twoHours)
         #expect(none.lastIst == nil)
     }

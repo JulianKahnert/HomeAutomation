@@ -26,7 +26,7 @@ struct OriginTests {
     func apiCarriesOrigin() {
         let item = EntityStorageItem(key: key, isDeviceOn: true, origin: .job("valves"))
 
-        #expect(Components.Schemas.EntityHistoryItem(item).origin == "valves")
+        #expect(Components.Schemas.HistoryEntry(PropertyChange(id: 1, timestamp: item.timestamp, value: item.value, origin: item.origin.rawValue), origin: true).o == "valves")
         #expect(EntityHistoryItem(item).origin == "valves")
     }
 }

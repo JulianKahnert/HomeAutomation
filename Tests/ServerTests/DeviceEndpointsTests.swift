@@ -15,30 +15,11 @@ import XCTVapor
 /// The values per function, in memory.
 struct MemoryFunctionStore: FunctionReadStore {
     var properties: [FunctionProperty] = []
-    var readings: [UUID: [CharacteristicsType: [FunctionReading]]] = [:]
 
     func currentProperties() async throws -> [FunctionProperty] { properties }
-
-    func history(ofFunction functionId: UUID,
-                 characteristicType: CharacteristicsType,
-                 from: Date?,
-                 until: Date?,
-                 limit: Int,
-                 includePrevious: Bool) async throws -> FunctionHistoryPage {
-        let all = (readings[functionId]?[characteristicType] ?? []).sorted { $0.timestamp > $1.timestamp }
-        let inRange = all.filter { reading in (from.map { reading.timestamp >= $0 } ?? true) && (until.map { reading.timestamp < $0 } ?? true) }
-        var page = Array(inRange.prefix(limit))
-        // Readings of the instant the page ends on belong to it.
-        if inRange.count > limit, let edge = page.last?.timestamp {
-            page = inRange.filter { $0.timestamp >= edge }
-        }
-        let hasMore = page.count < inRange.count
-        if !hasMore, includePrevious, let from, let previous = all.first(where: { $0.timestamp < from }) { page.append(previous) }
-        return FunctionHistoryPage(items: page, hasMore: hasMore)
-    }
 }
 
-/// HTTP in, JSON and status out: the device list, one device, the history of a property over its function.
+/// HTTP in, JSON and status out: the device list and one device.
 final class DeviceEndpointsTests: XCTestCase {
     var app: Application!
     private let token = "device-endpoints-token"
@@ -86,10 +67,6 @@ final class DeviceEndpointsTests: XCTestCase {
             FunctionProperty(functionId: deadBattery, characteristicType: "batterySensor", value: .number(7), timestamp: now.addingTimeInterval(-13 * 3600), lastReport: now.addingTimeInterval(-13 * 3600)),
             FunctionProperty(functionId: lampFunction, characteristicType: "switcher", value: .bool(true), timestamp: now, lastReport: nil)
         ]
-        let batteryReadings = (0..<5).map {
-            FunctionReading(functionId: motionBattery, timestamp: now.addingTimeInterval(Double(-$0) * 86400), number: Double(50 - $0), text: nil)
-        }
-        store.readings = [motionBattery: [.batterySensor: batteryReadings]]
         return store
     }
 
@@ -184,56 +161,8 @@ final class DeviceEndpointsTests: XCTestCase {
         XCTAssertEqual(status, .notFound)
     }
 
-    func testHistoryOfAPropertyOverTheFunction() async throws {
-        let start = ISO8601DateFormatter().string(from: now.addingTimeInterval(-2.5 * 86400))
-        let (status, json) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=batterySensor&startDate=\(start)")
-        XCTAssertEqual(status, .ok)
-        let items = try XCTUnwrap((json as? [String: Any])?["items"] as? [[String: Any]])
-        XCTAssertEqual(items.compactMap { $0["value"] as? Int }, [50, 49, 48])
-    }
-
-    func testHistoryIncludesThePreviousReadingWhenAsked() async throws {
-        let start = ISO8601DateFormatter().string(from: now.addingTimeInterval(-2.5 * 86400))
-        let (_, json) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=batterySensor&startDate=\(start)&includePrevious=true")
-        let items = try XCTUnwrap((json as? [String: Any])?["items"] as? [[String: Any]])
-        XCTAssertEqual(items.compactMap { $0["value"] as? Int }, [50, 49, 48, 47])
-    }
-
-    func testHistoryPagesWithTheCursor() async throws {
-        let (_, first) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=batterySensor&limit=2")
-        let page = try XCTUnwrap(first as? [String: Any])
-        XCTAssertEqual((page["items"] as? [[String: Any]])?.compactMap { $0["value"] as? Int }, [50, 49])
-        let cursor = try XCTUnwrap(page["nextCursor"] as? String)
-        let (_, second) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=batterySensor&limit=2&cursor=\(cursor)")
-        XCTAssertEqual(((second as? [String: Any])?["items"] as? [[String: Any]])?.compactMap { $0["value"] as? Int }, [48, 47])
-    }
-
-    func testHistoryDoesNotLoseReadingsOfTheInstantAPageEndsOn() async throws {
-        // Three readings share the oldest instant; the page limit cuts through them.
-        let instant = now.addingTimeInterval(-10 * 86400)
-        var store = store()
-        let ties = (0..<3).map { FunctionReading(functionId: motionBattery, timestamp: instant, number: Double(10 + $0), text: nil) }
-        store.readings[motionBattery]?[.batterySensor]? += ties
-        app.deviceCatalog = DeviceCatalog(directory: InMemoryDeviceDirectory(snapshot()), store: store, now: { [now] in now })
-        let (_, first) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=batterySensor&limit=5")
-        let page = try XCTUnwrap(first as? [String: Any])
-        // 5 newer readings fill the page; the next page holds all three of the tied instant.
-        let cursor = try XCTUnwrap(page["nextCursor"] as? String)
-        let (_, second) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=batterySensor&limit=2&cursor=\(cursor)")
-        let items = try XCTUnwrap((second as? [String: Any])?["items"] as? [[String: Any]])
-        XCTAssertEqual(Set(items.compactMap { $0["value"] as? Int }), [10, 11, 12])
-        XCTAssertNil((second as? [String: Any])?["nextCursor"] as? String)
-    }
-
     func testAMalformedIdIsABadRequest() async throws {
         let (deviceStatus, _) = try await get("/devices/not-a-uuid")
         XCTAssertEqual(deviceStatus, .badRequest)
-        let (historyStatus, _) = try await get("/functions/not-a-uuid/history?characteristicType=batterySensor")
-        XCTAssertEqual(historyStatus, .badRequest)
-    }
-
-    func testHistoryRejectsAnUnknownCharacteristicType() async throws {
-        let (status, _) = try await get("/functions/\(motionBattery.uuidString)/history?characteristicType=nope")
-        XCTAssertEqual(status, .badRequest)
     }
 }

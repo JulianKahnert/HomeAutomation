@@ -204,7 +204,7 @@ struct AutomationDetails: Sendable {
                 var histories: [PropertyHistory] = []
                 for property in properties {
                     var items: [EntityHistoryItem] = []
-                    var cursor: Date?
+                    var cursor: String?
                     repeat {
                         let page = try await serverClient.getFunctionHistory(property.functionId, property.valueKind, start, end, cursor, 1000, true)
                         items += page.items

@@ -46,6 +46,48 @@ enum HeatingChartData {
 
     static func istRuns(_ samples: [HeatingSample]) -> [[Point]] { runs(samples) { $0.ist } }
 
+    /// The runs of one thermometer (index into `HeatingRoomDetail.thermometers`); a silent sample ends a run.
+    static func thermometerRuns(_ samples: [HeatingSample], thermometer: Int) -> [[Point]] {
+        runs(samples) { $0.temperatures.indices.contains(thermometer) ? $0.temperatures[thermometer] : nil }
+    }
+
+    /// The thin line of one thermometer under the actual line.
+    struct ThermometerLine: Equatable, Sendable, Identifiable {
+        /// The index in `HeatingRoomDetail.thermometers`; it also picks the stable colour.
+        let id: Int
+        let runs: [[Point]]
+    }
+
+    /// The thermometer lines of the chart. With one thermometer (or one with values) forming the actual value, a line would
+    /// duplicate it, so there is none. A thermometer without any value in the range has no line.
+    static func thermometerLines(_ samples: [HeatingSample], thermometerCount: Int) -> [ThermometerLine] {
+        let lines = (0..<thermometerCount).map { ThermometerLine(id: $0, runs: thermometerRuns(samples, thermometer: $0)) }
+        let withValues = lines.filter { !$0.runs.isEmpty }
+        return withValues.count > 1 ? withValues : []
+    }
+
+    /// A row of the thermometer list below the chart.
+    struct ThermometerRow: Equatable, Sendable, Identifiable {
+        /// The index in `HeatingRoomDetail.thermometers`; it also picks the colour of the key dot.
+        let id: Int
+        let name: String
+        let kind: HeatingThermometer.Kind
+        /// `nil` while the thermometer is silent.
+        let value: Double?
+        /// Value minus actual value, rounded to 0.1 K; `nil` while silent or without an actual value.
+        let offset: Double?
+    }
+
+    /// The rows of one kind at `sample`, in thermometer order.
+    static func thermometerRows(_ thermometers: [HeatingThermometer], at sample: HeatingSample?, kind: HeatingThermometer.Kind) -> [ThermometerRow] {
+        thermometers.enumerated().compactMap { index, thermometer in
+            guard thermometer.kind == kind else { return nil }
+            let value = sample.flatMap { $0.temperatures.indices.contains(index) ? $0.temperatures[index] : nil }
+            let offset = value.flatMap { value in sample?.ist.map { ((value - $0) * 10).rounded() / 10 } }
+            return ThermometerRow(id: index, name: thermometer.name, kind: kind, value: value, offset: offset)
+        }
+    }
+
     /// A stretch in which an open window or the burning fireplace switched the radiators off.
     struct OffPeriod: Equatable, Sendable, Identifiable {
         let event: HeatingEvent
@@ -143,9 +185,9 @@ enum HeatingChartData {
         return first...max(last, first.addingTimeInterval(1))
     }
 
-    /// The y range of the temperature chart: the data with a margin, at least 2 K high.
+    /// The y range of the temperature chart: actual value, plan target and thermometers with a margin, at least 2 K high.
     static func temperatureDomain(_ samples: [HeatingSample]) -> ClosedRange<Double> {
-        let values = samples.flatMap { [$0.ist, $0.sollPlan].compactMap { $0 } }
+        let values = samples.flatMap { ([$0.ist, $0.sollPlan] + $0.temperatures).compactMap { $0 } }
         guard let low = values.min(), let high = values.max() else { return 16...24 }
         let margin = max((2 - (high - low)) / 2, 0.5)
         return (low - margin)...(high + margin)

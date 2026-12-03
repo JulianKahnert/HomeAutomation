@@ -13,7 +13,7 @@ import XCTVapor
 
 /// A storage that keeps what it is given and answers like the database does: the newest change is the current state,
 /// the history is newest first. Lets the read routes run without MySQL and without a core.
-actor MemoryStorage: StorageRepository {
+actor MemoryStorage: StorageRepository, HistoryQueryStore {
     private var changes: [PropertyKey: [EntityStorageItem]] = [:]
     private var lastReports: [PropertyKey: Date] = [:]
     private var added = 0
@@ -71,6 +71,19 @@ actor MemoryStorage: StorageRepository {
     }
 
     func getAllKeys() async throws -> [PropertyKey] { Array(changes.keys) }
+
+    /// The ids of the changes are the order they were stored in.
+    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, includePrevious: Bool) async throws -> StoredHistoryPage? {
+        guard let stored = changes[key] else { return nil }
+        let all = stored.enumerated().map { PropertyChange(id: $0.offset + 1, timestamp: $0.element.timestamp, value: $0.element.value, origin: $0.element.origin.rawValue) }
+            .sorted { ($0.timestamp, $0.id) > ($1.timestamp, $1.id) }
+        let inRange = all.filter { $0.timestamp >= start && $0.timestamp < end && (cursor?.precedes($0) ?? true) }
+        let newest = all.first?.timestamp
+        return StoredHistoryPage(changes: Array(inRange.prefix(limit)),
+                                 hasMore: inRange.count > limit,
+                                 previous: includePrevious && inRange.count <= limit ? all.first { $0.timestamp < start } : nil,
+                                 lastReport: cursor == nil ? (lastReports[key] ?? newest).map { max($0, newest ?? $0) } : nil)
+    }
 
     /// Returns once `count` changes were added, without polling; fails the test after `timeout` instead of hanging.
     func waitForChanges(_ count: Int, timeout: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line) async {

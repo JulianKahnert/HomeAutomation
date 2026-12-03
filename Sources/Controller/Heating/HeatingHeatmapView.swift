@@ -14,6 +14,8 @@ struct HeatingHeatmapView: View {
     let rooms: [HeatingOverviewRoom]
     let cells: [HeatingHeatmapCell]
     let selectedRoomID: RoomID?
+    /// The time zone the days of the cells were cut in (the home's).
+    let timeZone: TimeZone
     /// The cell whose value is shown; set by a tap, preset in previews.
     @State var selection: Selection?
 
@@ -26,10 +28,11 @@ struct HeatingHeatmapView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.locale) private var locale
 
-    init(rooms: [HeatingOverviewRoom], cells: [HeatingHeatmapCell], selectedRoomID: RoomID?, selection: Selection? = nil) {
+    init(rooms: [HeatingOverviewRoom], cells: [HeatingHeatmapCell], selectedRoomID: RoomID?, timeZone: TimeZone = HeatingRoomSources.defaultTimeZone, selection: Selection? = nil) {
         self.rooms = rooms
         self.cells = cells
         self.selectedRoomID = selectedRoomID
+        self.timeZone = timeZone
         self._selection = State(initialValue: selection)
     }
 
@@ -47,7 +50,7 @@ struct HeatingHeatmapView: View {
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                     ForEach(days, id: \.self) { day in
-                        Text(Self.weekday(day, locale: locale))
+                        Text(Self.weekday(day, timeZone: timeZone, locale: locale))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -107,7 +110,7 @@ struct HeatingHeatmapView: View {
         #if os(macOS)
         .onHover { if $0 { selection = Selection(roomID: roomID, day: day, segment: segment) } }
         #endif
-        .accessibilityLabel(Self.accessibilityLabel(room.shortName, day, segment, value, locale: locale))
+        .accessibilityLabel(Self.accessibilityLabel(room.shortName, day, segment, value, timeZone: timeZone, locale: locale))
     }
 
     /// Grey inside the comfort band, blue or orange beyond it; the stronger the deviation, the deeper the tint.
@@ -122,15 +125,15 @@ struct HeatingHeatmapView: View {
     private var selectionText: String? {
         guard let selection, let room = rooms.first(where: { $0.roomID == selection.roomID }) else { return nil }
         let value = cell(selection.roomID, selection.day, selection.segment)?.delta
-        return Self.accessibilityLabel(room.shortName, selection.day, selection.segment, value, locale: locale)
+        return Self.accessibilityLabel(room.shortName, selection.day, selection.segment, value, timeZone: timeZone, locale: locale)
     }
 
-    private static func accessibilityLabel(_ name: String, _ day: Date, _ segment: Int, _ value: Double?, locale: Locale) -> String {
-        String(localized: "\(name) · \(weekday(day, locale: locale)) \(segmentTitles[segment]) · \(value.map { HeatingFormat.kelvin($0, locale: locale) } ?? String(localized: "no data", bundle: .module))", bundle: .module)
+    private static func accessibilityLabel(_ name: String, _ day: Date, _ segment: Int, _ value: Double?, timeZone: TimeZone, locale: Locale) -> String {
+        String(localized: "\(name) · \(weekday(day, timeZone: timeZone, locale: locale)) \(segmentTitles[segment]) · \(value.map { HeatingFormat.kelvin($0, locale: locale) } ?? String(localized: "no data", bundle: .module))", bundle: .module)
     }
 
-    private static func weekday(_ day: Date, locale: Locale) -> String {
-        HeatingFormat.weekday(day, calendar: HeatingOverviewBuilder.berlin, locale: locale)
+    private static func weekday(_ day: Date, timeZone: TimeZone, locale: Locale) -> String {
+        HeatingFormat.weekday(day, timeZone: timeZone, locale: locale)
     }
 }
 

@@ -92,13 +92,30 @@ final class ServerOwnedEntityTests: XCTestCase {
         // the background queue stores the report
         var body = Data()
         try await waitUntil {
-            body = try await self.get("/entities/history?level=\(holiday.owner.level.rawValue)&id=\(holiday.owner.rawID.uuidString)&characteristicType=switcher")
-            return try JSONDecoder().decode(History.self, from: body).items.isEmpty == false
+            body = try await self.queryHistory(of: holiday)
+            return try JSONDecoder().decode(History.self, from: body).results.first?.entries.isEmpty == false
         }
-        let history = try JSONDecoder().decode(History.self, from: body)
-        XCTAssertEqual(history.items.count, 1)
-        XCTAssertEqual(history.items.first?.valueKind, "switcher")
-        XCTAssertEqual(history.items.first?.value, true)
+        let result = try XCTUnwrap(JSONDecoder().decode(History.self, from: body).results.first)
+        XCTAssertEqual(result.entries.count, 1)
+        XCTAssertEqual(result.valueKind, "switcher")
+        XCTAssertEqual(result.entries.first?.flag, true)
+    }
+
+    private func queryHistory(of key: PropertyKey) async throws -> Data {
+        var body = Data()
+        let json: [String: Any] = ["keys": [["level": key.owner.level.rawValue, "id": key.owner.rawID.uuidString, "characteristicType": key.type.rawValue]],
+                                   "start": Date().addingTimeInterval(-3600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))]
+        try await app.test(.POST,
+                           "/history/query",
+                           beforeRequest: { req in
+            req.headers.add(name: .authorization, value: "Bearer \(token)")
+            req.headers.contentType = .json
+            req.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: json))
+        }, afterResponse: { res async in
+            XCTAssertEqual(res.status, .ok)
+            body = Data(res.body.readableBytesView)
+        })
+        return body
     }
 
     private func get(_ path: String) async throws -> Data {
@@ -122,12 +139,17 @@ final class ServerOwnedEntityTests: XCTestCase {
         }
     }
 
+    private struct HistoryEntry: Decodable {
+        let flag: Bool?
+        private enum CodingKeys: String, CodingKey { case flag = "b" }
+    }
+
     private struct History: Decodable {
-        struct Item: Decodable {
+        struct Result: Decodable {
             let valueKind: String?
-            let value: Bool?
+            let entries: [HistoryEntry]
         }
-        let items: [Item]
+        let results: [Result]
     }
 }
 

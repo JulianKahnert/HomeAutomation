@@ -23,8 +23,7 @@ struct HeatingEventsTests {
         HeatingRoomSources(roomID: TestIDs.shared.roomID(home: testHome, room: "Bad"),
                            name: "Bad",
                            radiators: [.init(name: "Thermo", temperatureKey: temp, valvePositionKey: valve, targetTemperatureKey: target, functions: [heating.function.unwrapped])],
-                           roomSensor: nil,
-                           plan: nil,
+                                                      plan: nil,
                            contacts: contacts)
     }
 
@@ -215,7 +214,7 @@ struct HeatingEventsTests {
         #expect(await journal.requestedStarts == [now.addingTimeInterval(-HeatingRange.day.duration - 24 * 3_600)])
     }
 
-    @Test("without events the detail skips the contacts and loads the writes of the range only")
+    @Test("without events the detail skips the contacts and the journal")
     func withoutEvents() async throws {
         let journal = StartSpyJournal(seededJournal())
         let items = [EntityStorageItem(key: window, timestamp: ago(200), isContactOpen: true)]
@@ -224,6 +223,6 @@ struct HeatingEventsTests {
         let detail = try await builder.detail(for: sources(contacts: [windowContact]), range: .day, includeEvents: false)
 
         #expect(detail.events.isEmpty)
-        #expect(await journal.requestedStarts == [now.addingTimeInterval(-HeatingRange.day.duration)])
+        #expect(await journal.requestedStarts.isEmpty)
     }
 }

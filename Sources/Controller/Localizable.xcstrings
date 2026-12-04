@@ -596,6 +596,17 @@
         }
       }
     },
+    "Opens the device's history": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffnet den Verlauf des Geräts"
+          }
+        }
+      }
+    },
     "Devices": {
       "extractionState": "manual",
       "localizations": {

@@ -59,6 +59,10 @@ struct HeatingRoomDetailView: View {
     var layout: HeatingLayout = .regular
     /// The selected moment of the crosshair; driven by hover or drag, preset in previews.
     @State var crosshair: Date?
+    /// The names of the devices the app can open; the others show as plain text.
+    var openableDevices: Set<String> = []
+    /// Opens the device of a name; `nil` hides the device list (previews, snapshots).
+    var onOpenDevice: ((String) -> Void)?
     var onClose: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
@@ -105,7 +109,9 @@ struct HeatingRoomDetailView: View {
                 }
                 HeatingThermometerList(thermometers: detail.thermometers,
                                        sample: shown,
-                                       keyedLines: Set(HeatingChartData.thermometerLines(detail.samples, thermometerCount: detail.thermometers.count).map(\.id)))
+                                       keyedLines: Set(HeatingChartData.thermometerLines(detail.samples, thermometerCount: detail.thermometers.count).map(\.id)),
+                                       openableDevices: openableDevices,
+                                       onOpenDevice: onOpenDevice)
                     .padding(.top, 4)
                 if !detail.radiators.isEmpty {
                     valveHeader
@@ -265,6 +271,9 @@ struct HeatingThermometerList: View {
     let sample: HeatingSample?
     /// The thermometers that have a line in the chart: only they get a colour dot, the dot keys nothing otherwise.
     let keyedLines: Set<Int>
+    /// The names the app can open; the others stay plain text. `onOpenDevice == nil` (previews, snapshots) makes none tappable.
+    var openableDevices: Set<String> = []
+    var onOpenDevice: ((String) -> Void)?
 
     var body: some View {
         let sensors = HeatingChartData.thermometerRows(thermometers, at: sample, kind: .roomSensor)
@@ -290,7 +299,22 @@ struct HeatingThermometerList: View {
         }
     }
 
+    @ViewBuilder
     private func rowView(_ row: HeatingChartData.ThermometerRow) -> some View {
+        if let onOpenDevice, openableDevices.contains(row.name) {
+            // Like a navigation row: the whole row opens the device with its history charts.
+            Button { onOpenDevice(row.name) } label: {
+                rowContent(row, showsChevron: true)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(String(localized: "Opens the device's history", bundle: .module))
+        } else {
+            rowContent(row, showsChevron: false)
+        }
+    }
+
+    private func rowContent(_ row: HeatingChartData.ThermometerRow, showsChevron: Bool) -> some View {
         HStack(spacing: 8) {
             if !keyedLines.isEmpty {
                 // A thermometer without a line keeps the room of the dot, so the names stay aligned.
@@ -312,6 +336,12 @@ struct HeatingThermometerList: View {
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(row.value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                 .frame(minWidth: 52, alignment: .trailing)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(row))
@@ -682,6 +712,21 @@ private extension HeatingRoomDetail {
 #Preview("Thermostats only") {
     @Previewable @State var range = HeatingRange.day
     HeatingRoomDetailView(detail: .preview(of: "Hobbyraum"), range: $range, selectedPinId: nil)
+        .padding(16)
+        .frame(width: 402)
+}
+
+#Preview("Tappable thermometers") {
+    @Previewable @State var range = HeatingRange.day
+    let names = ["IKEA Thermometer Wohnzimmer", "Eve Thermo", "Thermo Links", "Ein sehr langer Name eines Heizkörperthermostats im Obergeschoss"]
+    let detail = HeatingRoomDetail(roomID: RoomID(),
+                                   name: "Wohnzimmer",
+                                   range: .day,
+                                   istSource: .thermometers(names),
+                                   radiators: Array(names.dropFirst()),
+                                   thermometers: [HeatingThermometer(name: names[0], kind: .roomSensor), HeatingThermometer(name: names[1], kind: .thermostat), HeatingThermometer(name: names[2], kind: .thermostat)],
+                                   samples: [])
+    HeatingRoomDetailView(detail: detail, range: $range, openableDevices: [names[0], names[1]], onOpenDevice: { _ in })
         .padding(16)
         .frame(width: 402)
 }

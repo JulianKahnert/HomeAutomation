@@ -256,25 +256,35 @@ struct HeatingRoomDetailView: View {
             Text("Devices", bundle: .module)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            ForEach(deviceNames, id: \.self) { name in
-                if openableDevices.contains(name) {
-                    Button { onOpen(name) } label: {
-                        HStack {
-                            Label(name, systemImage: deviceSymbol(name))
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(String(localized: "Opens the device's history", bundle: .module))
-                } else {
-                    Label(name, systemImage: deviceSymbol(name))
-                        .foregroundStyle(.secondary)
+            HeatingFlowLayout(spacing: 6) {
+                ForEach(deviceNames, id: \.self) { name in
+                    deviceChip(name, onOpen: onOpen)
                 }
             }
         }
-        .font(.subheadline)
+        .font(.footnote)
+    }
+
+    @ViewBuilder
+    private func deviceChip(_ name: String, onOpen: @escaping (String) -> Void) -> some View {
+        let label = Label(name, systemImage: deviceSymbol(name))
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+        if openableDevices.contains(name) {
+            Button { onOpen(name) } label: {
+                label
+                    .foregroundStyle(Color.accentColor)
+                    .background(Color.accentColor.opacity(0.15), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(String(localized: "Opens the device's history", bundle: .module))
+        } else {
+            label
+                .foregroundStyle(.secondary)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+        }
     }
 
     private func deviceSymbol(_ name: String) -> String {
@@ -732,6 +742,21 @@ private extension HeatingRoomDetail {
         .frame(width: 402)
 }
 
+#Preview("Devices") {
+    @Previewable @State var range = HeatingRange.day
+    let names = ["IKEA Thermometer Wohnzimmer", "Eve Thermo", "Thermo Links", "Ein sehr langer Name eines Heizkörperthermostats im Obergeschoss"]
+    let detail = HeatingRoomDetail(roomID: RoomID(),
+                                   name: "Wohnzimmer",
+                                   range: .day,
+                                   istSource: .thermometers(names),
+                                   radiators: Array(names.dropFirst()),
+                                   thermometers: [HeatingThermometer(name: names[0], kind: .roomSensor)],
+                                   samples: [])
+    HeatingRoomDetailView(detail: detail, range: $range, openableDevices: [names[0], names[1]], onOpenDevice: { _ in })
+        .padding(16)
+        .frame(width: 402)
+}
+
 #Preview("Plan vs actual chart") {
     @Previewable @State var crosshair: Date?
     let detail = HeatingRoomDetail.preview
@@ -762,4 +787,41 @@ private extension HeatingRoomDetail {
 #Preview("Range") {
     @Previewable @State var range = HeatingRange.day
     HeatingRangePicker(range: $range).padding(16)
+}
+
+/// Lays its subviews out left to right and wraps to the next line when a row is full.
+private struct HeatingFlowLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(in: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(in: bounds.width, subviews: subviews)
+        for (subview, frame) in zip(subviews, result.frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(in width: CGFloat, subviews: Subviews) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var origin = CGPoint.zero
+        var rowHeight: CGFloat = 0
+        var maxX: CGFloat = 0
+        for subview in subviews {
+            // A chip wider than the row is squeezed to it (its text truncates).
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if origin.x > 0, origin.x + size.width > width {
+                origin = CGPoint(x: 0, y: origin.y + rowHeight + spacing)
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: origin, size: size))
+            origin.x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxX = max(maxX, origin.x - spacing)
+        }
+        return (frames, CGSize(width: maxX, height: origin.y + rowHeight))
+    }
 }

@@ -244,15 +244,10 @@ struct HeatingRoomDetailView: View {
         }
     }
 
-    /// The room sensor or thermostats of the actual value and the radiators, each name once.
+    /// The room sensors and thermostats of the room's thermometers and the radiators, each name once.
     private var deviceNames: [String] {
-        let source: [String]
-        switch detail.istSource {
-        case .roomSensor(let name): source = [name]
-        case .thermostats(let names): source = names
-        }
         var seen = Set<String>()
-        return (source + detail.radiators).filter { seen.insert($0).inserted }
+        return (detail.thermometers.map(\.name) + detail.radiators).filter { seen.insert($0).inserted }
     }
 
     /// The devices behind the room: a tap opens the device with its history charts.
@@ -283,7 +278,7 @@ struct HeatingRoomDetailView: View {
     }
 
     private func deviceSymbol(_ name: String) -> String {
-        if case .roomSensor(name) = detail.istSource { return "thermometer.medium" }
+        if detail.thermometers.contains(where: { $0.name == name && $0.kind == .roomSensor }) { return "thermometer.medium" }
         return "heater.vertical"
     }
 

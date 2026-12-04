@@ -13,6 +13,14 @@ import ServerClient
 import SwiftUI
 
 @Reducer
+enum HeatingPath {
+    case device(DeviceDetailFeature)
+}
+
+extension HeatingPath.State: Equatable, Sendable {}
+extension HeatingPath.Action: Sendable {}
+
+@Reducer
 struct HeatingFeature: Sendable {
 
     /// Shown when the server knows no heating room.
@@ -48,6 +56,10 @@ struct HeatingFeature: Sendable {
         var fireplace: FireplaceState { fireplaces.first { $0.state.isOn }?.state ?? .off }
         /// Set when switching the fireplace failed.
         var fireplaceError: String?
+        /// The devices of the server, loaded with each room detail: the heating models carry device names only, the
+        /// tap on a name looks the device up here.
+        var devices: [DeviceListItem] = []
+        var path = StackState<HeatingPath.State>()
 
         var selectedRoom: HeatingOverviewRoom? { rooms.first { $0.roomID == selectedRoomID } }
     }
@@ -55,10 +67,14 @@ struct HeatingFeature: Sendable {
     enum Action: BindableAction, Sendable {
         case binding(BindingAction<State>)
         case detailResponse(Result<HeatingRoomDetail, Error>)
+        case devicesLoaded(Result<[DeviceListItem], Error>)
         case dismissFireplaceError
         case fireplacesLoaded(Result<[FireplaceInfo], Error>)
         case fireplaceSwitched(RoomID, Result<FireplaceState, Error>)
+        /// A device name of the room detail was tapped: opens the device's history when the name resolves.
+        case openDevice(name: String)
         case overviewResponse(Result<HeatingOverview, Error>)
+        case path(StackActionOf<HeatingPath>)
         case refresh
         case selectPin(String?)
         case selectRoom(RoomID?)
@@ -85,6 +101,9 @@ struct HeatingFeature: Sendable {
                     },
                     .run { send in
                         await send(.fireplacesLoaded(Result { try await serverClient.getFireplaces() }))
+                    },
+                    .run { send in
+                        await send(.devicesLoaded(Result { try await serverClient.getDevices() }))
                     }
                 )
 
@@ -181,6 +200,21 @@ struct HeatingFeature: Sendable {
                 state.detailError = nil
                 return .none
 
+            case let .devicesLoaded(.success(devices)):
+                state.devices = devices
+                return .none
+
+            case .devicesLoaded(.failure):
+                return .none
+
+            case let .openDevice(name):
+                guard let device = Self.device(named: name, room: state.detail?.name, in: state.devices) else { return .none }
+                state.path.append(.device(DeviceDetailFeature.State(deviceId: device.id, title: device.name)))
+                return .none
+
+            case .path:
+                return .none
+
             case let .detailResponse(.failure(error)):
                 state.detail = nil
                 state.detailError = error.localizedDescription
@@ -190,6 +224,18 @@ struct HeatingFeature: Sendable {
                 return .none
             }
         }
+        .forEach(\.path, action: \.path)
+    }
+
+    /// The device of a name: the one in the given room, else the only one with that name; a name several other rooms share is ambiguous and resolves to nothing.
+    static func device(named name: String, room: String?, in devices: [DeviceListItem]) -> DeviceListItem? {
+        let matches = devices.filter { $0.name == name }
+        return matches.first { $0.roomName == room } ?? (matches.count == 1 ? matches.first : nil)
+    }
+
+    /// The names that resolve to a device for the room, by the same rule as `device(named:room:in:)`.
+    static func openableNames(room: String?, in devices: [DeviceListItem]) -> Set<String> {
+        Set(devices.map(\.name).filter { device(named: $0, room: room, in: devices) != nil })
     }
 
     private func loadDetail(_ state: inout State) -> Effect<Action> {
@@ -243,8 +289,8 @@ struct HeatingView: View {
     @State private var now = Date()
 
     var body: some View {
-        NavigationStack {
-            HeatingScreen(store: store, layout: layout)
+        NavigationStack(path: $store.scope(state: \.path, action: \.path)) {
+            HeatingScreen(store: store, layout: layout, showsDevices: true)
                 .background(HeatingPalette.screen)
                 .navigationTitle(String(localized: "Heating", bundle: .module))
                 .heatingSubtitle(HeatingFormat.fireplaceHint(store.fireplace, now: now) ?? "")
@@ -267,6 +313,11 @@ struct HeatingView: View {
             } message: {
                 Text(store.fireplaceError ?? "")
             }
+        } destination: { pathStore in
+            switch pathStore.case {
+            case let .device(deviceStore):
+                DeviceDetailView(store: deviceStore)
+            }
         }
         .task { await store.send(.task).finish() }
     }
@@ -276,6 +327,8 @@ struct HeatingView: View {
 struct HeatingScreen: View {
     @Bindable var store: StoreOf<HeatingFeature>
     let layout: HeatingLayout
+    /// The app lists the devices of a room (tappable once loaded); previews and snapshots leave it off.
+    var showsDevices = false
 
     var body: some View {
         // Decided by what was loaded, never by a reload in flight: the content stays until the answer arrives.
@@ -353,6 +406,8 @@ struct HeatingScreen: View {
                                   selectedPinId: store.selectedPinId,
                                   onSelectPin: { store.send(.selectPin($0)) },
                                   layout: layout,
+                                  openableDevices: HeatingFeature.openableNames(room: detail.name, in: store.devices),
+                                  onOpenDevice: showsDevices ? { store.send(.openDevice(name: $0)) } : nil,
                                   onClose: layout == .compact ? { store.send(.selectRoom(nil)) } : nil)
         } else if store.detailError != nil {
             ContentUnavailableView {

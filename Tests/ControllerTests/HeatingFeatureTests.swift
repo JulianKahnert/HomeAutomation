@@ -44,6 +44,7 @@ struct HeatingFeatureTests {
         } withDependencies: {
             $0.date = .constant(Date(timeIntervalSince1970: 1_800_000_000))
             $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: rooms) }
             $0.serverClient.getHeatingRoom = { roomID, range in
                 let name = rooms.first { $0.roomID == roomID }?.name ?? roomID.description
@@ -87,6 +88,7 @@ struct HeatingFeatureTests {
         } withDependencies: {
             $0.date = .constant(moment)
             $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: [Self.room("Bad", ist: 20)]) }
         }
         store.exhaustivity = .off
@@ -153,6 +155,7 @@ struct HeatingFeatureTests {
         } withDependencies: {
             $0.date = .constant(Date(timeIntervalSince1970: 1_800_000_000))
             $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: rooms.value) }
             $0.serverClient.getHeatingRoom = { roomID, range in Self.detail(roomID, name: roomID.description, range) }
         }
@@ -192,6 +195,7 @@ struct HeatingFeatureTests {
         } withDependencies: {
             $0.date = .constant(Date(timeIntervalSince1970: 1_800_000_000))
             $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { throw Failure() }
         }
         store.exhaustivity = .off
@@ -209,6 +213,7 @@ struct HeatingFeatureTests {
         } withDependencies: {
             $0.date = .constant(Date(timeIntervalSince1970: 1_800_000_000))
             $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = {
                 calls.withValue { $0 += 1 }
                 guard calls.value == 1 else { throw Failure() }
@@ -231,6 +236,7 @@ struct HeatingFeatureTests {
         } withDependencies: {
             $0.date = .constant(Date(timeIntervalSince1970: 1_800_000_000))
             $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: [Self.room("Bad", ist: 20)]) }
             $0.serverClient.getHeatingRoom = { _, _ in throw Failure() }
         }
@@ -242,6 +248,50 @@ struct HeatingFeatureTests {
         #expect(store.state.rooms.count == 1)
         #expect(store.state.detailError != nil)
         #expect(store.state.detail == nil)
+    }
+
+    private static func device(_ name: String, room: String?) -> DeviceListItem {
+        DeviceListItem(id: UUID(), name: name, category: "Sensor", homeId: UUID(), homeName: "Zuhause", roomId: nil, roomName: room, hasBattery: false, batteryLevel: nil, isReachable: true, lastSeen: nil)
+    }
+
+    @Test("tapping a device name resolves it by name and room and pushes the device detail")
+    func openDevice() async {
+        let other = Self.device("Thermo", room: "Küche")
+        let bad = Self.device("Thermo", room: "Bad")
+        let store = TestStore(initialState: HeatingFeature.State()) {
+            HeatingFeature()
+        } withDependencies: {
+            $0.date = .constant(Date(timeIntervalSince1970: 1_800_000_000))
+            $0.serverClient.getFireplaces = { [] }
+            $0.serverClient.getDevices = { [other, bad] }
+            $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: [Self.room("Bad", ist: 20)]) }
+            $0.serverClient.getHeatingRoom = { roomID, range in Self.detail(roomID, name: "Bad", range) }
+        }
+        store.exhaustivity = .off
+        await store.send(.task)
+        await store.receive(\.devicesLoaded.success)
+        await store.receive(\.overviewResponse.success)
+        await store.send(.selectRoom(Self.id("Bad")))
+        await store.receive(\.detailResponse.success)
+        await store.send(.openDevice(name: "Unknown"))
+        #expect(store.state.path.isEmpty)
+        await store.send(.openDevice(name: "Thermo"))
+        #expect(store.state.path.count == 1)
+        guard case let .device(detail)? = store.state.path.last else { Issue.record("no device pushed"); return }
+        #expect(detail.deviceId == bad.id)
+    }
+
+    @Test("a name that only other rooms share is ambiguous: not openable, nothing pushed")
+    func ambiguousDevice() async {
+        let devices = [Self.device("Thermo", room: "Küche"), Self.device("Thermo", room: "Flur"), Self.device("Solo", room: "Küche")]
+        #expect(HeatingFeature.device(named: "Thermo", room: "Bad", in: devices) == nil)
+        #expect(HeatingFeature.device(named: "Solo", room: "Bad", in: devices) == devices[2])
+        #expect(HeatingFeature.openableNames(room: "Bad", in: devices) == ["Solo"])
+        var state = HeatingFeature.State()
+        state.devices = devices
+        state.detail = Self.detail(Self.id("Bad"), name: "Bad", .day)
+        let store = TestStore(initialState: state) { HeatingFeature() }
+        await store.send(.openDevice(name: "Thermo"))
     }
 }
 

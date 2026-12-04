@@ -51,6 +51,7 @@ struct HeatingFireplaceFeatureTests {
             HeatingFeature()
         } withDependencies: {
             $0.date = .constant(now)
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
             $0.serverClient.getFireplaces = { loaded }
             $0.serverClient.setFireplace = { room, isOn in

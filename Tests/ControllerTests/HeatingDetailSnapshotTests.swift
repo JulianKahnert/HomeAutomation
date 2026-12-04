@@ -83,6 +83,7 @@ struct HeatingDetailSnapshotTests {
         let store = Store(initialState: state) {
             HeatingFeature()
         } withDependencies: {
+            $0.serverClient.getDevices = { [] }
             $0.serverClient.getHeatingOverview = { try await Task.never() }
             $0.serverClient.getFireplaces = { try await Task.never() }
         }

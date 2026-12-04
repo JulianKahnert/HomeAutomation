@@ -59,6 +59,10 @@ struct HeatingRoomDetailView: View {
     var layout: HeatingLayout = .regular
     /// The selected moment of the crosshair; driven by hover or drag, preset in previews.
     @State var crosshair: Date?
+    /// The names of the devices the app can open; the others show as plain text.
+    var openableDevices: Set<String> = []
+    /// Opens the device of a name; `nil` hides the device list (previews, snapshots).
+    var onOpenDevice: ((String) -> Void)?
     var onClose: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
@@ -114,6 +118,10 @@ struct HeatingRoomDetailView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                }
+                if let onOpenDevice, !deviceNames.isEmpty {
+                    devicesList(onOpen: onOpenDevice)
+                        .padding(.top, 8)
                 }
             }
         } header: {
@@ -226,6 +234,49 @@ struct HeatingRoomDetailView: View {
         case .roomSensor(let name): return String(localized: "Room sensor named “\(name)”", bundle: .module)
         case .thermostats: return String(localized: "Average of the thermostats", bundle: .module)
         }
+    }
+
+    /// The room sensor or thermostats of the actual value and the radiators, each name once.
+    private var deviceNames: [String] {
+        let source: [String]
+        switch detail.istSource {
+        case .roomSensor(let name): source = [name]
+        case .thermostats(let names): source = names
+        }
+        var seen = Set<String>()
+        return (source + detail.radiators).filter { seen.insert($0).inserted }
+    }
+
+    /// The devices behind the room: a tap opens the device with its history charts.
+    private func devicesList(onOpen: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Devices", bundle: .module)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(deviceNames, id: \.self) { name in
+                if openableDevices.contains(name) {
+                    Button { onOpen(name) } label: {
+                        HStack {
+                            Label(name, systemImage: deviceSymbol(name))
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(String(localized: "Opens the device's history", bundle: .module))
+                } else {
+                    Label(name, systemImage: deviceSymbol(name))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private func deviceSymbol(_ name: String) -> String {
+        if case .roomSensor(name) = detail.istSource { return "thermometer.medium" }
+        return "heater.vertical"
     }
 
     /// "Valve", on hover the radiators with their values at that moment.

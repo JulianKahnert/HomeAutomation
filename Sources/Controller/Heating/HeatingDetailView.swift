@@ -109,11 +109,14 @@ struct HeatingRoomDetailView: View {
                 }
                 HeatingThermometerList(thermometers: detail.thermometers,
                                        sample: shown,
-                                       keyedLines: Set(HeatingChartData.thermometerLines(detail.samples, thermometerCount: detail.thermometers.count).map(\.id)))
+                                       keyedLines: Set(HeatingChartData.thermometerLines(detail.samples, thermometerCount: detail.thermometers.count).map(\.id)),
+                                       openableDevices: openableDevices,
+                                       onOpenDevice: onOpenDevice)
                     .padding(.top, 4)
                 if !detail.radiators.isEmpty {
                     valveHeader
                         .padding(.top, 8)
+                    radiatorLinks
                     HeatingValveChart(samples: detail.samples, events: detail.events, radiators: detail.radiators, crosshair: $crosshair, range: range)
                         .frame(height: 56)
                         .overlay {
@@ -123,10 +126,6 @@ struct HeatingRoomDetailView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                }
-                if let onOpenDevice, !deviceNames.isEmpty {
-                    devicesList(onOpen: onOpenDevice)
-                        .padding(.top, 8)
                 }
             }
         } header: {
@@ -244,52 +243,17 @@ struct HeatingRoomDetailView: View {
         }
     }
 
-    /// The room sensors and thermostats of the room's thermometers and the radiators, each name once.
-    private var deviceNames: [String] {
-        var seen = Set<String>()
-        return (detail.thermometers.map(\.name) + detail.radiators).filter { seen.insert($0).inserted }
-    }
-
-    /// The devices behind the room: a tap opens the device with its history charts.
-    private func devicesList(onOpen: @escaping (String) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Devices", bundle: .module)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HeatingFlowLayout(spacing: 6) {
-                ForEach(deviceNames, id: \.self) { name in
-                    deviceChip(name, onOpen: onOpen)
+    /// The radiator names under the valve header: a tap opens the device with its history charts. Hidden while the
+    /// previews and snapshots give no handler.
+    @ViewBuilder
+    private var radiatorLinks: some View {
+        if let onOpenDevice {
+            HeatingFlowLayout(spacing: 12) {
+                ForEach(detail.radiators, id: \.self) { name in
+                    HeatingDeviceLink(name: name, symbol: "heater.vertical", isOpenable: openableDevices.contains(name), onOpen: onOpenDevice)
                 }
             }
         }
-        .font(.footnote)
-    }
-
-    @ViewBuilder
-    private func deviceChip(_ name: String, onOpen: @escaping (String) -> Void) -> some View {
-        let label = Label(name, systemImage: deviceSymbol(name))
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-        if openableDevices.contains(name) {
-            Button { onOpen(name) } label: {
-                label
-                    .foregroundStyle(Color.accentColor)
-                    .background(Color.accentColor.opacity(0.15), in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(String(localized: "Opens the device's history", bundle: .module))
-        } else {
-            label
-                .foregroundStyle(.secondary)
-                .background(Color.secondary.opacity(0.12), in: Capsule())
-        }
-    }
-
-    private func deviceSymbol(_ name: String) -> String {
-        if detail.thermometers.contains(where: { $0.name == name && $0.kind == .roomSensor }) { return "thermometer.medium" }
-        return "heater.vertical"
     }
 
     /// "Valve", on hover the radiators with their values at that moment.
@@ -321,6 +285,9 @@ struct HeatingThermometerList: View {
     let sample: HeatingSample?
     /// The thermometers that have a line in the chart: only they get a colour dot, the dot keys nothing otherwise.
     let keyedLines: Set<Int>
+    /// The names the app can open; the others stay plain text. `onOpenDevice == nil` (previews, snapshots) makes none tappable.
+    var openableDevices: Set<String> = []
+    var onOpenDevice: ((String) -> Void)?
 
     var body: some View {
         let sensors = HeatingChartData.thermometerRows(thermometers, at: sample, kind: .roomSensor)
@@ -355,9 +322,14 @@ struct HeatingThermometerList: View {
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
             }
-            Text(row.name)
-                .font(.subheadline)
-                .lineLimit(1)
+            if let onOpenDevice, openableDevices.contains(row.name) {
+                HeatingDeviceLink(name: row.name, symbol: nil, isOpenable: true, onOpen: onOpenDevice)
+                    .font(.subheadline)
+            } else {
+                Text(row.name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 8)
             if let offset = row.offset {
                 Text(HeatingFormat.kelvin(offset, locale: locale))
@@ -750,7 +722,7 @@ private extension HeatingRoomDetail {
                                    range: .day,
                                    istSource: .thermometers(names),
                                    radiators: Array(names.dropFirst()),
-                                   thermometers: [HeatingThermometer(name: names[0], kind: .roomSensor)],
+                                   thermometers: [HeatingThermometer(name: names[0], kind: .roomSensor), HeatingThermometer(name: names[1], kind: .thermostat), HeatingThermometer(name: names[2], kind: .thermostat)],
                                    samples: [])
     HeatingRoomDetailView(detail: detail, range: $range, openableDevices: [names[0], names[1]], onOpenDevice: { _ in })
         .padding(16)
@@ -787,6 +759,36 @@ private extension HeatingRoomDetail {
 #Preview("Range") {
     @Previewable @State var range = HeatingRange.day
     HeatingRangePicker(range: $range).padding(16)
+}
+
+/// A device name as a light inline link: accent colour with a small symbol when the app can open it, secondary plain text else.
+private struct HeatingDeviceLink: View {
+    let name: String
+    let symbol: String?
+    let isOpenable: Bool
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        if isOpenable {
+            Button { onOpen(name) } label: {
+                HStack(spacing: 3) {
+                    if let symbol { Image(systemName: symbol).imageScale(.small) }
+                    Text(name).lineLimit(1)
+                    Image(systemName: "chart.xyaxis.line").imageScale(.small)
+                }
+                .foregroundStyle(Color.accentColor)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(String(localized: "Opens the device's history", bundle: .module))
+        } else {
+            HStack(spacing: 3) {
+                if let symbol { Image(systemName: symbol).imageScale(.small) }
+                Text(name).lineLimit(1)
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
 }
 
 /// Lays its subviews out left to right and wraps to the next line when a row is full.

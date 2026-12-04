@@ -120,6 +120,31 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
          }
      }
 
+     private struct HistoryStoreKey: StorageKey {
+         typealias Value = any HistoryQueryStore
+     }
+
+     /// Where `POST /history/query` reads the stored changes of a property: the storage reader when it can page that way
+     /// (the database does), unless a test brings its own.
+     var historyStore: any HistoryQueryStore {
+         get {
+             self.storage[HistoryStoreKey.self] ?? (storageReader as? any HistoryQueryStore) ?? entityStorageDbRepository
+         }
+         set {
+             self.storage[HistoryStoreKey.self] = newValue
+         }
+     }
+
+     private struct HistoryEntryBudgetKey: StorageKey {
+         typealias Value = Int
+     }
+
+     /// The entries one `POST /history/query` returns across all keys (100 000); a test lowers it.
+     var historyEntryBudget: Int {
+         get { self.storage[HistoryEntryBudgetKey.self] ?? 100_000 }
+         set { self.storage[HistoryEntryBudgetKey.self] = newValue }
+     }
+
      private struct FunctionDirectoryKey: StorageKey {
          typealias Value = any FunctionDirectory
      }

@@ -483,6 +483,35 @@ final class EntityStorageMySQLTests: XCTestCase {
         XCTAssertTrue(none.isEmpty)
     }
 
+    /// `historyPage` pages through changes that share a microsecond at the page edge without losing one: the cursor is exact
+    /// to the microsecond, whatever mysql-nio does to the bound `Date`.
+    func testHistoryPagesKeepTiedChangesAtTheEdge() async throws {
+        let repository = app.entityStorageDbRepository
+        let tied = try await key("Tied", .temperatureSensor)
+        let other = try await key("Other", .temperatureSensor)
+        // 0.123457 is not a double: a naive cursor date truncates to 0.123456 and misses the tie.
+        let instant = Date(timeIntervalSince1970: 1_800_000_000.123457)
+        for index in 0..<5 {
+            try await repository.add(EntityStorageItem(key: tied, timestamp: instant, temperatureInC: Measurement(value: Double(index * 10), unit: .celsius)))
+        }
+        try await repository.add(EntityStorageItem(key: other, timestamp: instant, temperatureInC: Measurement(value: 5, unit: .celsius)))
+
+        var seen: [Double] = []
+        var cursor: HistoryCursor?
+        repeat {
+            let found = try await repository.historyPage(of: tied, start: instant.addingTimeInterval(-10), end: instant.addingTimeInterval(10), after: cursor, limit: 2, includePrevious: false)
+            let page = try XCTUnwrap(found)
+            seen += page.changes.compactMap { $0.value }.compactMap { if case .number(let number) = $0 { number } else { nil } }
+            cursor = page.hasMore ? page.changes.last.map(HistoryCursor.init) : nil
+        } while cursor != nil
+        XCTAssertEqual(seen.sorted(), [0, 10, 20, 30, 40])
+
+        let unknown = PropertyKey(function: FunctionID(UUID()), type: .temperatureSensor)
+        let requests = [HistoryPageRequest(key: other, cursor: nil), HistoryPageRequest(key: unknown, cursor: nil), HistoryPageRequest(key: tied, cursor: nil)]
+        let batch = try await repository.historyPages(for: requests, start: instant.addingTimeInterval(-10), end: instant.addingTimeInterval(10), limit: 10, includePrevious: false)
+        XCTAssertEqual(batch.map { $0?.changes.count }, [1, nil, 5], "one read for all keys, in request order, an unknown key is nil")
+    }
+
     /// A change read back from `DATETIME(6)` is the one held in memory: the full history lists it once.
     func testFullHistoryListsAChangeOnceAfterItWasStored() async throws {
         let repository = app.entityStorageDbRepository

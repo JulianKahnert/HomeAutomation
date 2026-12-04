@@ -19,39 +19,10 @@ struct FunctionProperty: Sendable, Equatable {
     var reportedAt: Date { max(lastReport ?? timestamp, timestamp) }
 }
 
-/// One page of the history of a function.
-struct FunctionHistoryPage: Sendable, Equatable {
-    /// Newest first.
-    var items: [FunctionReading]
-    /// Whether older readings follow.
-    var hasMore: Bool
-}
-
 /// What the device endpoints read besides the directory: the values stored per function.
 protocol FunctionReadStore: Sendable {
     /// The newest value of every entity that hangs on a function.
     func currentProperties() async throws -> [FunctionProperty]
-    /// One page, newest first; `from` inclusive, `until` exclusive. The page holds at most `limit` readings, plus the
-    /// further ones of the instant it ends on (a timestamp cursor would lose them). `includePrevious` adds the last
-    /// reading before `from` to the last page.
-    func history(ofFunction functionId: UUID,
-                 characteristicType: CharacteristicsType,
-                 from: Date?,
-                 until: Date?,
-                 limit: Int,
-                 includePrevious: Bool) async throws -> FunctionHistoryPage
-}
-
-extension FunctionReading {
-    /// The reading in the shape of the kind's descriptor.
-    func value(of type: CharacteristicsType) -> Value? {
-        switch ValueDescriptor.descriptor(for: type).shape {
-        case .bool: return number.map { .bool($0 != 0) }
-        case .number: return number.map { .number($0) }
-        case .text: return text.map { .text($0) }
-        case .textWithNumber: return text.flatMap { Deadline(caseName: $0, end: number) }.map { .text($0.text) }
-        }
-    }
 }
 
 /// The facts a reachability rule decides on.

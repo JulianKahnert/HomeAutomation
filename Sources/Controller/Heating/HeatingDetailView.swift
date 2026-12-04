@@ -87,6 +87,7 @@ struct HeatingRoomDetailView: View {
                 HeatingRangePicker(range: $range)
                     .padding(.bottom, 8)
                 HeatingSollIstChart(samples: detail.samples,
+                                    thermometerNames: detail.thermometers.map(\.name),
                                     events: detail.events,
                                     crosshair: $crosshair,
                                     range: range,
@@ -106,6 +107,10 @@ struct HeatingRoomDetailView: View {
                 if layout == .compact, let slot = selectedSlot {
                     HeatingPinCard(events: slot.events)
                 }
+                HeatingThermometerList(thermometers: detail.thermometers,
+                                       sample: shown,
+                                       keyedLines: Set(HeatingChartData.thermometerLines(detail.samples, thermometerCount: detail.thermometers.count).map(\.id)))
+                    .padding(.top, 4)
                 if !detail.radiators.isEmpty {
                     valveHeader
                         .padding(.top, 8)
@@ -224,14 +229,17 @@ struct HeatingRoomDetailView: View {
 
     private var sourceSymbol: String {
         switch detail.istSource {
-        case .roomSensor: return "thermometer.medium"
+        case .roomSensors: return "thermometer.medium"
+        case .thermometers: return "thermometer.medium"
         case .thermostats: return "heater.vertical"
         }
     }
 
     private var sourceText: String {
         switch detail.istSource {
-        case .roomSensor(let name): return String(localized: "Room sensor named “\(name)”", bundle: .module)
+        case .roomSensors(let names):
+            return names.count == 1 ? String(localized: "Room sensor named “\(names[0])”", bundle: .module) : String(localized: "Average of the room sensors", bundle: .module)
+        case .thermometers: return String(localized: "Average of room sensors and thermostats", bundle: .module)
         case .thermostats: return String(localized: "Average of the thermostats", bundle: .module)
         }
     }
@@ -299,6 +307,74 @@ struct HeatingRoomDetailView: View {
     }
 }
 
+/// The thermometers below the chart, grouped into room sensors and thermostats: colour key, name, offset to the
+/// actual value and the value at the shown moment. A silent thermometer shows a dimmed dash.
+struct HeatingThermometerList: View {
+    @Environment(\.locale) private var locale
+    @Environment(\.colorScheme) private var scheme
+    let thermometers: [HeatingThermometer]
+    let sample: HeatingSample?
+    /// The thermometers that have a line in the chart: only they get a colour dot, the dot keys nothing otherwise.
+    let keyedLines: Set<Int>
+
+    var body: some View {
+        let sensors = HeatingChartData.thermometerRows(thermometers, at: sample, kind: .roomSensor)
+        let thermostats = HeatingChartData.thermometerRows(thermometers, at: sample, kind: .thermostat)
+        VStack(alignment: .leading, spacing: 8) {
+            group(String(localized: "Room sensors", bundle: .module), rows: sensors)
+            group(String(localized: "Thermostats", bundle: .module), rows: thermostats)
+        }
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, rows: [HeatingChartData.ThermometerRow]) -> some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(rows) { row in
+                    rowView(row)
+                }
+            }
+        }
+    }
+
+    private func rowView(_ row: HeatingChartData.ThermometerRow) -> some View {
+        HStack(spacing: 8) {
+            if !keyedLines.isEmpty {
+                // A thermometer without a line keeps the room of the dot, so the names stay aligned.
+                Circle()
+                    .fill(keyedLines.contains(row.id) ? HeatingPalette.thermometer(row.id, scheme: scheme) : .clear)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+            }
+            Text(row.name)
+                .font(.subheadline)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let offset = row.offset {
+                Text(HeatingFormat.kelvin(offset, locale: locale))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Text(row.value.map { HeatingFormat.degrees($0, locale: locale) } ?? "–")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(row.value == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                .frame(minWidth: 52, alignment: .trailing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText(row))
+    }
+
+    private func accessibilityText(_ row: HeatingChartData.ThermometerRow) -> String {
+        guard let value = row.value else { return String(localized: "\(row.name): no value", bundle: .module) }
+        guard let offset = row.offset else { return "\(row.name): \(HeatingFormat.degrees(value, locale: locale))" }
+        return String(localized: "\(row.name): \(HeatingFormat.degrees(value, locale: locale)), \(HeatingFormat.kelvin(offset, locale: locale)) to the actual value", bundle: .module)
+    }
+}
+
 /// Trailing labels of one width in both charts, so the plots and the crosshair line up. The width is the
 /// widest label's own, measured with an invisible template, so it follows the text size.
 private func heatingYLabel(_ text: String) -> some View {
@@ -318,6 +394,9 @@ struct HeatingSollIstChart: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     let samples: [HeatingSample]
+    /// The names of the thermometers `HeatingSample.temperatures` has, in its order; each gets a thin line under the actual
+    /// line, and VoiceOver reads the line by its name instead of "Actual".
+    var thermometerNames: [String] = []
     var events: [HeatingEvent] = []
     @Binding var crosshair: Date?
     var range: HeatingRange = .day
@@ -379,6 +458,16 @@ struct HeatingSollIstChart: View {
                         .interpolationMethod(.stepEnd)
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         .foregroundStyle(Color.secondary.opacity(0.55))
+                }
+            }
+            ForEach(HeatingChartData.thermometerLines(samples, thermometerCount: thermometerNames.count)) { line in
+                ForEach(Array(line.runs.enumerated()), id: \.offset) { index, run in
+                    ForEach(Array(run.enumerated()), id: \.offset) { _, point in
+                        LineMark(x: .value(ChartLabel.time, point.date), y: .value(thermometerNames[line.id], point.value), series: .value(ChartLabel.series, "thermometer-\(line.id)-\(index)"))
+                            .interpolationMethod(.monotone)
+                            .lineStyle(StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+                            .foregroundStyle(HeatingPalette.thermometer(line.id, scheme: scheme).opacity(0.85))
+                    }
                 }
             }
             ForEach(Array(HeatingChartData.istRuns(samples).enumerated()), id: \.offset) { index, run in
@@ -608,8 +697,10 @@ struct HeatingRangePicker: View {
 // MARK: - Previews
 
 private extension HeatingRoomDetail {
-    static var preview: HeatingRoomDetail {
-        guard let detail = HeatingPreviewData.state("Bad OG").detail else { fatalError("The preview data has the room Bad OG") }
+    static var preview: HeatingRoomDetail { preview(of: "Bad OG") }
+
+    static func preview(of room: String) -> HeatingRoomDetail {
+        guard let detail = HeatingPreviewData.state(room).detail else { fatalError("The preview data has the room \(room)") }
         return detail
     }
 }
@@ -621,6 +712,27 @@ private extension HeatingRoomDetail {
 #Preview("Room detail") {
     @Previewable @State var range = HeatingRange.day
     HeatingRoomDetailView(detail: .preview, range: $range, selectedPinId: nil)
+        .padding(16)
+        .frame(width: 402)
+}
+
+#Preview("Room sensors and thermostats") {
+    @Previewable @State var range = HeatingRange.day
+    HeatingRoomDetailView(detail: .preview(of: "Arbeitszimmer"), range: $range, selectedPinId: nil)
+        .padding(16)
+        .frame(width: 402)
+}
+
+#Preview("A silent room sensor") {
+    @Previewable @State var range = HeatingRange.day
+    HeatingRoomDetailView(detail: .preview(of: "Gästezimmer"), range: $range, selectedPinId: nil)
+        .padding(16)
+        .frame(width: 402)
+}
+
+#Preview("Thermostats only") {
+    @Previewable @State var range = HeatingRange.day
+    HeatingRoomDetailView(detail: .preview(of: "Hobbyraum"), range: $range, selectedPinId: nil)
         .padding(16)
         .frame(width: 402)
 }

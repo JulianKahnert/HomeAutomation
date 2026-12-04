@@ -49,17 +49,17 @@ struct ServerClientDependency: Sendable {
     /// Get entity history with optional time range and pagination
     var getEntityHistory: @Sendable (
         _ key: PropertyKey,
-        _ startDate: Date?,
-        _ endDate: Date?,
-        _ cursor: Date?,
+        _ start: Date,
+        _ end: Date?,
+        _ cursor: String?,
         _ limit: Int,
         _ includePrevious: Bool
     ) async throws -> EntityHistoryResponse
 
-    /// The overview of all heating rooms: actual, plan target and source per room
+    /// The overview of all heating rooms: actual, plan target and source per room. Built in the app from the generic reads (the shared `HAModels` builders).
     var getHeatingOverview: @Sendable () async throws -> HeatingOverview
 
-    /// The time grid of one heating room for a range
+    /// The time grid of one heating room for a range, built in the app from the generic reads.
     var getHeatingRoom: @Sendable (_ roomID: RoomID, _ range: HeatingRange) async throws -> HeatingRoomDetail
 
     /// The fireplaces the configuration names, each with its room and state
@@ -86,9 +86,9 @@ struct ServerClientDependency: Sendable {
     var getFunctionHistory: @Sendable (
         _ functionId: UUID,
         _ valueKind: String,
-        _ startDate: Date?,
-        _ endDate: Date?,
-        _ cursor: Date?,
+        _ start: Date,
+        _ end: Date?,
+        _ cursor: String?,
         _ limit: Int,
         _ includePrevious: Bool
     ) async throws -> EntityHistoryResponse
@@ -276,15 +276,8 @@ extension ServerClientDependency: DependencyKey {
         registerDevice: { token in
             try await client.register(token: token)
         },
-        getEntityHistory: { key, startDate, endDate, cursor, limit, includePrevious in
-            try await client.getEntityHistory(
-                key: key,
-                startDate: startDate,
-                endDate: endDate,
-                cursor: cursor,
-                limit: limit,
-                includePrevious: includePrevious
-            )
+        getEntityHistory: { key, start, end, cursor, limit, includePrevious in
+            try await client.getHistory(key: key, start: start, end: end, cursor: cursor, limit: limit, includePrevious: includePrevious)
         },
         getHeatingOverview: {
             try await client.getHeatingOverview()
@@ -310,11 +303,11 @@ extension ServerClientDependency: DependencyKey {
         getDevice: { id in
             try await client.getDevice(id: id)
         },
-        getFunctionHistory: { functionId, valueKind, startDate, endDate, cursor, limit, includePrevious in
+        getFunctionHistory: { functionId, valueKind, start, end, cursor, limit, includePrevious in
             try await client.getFunctionHistory(functionId: functionId,
                                                 valueKind: valueKind,
-                                                startDate: startDate,
-                                                endDate: endDate,
+                                                start: start,
+                                                end: end,
                                                 cursor: cursor,
                                                 limit: limit,
                                                 includePrevious: includePrevious)

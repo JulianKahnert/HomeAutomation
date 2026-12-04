@@ -81,6 +81,8 @@ private struct InMemoryDatabase: Database, SQLDatabase {
                 for (key, value) in values {
                     if case .bind(let bound) = value { row[key.description] = bound }
                 }
+                // A change gets the id the database generates (the history cursor orders by it).
+                if query.schema == "entityChanges", row["id"] == nil { row["id"] = tables.rows(of: query.schema).count + 1 }
                 tables.append(row, to: query.schema)
                 return row
             }

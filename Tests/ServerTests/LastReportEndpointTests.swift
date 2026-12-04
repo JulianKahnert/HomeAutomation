@@ -132,34 +132,67 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertTrue(health.reason.contains("Adapter connection status"))
     }
 
-    func testHistoryCarriesTheStoredLastReportOnTheNewestChangeOnly() async throws {
+    private func queryHistory(of key: PropertyKey) async throws -> (HTTPStatus, Data) {
+        var status: HTTPStatus = .internalServerError
+        var body = Data()
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let json: [String: Any] = ["keys": [["level": key.owner.level.rawValue, "id": key.owner.rawID.uuidString, "characteristicType": key.type.rawValue]],
+                                   "start": changedAt.addingTimeInterval(-7200).formatted(format), "end": changedAt.addingTimeInterval(7200).formatted(format)]
+        try await app.test(.POST,
+                           "/history/query",
+                           beforeRequest: { req in
+            req.headers.add(name: .authorization, value: "Bearer \(token)")
+            req.headers.contentType = .json
+            req.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: json))
+        }, afterResponse: { res async in
+            status = res.status
+            body = Data(res.body.readableBytesView)
+        })
+        return (status, body)
+    }
+
+    func testHistoryCarriesTheStoredLastReportOfTheProperty() async throws {
         let lastReport = changedAt.addingTimeInterval(600)
         let older = EntityStorageItem(key: switchId, timestamp: changedAt.addingTimeInterval(-3600), isDeviceOn: false)
         let newest = EntityStorageItem(key: switchId, timestamp: changedAt, isDeviceOn: true, lastReport: lastReport)
         // no core: the answer comes from storage alone
         app.storageReader = MemoryStorage(seed: [older, newest])
 
-        let (status, body) = try await get("/entities/history?level=function&id=\(switchId.owner.rawID.uuidString)&characteristicType=switcher")
+        let (status, body) = try await queryHistory(of: switchId)
 
         XCTAssertEqual(status, .ok, utf8Text(body))
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let history = try decoder.decode(History.self, from: body)
-        XCTAssertEqual(history.items.count, 2)
-        XCTAssertEqual(try XCTUnwrap(history.items.first?.lastReport).timeIntervalSince1970, lastReport.timeIntervalSince1970, accuracy: 1)
-        XCTAssertNil(history.items.last?.lastReport)
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            return try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)
+        }
+        let result = try XCTUnwrap(decoder.decode(HistoryAnswer.self, from: body).results.first)
+        XCTAssertEqual(result.entries.count, 2)
+        XCTAssertEqual(try XCTUnwrap(result.lastReport).timeIntervalSince1970, lastReport.timeIntervalSince1970, accuracy: 1)
     }
 
     func testTheNewestChangeCountsAsTheLastReportBeforeAnyStoredReport() async throws {
-        let (status, body) = try await get("/entities/history?level=function&id=\(switchId.owner.rawID.uuidString)&characteristicType=switcher")
+        let (status, body) = try await queryHistory(of: switchId)
 
         XCTAssertEqual(status, .ok, utf8Text(body))
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let history = try decoder.decode(History.self, from: body)
-        XCTAssertEqual(history.items.count, 1)
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            return try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text)
+        }
+        let result = try XCTUnwrap(decoder.decode(HistoryAnswer.self, from: body).results.first)
+        XCTAssertFalse(result.entries.isEmpty)
         // no stored report time: the change's own timestamp counts as the report
-        XCTAssertEqual(try XCTUnwrap(history.items.first?.lastReport).timeIntervalSince1970, changedAt.timeIntervalSince1970, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(result.lastReport).timeIntervalSince1970, changedAt.timeIntervalSince1970, accuracy: 1)
+    }
+
+    private struct HistoryAnswer: Decodable {
+        struct Result: Decodable {
+            struct Entry: Decodable { let t: Date }
+            let entries: [Entry]
+            let lastReport: Date?
+        }
+        let results: [Result]
     }
 
     /// The adapter link reaches `.up` once the peer's hello arrived.
@@ -182,14 +215,6 @@ final class LastReportEndpointTests: XCTestCase {
         let reason: String
         let configComplete: Bool?
         let skippedAutomations: Int?
-    }
-
-    private struct History: Decodable {
-        struct Item: Decodable {
-            let timestamp: Date
-            let lastReport: Date?
-        }
-        let items: [Item]
     }
 }
 

@@ -159,9 +159,8 @@ struct OutdoorTemperatureJobTests {
     func heatingModeKeepsHAPRawValueAndApiValue(_ mode: HeatingMode) {
         #expect(HeatingMode(name: mode.name) == mode)
         let id = testKey(placeId: "Kitchen", name: "Thermo", characteristic: .heatingMode)
-        let api = Components.Schemas.EntityHistoryItem(EntityStorageItem(key: id, heatingMode: mode))
-        #expect(api.valueKind == "heatingMode")
-        #expect(api.value == .case2(Double(mode.rawValue)))
+        let api = Components.Schemas.HistoryEntry(EntityStorageItem(key: id, heatingMode: mode))
+        #expect(api.n == Double(mode.rawValue))
         #expect(HeatingMode(rawValue: 4) == nil)
         #expect([HeatingMode.off, .heat, .cool, .auto].map(\.rawValue) == [0, 1, 2, 3])
     }
@@ -170,7 +169,7 @@ struct OutdoorTemperatureJobTests {
         let id = testKey(placeId: "Kitchen", name: "Thermo", characteristic: .temperatureCalibration)
         let item = EntityStorageItem(key: id, temperatureCalibrationInC: -0.5)
         #expect(EntityHistoryItem(item).temperatureCalibrationInC == -0.5)
-        #expect(Components.Schemas.EntityHistoryItem(item).value == .case2(-0.5))
+        #expect(Components.Schemas.HistoryEntry(item).n == -0.5)
     }
 }
 

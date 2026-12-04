@@ -120,20 +120,30 @@ final class ThinApiLayerTests: XCTestCase {
         XCTAssertNotNil(fireplace["since"])
     }
 
-    func testHeatingReadsTheRoomsOfTheStoredConfig() async throws {
-        let overviewJson = try await json("/heating/overview")
-        let overview = try XCTUnwrap(overviewJson as? [String: Any])
-        XCTAssertEqual((overview["rooms"] as? [[String: Any]])?.count, 1)
-        let roomId = RoomID.test("Bad - OG").raw.uuidString
-        let detailJson = try await json("/heating/rooms/\(roomId)?range=24h")
-        let detail = try XCTUnwrap(detailJson as? [String: Any])
-        XCTAssertEqual(detail["roomId"] as? String, roomId)
+    func testHeatingRoomsAreResolvedFromTheStoredConfig() async throws {
+        let roomsJson = try await json("/heating/rooms")
+        let rooms = try XCTUnwrap(roomsJson as? [[String: Any]])
+        XCTAssertEqual(rooms.count, 1)
+        XCTAssertEqual(rooms.first?["roomId"] as? String, RoomID.test("Bad - OG").raw.uuidString)
     }
 
     func testHistoryAnswersFromStorage() async throws {
-        let historyJson = try await json("/entities/history?level=room&id=\(RoomID.test("Wohnzimmer").raw.uuidString)&characteristicType=fireplaceState")
-        let history = try XCTUnwrap(historyJson as? [String: Any])
-        XCTAssertEqual((history["items"] as? [Any])?.count, 1)
+        let key: [String: Any] = ["level": "room", "id": RoomID.test("Wohnzimmer").raw.uuidString, "characteristicType": "fireplaceState"]
+        let body = try JSONSerialization.data(withJSONObject: ["keys": [key], "start": opened.addingTimeInterval(-60).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                                                              "end": opened.addingTimeInterval(60).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))])
+        var answer = Data()
+        try await app.test(.POST,
+                           "/history/query",
+                           beforeRequest: { req in
+            req.headers.add(name: .authorization, value: "Bearer \(token)")
+            req.headers.contentType = .json
+            req.body = ByteBuffer(data: body)
+        }, afterResponse: { res async in
+            XCTAssertEqual(res.status, .ok)
+            answer = Data(res.body.readableBytesView)
+        })
+        let results = try XCTUnwrap((JSONSerialization.jsonObject(with: answer) as? [String: Any])?["results"] as? [[String: Any]])
+        XCTAssertEqual((results.first?["entries"] as? [Any])?.count, 1)
     }
 
     // MARK: - boundary

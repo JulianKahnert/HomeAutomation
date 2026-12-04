@@ -30,14 +30,6 @@ struct OpenAPIController: APIProtocol {
         min(max(requested ?? defaultValue, 1), maxLimit)
     }
 
-    /// The cursor for the next history page. An item before `startDate` is the `includePrevious` item,
-    /// which only the last page carries, so no page follows it (it would attach the same item again).
-    static func nextHistoryCursor(lastTimestamp: Date?, startDate: Date?) -> Date? {
-        guard let lastTimestamp else { return nil }
-        if let startDate, lastTimestamp < startDate { return nil }
-        return lastTimestamp
-    }
-
     // MARK: - /config/automations
 
     func getAutomations(_ input: Operations.GetAutomations.Input) async throws -> Operations.GetAutomations.Output {
@@ -201,6 +193,8 @@ struct OpenAPIController: APIProtocol {
     }
 
     // MARK: - /windowopenstates
+    /// Deliberate exception to the generic-read direction (`CLAUDE.md`, "API direction"):
+    /// same content as the window Live Activity pushes, so the server computes it.
     func getWindowStates(_ input: Operations.GetWindowStates.Input) async throws -> Operations.GetWindowStates.Output {
         let contentState = try await request.application.storageReader.windowContentState(directory: request.application.functionDirectory)
         let windows = contentState.windows.map { window in
@@ -244,92 +238,6 @@ struct OpenAPIController: APIProtocol {
                                            timestamp: item.timestamp))))
     }
 
-    // MARK: - /entities/history (the history of one property by its key)
-
-    func getEntityHistory(_ input: Operations.GetEntityHistory.Input) async throws -> Operations.GetEntityHistory.Output {
-        guard let characteristicType = CharacteristicsType(rawValue: input.query.characteristicType) else {
-            throw Abort(.badRequest, reason: "Invalid characteristic type: \(input.query.characteristicType)")
-        }
-        guard let level = PropertyOwner.Level(rawValue: input.query.level.rawValue), let id = UUID(uuidString: input.query.id) else {
-            throw Abort(.badRequest, reason: "Invalid property owner")
-        }
-        let key = PropertyKey(owner: PropertyOwner(level: level, id: id), type: characteristicType)
-
-        let startDate = input.query.startDate
-        let endDate = input.query.endDate
-        let cursor = input.query.cursor
-        let limit = Self.clampedLimit(input.query.limit)
-
-        let historyItems = try await request.application.storageReader.getHistory(
-            for: key,
-            startDate: startDate,
-            endDate: endDate,
-            cursor: cursor,
-            limit: limit,
-            includePrevious: input.query.includePrevious ?? false
-        )
-        var schemaItems = historyItems.map(Components.Schemas.EntityHistoryItem.init)
-
-        // The last report is stored with the entity and belongs to the newest change only.
-        if cursor == nil, !schemaItems.isEmpty, let current = try await request.application.storageReader.getCurrent(key),
-           let lastReport = current.lastReport,
-           abs(current.timestamp.timeIntervalSince(schemaItems[0].timestamp)) < 1 {
-            schemaItems[0].lastReport = lastReport
-        }
-
-        let nextCursor = Self.nextHistoryCursor(lastTimestamp: schemaItems.last?.timestamp, startDate: startDate)
-
-        let response = Components.Schemas.EntityHistoryResponse(
-            items: schemaItems,
-            nextCursor: nextCursor
-        )
-
-        return .ok(.init(body: .json(response)))
-    }
-
-    func getHeatingOverview(_ input: Operations.GetHeatingOverview.Input) async throws -> Operations.GetHeatingOverview.Output {
-        var rooms: [HeatingRoomSources] = []
-        for room in try await heatingRooms() {
-            if let sources = await heatingSources(of: room) { rooms.append(sources) }
-        }
-        let overview = try await HeatingOverviewBuilder(detail: heatingDetailBuilder()).overview(for: rooms)
-        return .ok(.init(body: .json(.init(overview))))
-    }
-
-    func getHeatingRoom(_ input: Operations.GetHeatingRoom.Input) async throws -> Operations.GetHeatingRoom.Output {
-        guard let range = HeatingRange(rawValue: input.query.range ?? HeatingRange.day.rawValue) else {
-            return .badRequest(.init())
-        }
-        let roomID = RoomID(try Self.id(input.path.roomId, named: "room"))
-        for room in try await heatingRooms() {
-            guard let sources = await heatingSources(of: room), sources.roomID == roomID else { continue }
-            let detail = try await heatingDetailBuilder().detail(for: sources, range: range)
-            return .ok(.init(body: .json(.init(detail))))
-        }
-        return .notFound(.init())
-    }
-
-    /// The heating automations of the deployed configuration.
-    private func heatingRooms() async throws -> [RoomHeating] {
-        try await request.application.configReader.load().automations.compactMap { $0.automation as? RoomHeating }
-    }
-
-    /// The room's queries as the properties that answer them now; `nil` while the directory does not know the room.
-    private func heatingSources(of room: RoomHeating) async -> HeatingRoomSources? {
-        let directory = request.application.functionDirectory
-        guard let roomID = await directory.levels().roomID(home: room.home, room: room.room) else { return nil }
-        return await room.heatingSources(roomID: roomID, directory: directory)
-    }
-
-    /// Both heating endpoints cut the days by the local clock of the house, Europe/Berlin.
-    private func heatingDetailBuilder() -> HeatingRoomDetailBuilder {
-        let storage = request.application.storageReader
-        return HeatingRoomDetailBuilder(storage: storage,
-                                        journal: request.application.journalReader,
-                                        lastReport: { await storage.currentOrNil($0)?.lastReport },
-                                        calendar: HeatingOverviewBuilder.berlin)
-    }
-
     // MARK: - /heating/fireplaces
 
     /// The fireplace rooms the deployed configuration names (a `FireplaceTimeout`, a `FireplaceReminder` or a fireplace
@@ -348,6 +256,9 @@ struct OpenAPIController: APIProtocol {
         return rooms.sorted { ($0.home.name, $0.room.name) < ($1.home.name, $1.room.name) }
     }
 
+    /// Deliberate exception to the generic-read direction (`CLAUDE.md`, "API direction"): `asksAt` and `endsAt`
+    /// come from the Fireplace constants `FireplaceTimeout` uses for the push and the switch-off, and the
+    /// "Kamin an?" push action looks the room up through this endpoint.
     func getFireplaces(_ input: Operations.GetFireplaces.Input) async throws -> Operations.GetFireplaces.Output {
         let levels = await request.application.functionDirectory.levels()
         let states = try await Fireplace.states(from: request.application.storageReader)
@@ -431,16 +342,6 @@ extension Components.Schemas.AutomationRun {
     }
 }
 
-extension Components.Schemas.EntityHistoryItem {
-    init(_ item: EntityStorageItem) {
-        self.init(valueKind: item.kind?.rawValue,
-                  value: item.value.map { .init($0) },
-                  timestamp: item.timestamp,
-                  origin: item.origin.rawValue,
-                  lastReport: item.lastReport)
-    }
-}
-
 extension Components.Schemas.Value {
     init(_ value: Value) {
         switch value {
@@ -458,45 +359,5 @@ extension Value {
         case .case2(let number): self = .number(number)
         case .case3(let text): self = .text(text)
         }
-    }
-}
-
-extension Components.Schemas.HeatingIstSource {
-    init(_ source: HeatingIstSource) {
-        switch source {
-        case .roomSensor(let name): self.init(kind: .roomSensor, names: [name])
-        case .thermostats(let names): self.init(kind: .thermostats, names: names)
-        }
-    }
-}
-
-extension Components.Schemas.HeatingOverview {
-    init(_ overview: HeatingOverview) {
-        self.init(rooms: overview.rooms.map {
-            .init(roomId: $0.roomID.raw.uuidString,
-                  name: $0.name,
-                  shortName: $0.shortName,
-                  ist: $0.ist,
-                  sollPlan: $0.sollPlan,
-                  delta: $0.delta,
-                  istSource: .init($0.istSource),
-                  followsFireplace: $0.followsFireplace)
-        }, heatmap: overview.heatmap.map {
-            .init(roomId: $0.roomID.raw.uuidString, day: $0.day, segment: $0.segment, delta: $0.delta)
-        })
-    }
-}
-
-extension Components.Schemas.HeatingRoomDetail {
-    init(_ detail: HeatingRoomDetail) {
-        let source = Components.Schemas.HeatingIstSource(detail.istSource)
-        self.init(roomId: detail.roomID.raw.uuidString,
-                  name: detail.name,
-                  range: detail.range.rawValue,
-                  istSource: source,
-                  radiators: detail.radiators,
-                  samples: detail.samples.map { .init(date: $0.date, ist: $0.ist, sollPlan: $0.sollPlan, valves: $0.valves) },
-                  lastIst: detail.lastIst,
-                  events: detail.events.map { .init(source: $0.source.rawValue, title: $0.title, reason: $0.reason, start: $0.start, end: $0.end, pin: $0.pin) })
     }
 }

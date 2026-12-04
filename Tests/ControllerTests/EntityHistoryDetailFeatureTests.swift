@@ -27,7 +27,7 @@ struct EntityHistoryDetailFeatureTests {
             $0.date.now = now
             $0.serverClient.getEntityHistory = { _, _, _, cursor, _, _ in
                 if cursor == nil {
-                    return EntityHistoryResponse(items: [first], nextCursor: first.timestamp)
+                    return EntityHistoryResponse(items: [first], nextCursor: "cursor-1")
                 }
                 return EntityHistoryResponse(items: [second], nextCursor: nil)
             }
@@ -60,7 +60,7 @@ struct EntityHistoryDetailFeatureTests {
             $0.serverClient.getEntityHistory = { _, _, _, cursor, _, includePrevious in
                 asked.withValue { $0.append(includePrevious) }
                 if cursor == nil {
-                    return EntityHistoryResponse(items: [first], nextCursor: first.timestamp)
+                    return EntityHistoryResponse(items: [first], nextCursor: "cursor-1")
                 }
                 return EntityHistoryResponse(items: [previous], nextCursor: nil)
             }

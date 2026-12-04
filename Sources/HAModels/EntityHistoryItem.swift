@@ -185,9 +185,10 @@ extension EntityHistoryItem {
 /// Response wrapper for paginated entity history
 public struct EntityHistoryResponse: Sendable, Codable, Equatable {
     public let items: [EntityHistoryItem]
-    public let nextCursor: Date?
+    /// Opaque: send it back to get the older items; `nil` when none follow.
+    public let nextCursor: String?
 
-    public init(items: [EntityHistoryItem], nextCursor: Date?) {
+    public init(items: [EntityHistoryItem], nextCursor: String?) {
         self.items = items
         self.nextCursor = nextCursor
     }

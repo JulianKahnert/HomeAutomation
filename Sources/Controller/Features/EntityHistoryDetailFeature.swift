@@ -188,7 +188,7 @@ struct EntityHistoryDetailFeature: Sendable {
         // All pages in one effect: it is cancelled as a whole when the screen is popped or
         // the range changes, so no late page reaches a removed element or a new range.
         return .run { send in
-            var cursor: Date?
+            var cursor: String?
             repeat {
                 let response: EntityHistoryResponse
                 switch subject {

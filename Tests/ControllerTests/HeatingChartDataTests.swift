@@ -134,4 +134,60 @@ struct HeatingChartDataTests {
         #expect(HeatingFormat.kelvin(0.02, locale: englishLocale) == "±0.0 K")
         #expect(HeatingFormat.percent(45.4, locale: englishLocale) == "45%")
     }
+
+    private func sample(_ minute: Int, ist: Double?, temperatures: [Double?]) -> HeatingSample {
+        HeatingSample(date: Date(timeIntervalSince1970: Double(minute) * 60), ist: ist, sollPlan: 21, valves: [], temperatures: temperatures)
+    }
+
+    @Test("thermometer runs split while a thermometer is silent")
+    func thermometerRuns() {
+        let samples = [sample(0, ist: 20, temperatures: [20, 19]), sample(5, ist: 20, temperatures: [nil, 19.5]), sample(10, ist: 20, temperatures: [20.5, 20])]
+        #expect(HeatingChartData.thermometerRuns(samples, thermometer: 0).map(\.count) == [1, 1])
+        #expect(HeatingChartData.thermometerRuns(samples, thermometer: 1).map(\.count) == [3])
+    }
+
+    @Test("one thermometer forming the actual value gets no line of its own")
+    func singleThermometerHasNoLine() {
+        let samples = [sample(0, ist: 20, temperatures: [20]), sample(5, ist: 20, temperatures: [20])]
+        #expect(HeatingChartData.thermometerLines(samples, thermometerCount: 1).isEmpty)
+        // A second thermometer that never reported leaves one that forms the actual value alone.
+        let withSilent = [sample(0, ist: 20, temperatures: [20, nil]), sample(5, ist: 20, temperatures: [20, nil])]
+        #expect(HeatingChartData.thermometerLines(withSilent, thermometerCount: 2).isEmpty)
+    }
+
+    @Test("several thermometers get one line each, keeping their index")
+    func severalLines() {
+        let samples = [sample(0, ist: 20, temperatures: [nil, 19.8, 20.2]), sample(5, ist: 20, temperatures: [nil, 19.8, 20.2])]
+        #expect(HeatingChartData.thermometerLines(samples, thermometerCount: 3).map(\.id) == [1, 2])
+    }
+
+    @Test("the rows group by kind with the offset to the actual value rounded to 0.1 K")
+    func rowOffsets() {
+        let thermometers = [HeatingThermometer(name: "A", kind: .roomSensor), HeatingThermometer(name: "B", kind: .thermostat), HeatingThermometer(name: "C", kind: .thermostat)]
+        let now = sample(0, ist: 20.0, temperatures: [20.04, 20.36, 19.62])
+        let sensors = HeatingChartData.thermometerRows(thermometers, at: now, kind: .roomSensor)
+        let thermostats = HeatingChartData.thermometerRows(thermometers, at: now, kind: .thermostat)
+        #expect(sensors.map(\.name) == ["A"])
+        #expect(sensors.first?.offset == 0)
+        #expect(thermostats.map(\.id) == [1, 2])
+        #expect(thermostats.map(\.offset) == [0.4, -0.4])
+    }
+
+    @Test("a silent thermometer has a nil value and no offset")
+    func silentRow() {
+        let thermometers = [HeatingThermometer(name: "A", kind: .roomSensor), HeatingThermometer(name: "B", kind: .roomSensor)]
+        let rows = HeatingChartData.thermometerRows(thermometers, at: sample(0, ist: 20, temperatures: [nil, 20.2]), kind: .roomSensor)
+        #expect(rows[0].value == nil)
+        #expect(rows[0].offset == nil)
+        #expect(rows[1].offset == 0.2)
+        #expect(HeatingChartData.thermometerRows(thermometers, at: nil, kind: .thermostat).isEmpty)
+    }
+
+    @Test("the temperature domain includes the thermometers")
+    func domainIncludesThermometers() {
+        let samples = [sample(0, ist: 20, temperatures: [18, 23]), sample(5, ist: 20.5, temperatures: [18.5, 22.5])]
+        let domain = HeatingChartData.temperatureDomain(samples)
+        #expect(domain.lowerBound < 18)
+        #expect(domain.upperBound > 23)
+    }
 }

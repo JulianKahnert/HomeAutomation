@@ -2,8 +2,8 @@ openapi: "3.1.0"
 
 info:
   title: HomeAutomationServer API
-  version: 0.0.4
-  description: This is the API documentation for the HomeAutomationServer API. It provides endpoints to manage automations, push devices, and window states, etc.
+  version: 0.0.5
+  description: This is the API documentation for the HomeAutomationServer API. It provides endpoints to manage automations, push devices, and window states, etc. Every response carries `X-API-Version` (the version of this contract, `2` since the generic history and properties endpoints replaced the domain-shaped heating and history reads) and is gzip-compressed when the client accepts it.
     `POST /config` (a Vapor route, not generated from this file) deploys a configuration and answers 422 with the duplicated names in the body when two automations share a name, whether or not `skipValidation=true` is set; it also answers 422 when entities are unknown to HomeKit (unless skipped) and 503 when the server core is busy.
 
 servers:
@@ -190,6 +190,7 @@ paths:
         Retrieve the open windows as the window Live Activity shows them: überschritten windows first,
         then by the time they have to be closed (Fensterschließzeit), window name as tiebreak. The list
         is capped at 20 windows; the counts and the stale date cover all open windows.
+        A deliberate exception to the generic-read direction (see `CLAUDE.md`, "API direction"): it has the same content as the window Live Activity pushes, and what drives a push is computed by the server.
       operationId: getWindowStates
       responses:
         "200":
@@ -252,78 +253,194 @@ paths:
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first; the answer only says it has not run yet.
 
-  /entities/history:
+  /history/query:
+    post:
+      summary: Read the history of properties
+      description: |
+        The one read of stored values over time: the history of up to 100 properties (by `PropertyKey`) in one request. It is a POST because
+        the key list is too long for a query string; it is safe and idempotent and changes nothing.
+
+        `start` is inclusive, `end` exclusive (now when omitted); a range longer than 366 days (`rangeTooLong`), an `end` before `start`, no key, more than 100 keys or a cursor this server did not write (`invalidCursor`) answer 400.
+        Per key the answer holds, in request order, a `status`, the `entries` of the range **newest first** (a change that shares its timestamp with others is
+        ordered by the order it was stored in, newest first) and, with `includePrevious` (default), the last state before `start` as `previous`.
+        At most `limitPerKey` entries come per key; when more follow, the status is `truncated` and `nextCursor` continues with the older entries of the
+        same range (send it back in `cursors`). The cursor is opaque and counts the stored order, so changes with equal timestamps are never skipped. `previous` comes
+        with the last page only.
+        A request returns 100 000 entries at most across all keys (the budget). Keys are served in request order, each with at most
+        `min(limitPerKey, budget left)` entries; a key cut by the budget is `truncated` with a `nextCursor` exactly like one cut by `limitPerKey`.
+        Once the budget is spent, the remaining keys come back `truncated` without entries and with the cursor they were sent (or `start`, the
+        cursor that begins at the start of the range); send those back in `cursors` on the next request to continue them. A client therefore
+        follows every `truncated` key until it is `ok`, with or without entries.
+        Timestamps carry fractional seconds.
+      operationId: queryHistory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HistoryQuery"
+      responses:
+        "200":
+          description: One result per requested key, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HistoryQueryResponse"
+        "400":
+          description: The request as a whole is invalid (too many or no keys, a range that is too long or reversed, an unparsable cursor).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /properties:
     get:
-      summary: Get the history of a property
-      description: Retrieve the stored values of one property (a level and a characteristic type) with optional time range and pagination.
-      operationId: getEntityHistory
+      summary: List the properties
+      description: |
+        The directory of properties: every property the directory knows now (a function of a device) plus the stored properties of rooms and homes,
+        each with the place it stands at, its value kind and its current value. Filters combine with and.
+      operationId: getProperties
       parameters:
-        - name: level
+        - name: type
           in: query
-          description: The level the property hangs on
-          required: true
+          description: Only properties of this characteristic type (the value kind).
+          required: false
           schema:
             type: string
-            enum: [function, room, home]
-        - name: id
+        - name: home
           in: query
-          description: The id of that function, room or home
-          required: true
+          description: Only properties in this home (its id).
+          required: false
           schema:
             type: string
             format: uuid
-        - name: characteristicType
+        - name: room
           in: query
-          description: The characteristic type of the property
+          description: Only properties in this room (its id).
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: level
+          in: query
+          description: Only properties of this level, `function`, `room` or `home`.
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The properties.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PropertyInfo"
+        "400":
+          description: A filter is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /homes:
+    get:
+      summary: List the homes
+      description: The homes of the directory with their IANA time zone and, when the configuration names one, their location.
+      operationId: getHomes
+      responses:
+        "200":
+          description: The homes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HomeInfo"
+
+  /heating/rooms:
+    get:
+      summary: List the heating rooms
+      description: |
+        The heating configuration of every room with a heating automation, resolved to the keys of the properties that answer its queries now, with the standard plan
+        already applied to a room without a plan of its own. With the history (`POST /history/query`) and the executed commands (`GET /journal/commands`) the app
+        builds the overview and the room detail itself. A room the directory does not know yet is left out.
+        The answer carries a weak `ETag` (`W/"..."`, a hash of the answer); a request with the same `If-None-Match` header answers 304.
+        Both headers are the HTTP layer's, not declared as parameters: the generator percent-encodes declared header values.
+      operationId: getHeatingRooms
+      responses:
+        "200":
+          description: The heating rooms.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HeatingRoomConfig"
+        "304":
+          description: Unchanged since the `ETag` of `If-None-Match`.
+
+  /journal/commands:
+    get:
+      summary: List the executed heating commands
+      description: |
+        The commands the server executed to the radiators of the given functions (those with a reason), oldest first, in `start` (inclusive) to `end` (exclusive,
+        now when omitted). `start` is required and the range is 366 days at most, like `POST /history/query`; a longer or reversed range answers 400.
+        A page holds at most `limit` commands; `nextCursor` continues after its last one.
+      operationId: getJournalCommands
+      parameters:
+        - name: function
+          in: query
+          description: The functions of the radiators; repeat the parameter for several. Without one the answer is empty.
+          required: false
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
+        - name: start
+          in: query
+          description: Only commands at or after it.
           required: true
           schema:
             type: string
-        - name: startDate
-          in: query
-          description: ISO 8601 timestamp for the start of the time range (inclusive)
-          required: false
-          schema:
-            type: string
             format: date-time
-        - name: endDate
+        - name: end
           in: query
-          description: ISO 8601 timestamp for the end of the time range (exclusive)
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: cursor
-          in: query
-          description: ISO 8601 timestamp cursor for pagination (fetch items older than this)
+          description: Only commands before it; now when omitted.
           required: false
           schema:
             type: string
             format: date-time
         - name: limit
           in: query
-          description: Maximum number of history items to return (default 100, max 1000)
+          description: Maximum number of commands to return (default 100, max 1000)
           required: false
           schema:
             type: integer
             minimum: 1
             maximum: 1000
             default: 100
-        - name: includePrevious
+        - name: cursor
           in: query
-          description: Append the last state before startDate as the oldest item (only on the last page)
+          description: The `nextCursor` of the previous page.
           required: false
           schema:
-            type: boolean
-            default: false
+            type: string
       responses:
         "200":
-          description: A success response with entity history data.
+          description: The commands.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/EntityHistoryResponse"
+                $ref: "#/components/schemas/JournalCommandPage"
         "400":
-          description: Bad request - invalid parameters.
+          description: A parameter is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 
   /devices:
     get:
@@ -364,123 +481,14 @@ paths:
         "404":
           description: The device is unknown.
 
-  /functions/{functionId}/history:
-    get:
-      summary: Get the history of a property of a function
-      description: The stored values of one characteristic type of a function, newest first, whatever room or name the device had at the time.
-      operationId: getFunctionHistory
-      parameters:
-        - name: functionId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: characteristicType
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: startDate
-          in: query
-          description: ISO 8601 timestamp for the start of the time range (inclusive)
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: endDate
-          in: query
-          description: ISO 8601 timestamp for the end of the time range (exclusive)
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: cursor
-          in: query
-          description: ISO 8601 timestamp cursor for pagination (fetch items older than this)
-          required: false
-          schema:
-            type: string
-            format: date-time
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 1000
-            default: 100
-        - name: includePrevious
-          in: query
-          description: Append the last value before startDate as the oldest item (only on the last page)
-          required: false
-          schema:
-            type: boolean
-            default: false
-      responses:
-        "200":
-          description: The history.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EntityHistoryResponse"
-        "400":
-          description: Unknown characteristic type.
-
-  /heating/overview:
-    get:
-      summary: Get the heating overview
-      description: |
-        Per room with a heating automation: actual value, plan target and the source of the actual value.
-        Δ is actual minus plan target. Empty when no room is configured.
-      operationId: getHeatingOverview
-      responses:
-        "200":
-          description: The rooms of the overview.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HeatingOverview"
-
-  /heating/rooms/{roomId}:
-    get:
-      summary: Get the detail of a heating room
-      description: |
-        The time grid of one room: actual value, plan target and one valve percentage per radiator.
-        The grid has 5 minute steps (30 minutes for 7d) and ends now.
-      operationId: getHeatingRoom
-      parameters:
-        - name: roomId
-          in: path
-          description: The id of the room (the directory's)
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: range
-          in: query
-          description: "One of 2h, 24h or 7d; 24h when omitted. Any other value answers 400."
-          required: false
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The detail of the room.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HeatingRoomDetail"
-        "400":
-          description: Unknown range.
-        "404":
-          description: The room has no heating automation.
-
   /heating/fireplaces:
     get:
       summary: Get the fireplaces
       description: |
         Every fireplace the configuration names, with the room it stands in. The fireplace mode is a `fireplaceState` property of that room, no HomeKit switch stands behind it; it is switched with `PUT /entities/state`.
         `since` is when it went on. At `asksAt` (two hours after `since`, or after the last answer "Ja") the server asks "Ist der Kamin noch an?" with a Live Activity on every device; `isAsking` is true while that question is open. Without an answer the server switches the fireplace off at `endsAt`, 30 minutes after it asked.
+
+        A deliberate exception to the generic-read direction (see `CLAUDE.md`, "API direction"): `asksAt` and `endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off, so the server computes them; the room list also covers the `FireplaceTimeout`/`FireplaceReminder` rooms, and the "Kamin an?" push action looks the room up through this endpoint.
       operationId: getFireplaces
       responses:
         "200":
@@ -767,6 +775,345 @@ components:
             $ref: "#/components/schemas/DevicePlacement"
       required: [device, properties, placements]
 
+    Problem:
+      type: object
+      description: The error body of the endpoints that document one.
+      required: [title]
+      properties:
+        type:
+          type: string
+          description: A short machine-readable name of the problem.
+        title:
+          type: string
+        detail:
+          type: string
+
+    PropertyKeyRef:
+      type: object
+      description: The key of a property; the level is an open string (`function`, `room`, `home`) so a result can name a key the server cannot read.
+      required: [level, id, characteristicType]
+      properties:
+        level:
+          type: string
+        id:
+          type: string
+        characteristicType:
+          type: string
+
+    HistoryQuery:
+      type: object
+      required: [keys, start]
+      properties:
+        keys:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/PropertyKeyRef"
+        start:
+          type: string
+          format: date-time
+          description: Inclusive.
+        end:
+          type: string
+          format: date-time
+          description: Exclusive; now when omitted.
+        includePrevious:
+          type: boolean
+          default: true
+          description: Add the last state before `start` as `previous`.
+        includeOrigin:
+          type: boolean
+          default: false
+          description: Add where each change came from (`o`).
+        limitPerKey:
+          type: integer
+          minimum: 1
+          maximum: 20000
+          default: 5000
+        cursors:
+          type: array
+          description: The `nextCursor` of an earlier answer per key, to continue its older entries.
+          items:
+            type: object
+            required: [key, cursor]
+            properties:
+              key:
+                $ref: "#/components/schemas/PropertyKeyRef"
+              cursor:
+                type: string
+
+    HistoryEntry:
+      type: object
+      description: One state of a property. Exactly one of `n`, `b` and `s` is set, by the shape of the value kind; a state without a value has none.
+      required: [t]
+      properties:
+        t:
+          type: string
+          format: date-time
+        n:
+          type: number
+          format: double
+        b:
+          type: boolean
+        s:
+          type: string
+        o:
+          type: string
+          description: The origin of the change (`homekit`, `server`, `app`, ...); only with `includeOrigin`.
+
+    HistoryResult:
+      type: object
+      required: [key, status, entries]
+      properties:
+        key:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        status:
+          type: string
+          description: |
+            `ok`, `unknownKey` (the server knows no property under it), `invalidKey` (the level or id is malformed) or `truncated` (more entries follow, see `nextCursor`). A client treats another value like `ok` with what it carries.
+        valueKind:
+          type: string
+          description: The value kind (the characteristic type).
+        lastReport:
+          type: string
+          format: date-time
+          description: When the property last reported, an unchanged report included.
+        previous:
+          $ref: "#/components/schemas/HistoryEntry"
+        entries:
+          type: array
+          description: Newest first.
+          items:
+            $ref: "#/components/schemas/HistoryEntry"
+        nextCursor:
+          type: string
+
+    HistoryQueryResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          description: One per requested key, in request order.
+          items:
+            $ref: "#/components/schemas/HistoryResult"
+
+    PropertyPlace:
+      type: object
+      required: [homeId, homeName]
+      properties:
+        homeId:
+          type: string
+          format: uuid
+        homeName:
+          type: string
+        roomId:
+          type: string
+          format: uuid
+        roomName:
+          type: string
+        deviceId:
+          type: string
+          format: uuid
+        deviceName:
+          type: string
+        functionName:
+          type: string
+
+    PropertyInfo:
+      type: object
+      required: [key, place, valueKind]
+      properties:
+        key:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        place:
+          $ref: "#/components/schemas/PropertyPlace"
+        valueKind:
+          type: string
+        current:
+          $ref: "#/components/schemas/HistoryEntry"
+        lastReport:
+          type: string
+          format: date-time
+
+    HomeInfo:
+      type: object
+      required: [id, name, timeZone]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        timeZone:
+          type: string
+          description: An IANA time zone name, e.g. `Europe/Berlin`; the days and the plans of the home follow its clock.
+        location:
+          type: object
+          description: Missing while the configuration names no location for the home.
+          required: [latitude, longitude]
+          properties:
+            latitude:
+              type: number
+              format: double
+            longitude:
+              type: number
+              format: double
+
+    HeatingSwitchPoint:
+      type: object
+      required: [hour, minute, targetInC]
+      properties:
+        hour:
+          type: integer
+        minute:
+          type: integer
+        targetInC:
+          type: number
+          format: double
+
+    HeatingPlanSchedule:
+      type: object
+      required: [weekdays, switchPoints]
+      properties:
+        weekdays:
+          type: array
+          description: Lowercase English names (`monday` ... `sunday`).
+          items:
+            type: string
+        switchPoints:
+          type: array
+          description: Sorted by time of day.
+          items:
+            $ref: "#/components/schemas/HeatingSwitchPoint"
+
+    HeatingRadiatorConfig:
+      type: object
+      description: The radiators of one device.
+      required: [name, temperatureKey, valvePositionKey, functions]
+      properties:
+        name:
+          type: string
+        temperatureKey:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        valvePositionKey:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        targetTemperatureKey:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        functions:
+          type: array
+          description: The functions the commands to this radiator went to (ids).
+          items:
+            type: string
+            format: uuid
+
+    HeatingRoomSensorConfig:
+      type: object
+      required: [name, key]
+      properties:
+        name:
+          type: string
+        key:
+          $ref: "#/components/schemas/PropertyKeyRef"
+
+    HeatingContactConfig:
+      type: object
+      required: [kind, name, key]
+      properties:
+        kind:
+          type: string
+          description: Open string, `window` or `fireplace`. A client ignores a kind it does not know.
+        name:
+          type: string
+        key:
+          $ref: "#/components/schemas/PropertyKeyRef"
+
+    HeatingRoomConfig:
+      type: object
+      required: [roomId, name, shortName, homeTimeZone, plan, planTargetKey, radiators, roomSensors, contacts, followsFireplace, journalFunctions]
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        shortName:
+          type: string
+          description: The label under the room's bar in the overview.
+        homeTimeZone:
+          type: string
+          description: The IANA time zone of the room's home.
+        plan:
+          type: array
+          description: The plan of the room, the standard plan when the room has none of its own.
+          items:
+            $ref: "#/components/schemas/HeatingPlanSchedule"
+        planTargetKey:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        radiators:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeatingRadiatorConfig"
+        roomSensors:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeatingRoomSensorConfig"
+        contacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/HeatingContactConfig"
+        followsFireplace:
+          type: boolean
+        journalFunctions:
+          type: array
+          description: The functions whose commands belong to the room (`GET /journal/commands`).
+          items:
+            type: string
+            format: uuid
+
+    JournalCommand:
+      type: object
+      required: [id, timestamp, key, actionName, reason, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        key:
+          $ref: "#/components/schemas/PropertyKeyRef"
+        actionName:
+          type: string
+        value:
+          type: number
+          format: double
+          description: What was written, 1 or 0 for a switch, the degrees of a target temperature.
+        reason:
+          type: string
+          description: Open string, `plan`, `window`, `fireplace` or `system`.
+        status:
+          type: string
+          description: Open string, `executed` for every command this endpoint lists.
+        runId:
+          type: string
+          format: uuid
+        detail:
+          type: string
+
+    JournalCommandPage:
+      type: object
+      required: [commands]
+      properties:
+        commands:
+          type: array
+          description: Oldest first.
+          items:
+            $ref: "#/components/schemas/JournalCommand"
+        nextCursor:
+          type: string
+
     PropertyKey:
       type: object
       description: What a value series is stored and addressed under, without names (ADR-010).
@@ -828,97 +1175,6 @@ components:
         - type: number
         - type: string
 
-    EntityHistoryItem:
-      type: object
-      properties:
-        valueKind:
-          type: string
-          description: The value kind of this point (the raw value of a characteristic type, e.g. `temperatureSensor`). A kind the app does not know is shown with its raw value.
-        value:
-          $ref: "#/components/schemas/Value"
-        timestamp:
-          type: string
-          format: date-time
-          description: The ISO timestamp of this historical data point.
-        origin:
-          type: string
-          description: Where the change came from, `homekit`, `server` or the name of a polling job. Absent for an item that is no single change, such as an hourly aggregate.
-        lastReport:
-          type: string
-          format: date-time
-          description: When the entity last reported, a replay included, next to `timestamp`, the time of the last change. Only on the newest item of a history. Stored per entity, written at most every five minutes, so it can lag by that much; a stored change counts as a report through its own timestamp. Absent until the entity has reported once after the column exists.
-      required:
-        - timestamp
-
-    EntityHistoryResponse:
-      type: object
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/EntityHistoryItem"
-          description: Array of historical data points.
-        nextCursor:
-          type: string
-          format: date-time
-          description: Cursor for the next page of results (timestamp of the last item, or null if no more data).
-      required:
-        - items
-
-    HeatingRoomDetail:
-      type: object
-      required: [roomId, name, range, istSource, radiators, samples]
-      properties:
-        roomId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        range:
-          type: string
-          description: 2h, 24h or 7d
-        istSource:
-          $ref: "#/components/schemas/HeatingIstSource"
-        radiators:
-          type: array
-          description: Radiator names in a stable order; the valves of a sample follow it.
-          items:
-            type: string
-        samples:
-          type: array
-          items:
-            $ref: "#/components/schemas/HeatingSample"
-        lastIst:
-          type: string
-          format: date-time
-          description: When the room last had an actual value, also before the range; missing when it never had one.
-        events:
-          type: array
-          description: Events of the range sorted by pin; one that began before the range keeps its real start and pins at the range start.
-          items:
-            $ref: "#/components/schemas/HeatingEvent"
-    HeatingEvent:
-      type: object
-      required: [source, title, reason, start, pin]
-      properties:
-        source:
-          type: string
-          description: plan, window, fireplace, observed or system
-        title:
-          type: string
-        reason:
-          type: string
-        start:
-          type: string
-          format: date-time
-        end:
-          type: string
-          format: date-time
-          description: Missing for a moment and while the event lasts.
-        pin:
-          type: string
-          format: date-time
-          description: Pin position inside the range.
     Fireplace:
       type: object
       required: [roomId, roomName, homeName, isOn]
@@ -955,96 +1211,3 @@ components:
         stillOn:
           type: boolean
           description: The answer to "Ist der Kamin noch an?".
-    HeatingOverview:
-      type: object
-      required: [rooms, heatmap]
-      properties:
-        rooms:
-          type: array
-          items:
-            $ref: "#/components/schemas/HeatingOverviewRoom"
-        heatmap:
-          type: array
-          description: Room x day x six-hour segment for the last seven local days (Europe/Berlin), today included.
-          items:
-            $ref: "#/components/schemas/HeatingHeatmapCell"
-    HeatingHeatmapCell:
-      type: object
-      required: [roomId, day, segment]
-      properties:
-        roomId:
-          type: string
-          format: uuid
-        day:
-          type: string
-          format: date-time
-          description: Start of the local day.
-        segment:
-          type: integer
-          description: 0 = 0-6, 1 = 6-12, 2 = 12-18, 3 = 18-24 o'clock local time.
-        delta:
-          type: [number, "null"]
-          format: double
-          description: Mean delta of the segment; null when more than half of it has no actual value.
-    HeatingOverviewRoom:
-      type: object
-      required: [roomId, name, shortName, istSource, followsFireplace]
-      properties:
-        roomId:
-          type: string
-          format: uuid
-        name:
-          type: string
-        shortName:
-          type: string
-          description: The label under the bar.
-        ist:
-          type: [number, "null"]
-          format: double
-          description: Actual value now; null or missing while there is none (the generated Swift server omits it).
-        sollPlan:
-          type: [number, "null"]
-          format: double
-          description: Plan target now; null when unknown.
-        delta:
-          type: [number, "null"]
-          format: double
-          description: Actual minus plan target; null when one of them is null.
-        istSource:
-          $ref: "#/components/schemas/HeatingIstSource"
-        followsFireplace:
-          type: boolean
-          description: Whether the room follows the fireplace (flame and orange area while it burns).
-    HeatingIstSource:
-      type: object
-      required: [kind, names]
-      properties:
-        kind:
-          type: string
-          enum: [roomSensor, thermostats]
-          description: Where the actual value comes from.
-        names:
-          type: array
-          items:
-            type: string
-    HeatingSample:
-      type: object
-      required: [date, valves]
-      properties:
-        date:
-          type: string
-          format: date-time
-        ist:
-          type: [number, "null"]
-          format: double
-          description: Actual value; null while there is none.
-        sollPlan:
-          type: [number, "null"]
-          format: double
-          description: Plan target; null when unknown.
-        valves:
-          type: array
-          description: Valve opening in percent per radiator; null while silent.
-          items:
-            type: [number, "null"]
-            format: double

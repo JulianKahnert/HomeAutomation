@@ -33,7 +33,7 @@ struct HeatingDetailSnapshotTests {
     }
 
     enum Scenario: String, CaseIterable {
-        case day24h, week7d, noData, offline
+        case day24h, week7d, noData, offline, sensorsAndThermostats, silentSensor, thermostatsOnly
         var state: HeatingFeature.State {
             switch self {
             case .day24h:
@@ -42,6 +42,12 @@ struct HeatingDetailSnapshotTests {
                 return HeatingPreviewData.state("Schlafzimmer", range: .week)
             case .noData:
                 return HeatingPreviewData.state("Kaminzimmer")
+            case .sensorsAndThermostats:
+                return HeatingPreviewData.state("Arbeitszimmer")
+            case .silentSensor:
+                return HeatingPreviewData.state("Gästezimmer")
+            case .thermostatsOnly:
+                return HeatingPreviewData.state("Hobbyraum")
             case .offline:
                 var state = HeatingFeature.State()
                 state.error = "offline"

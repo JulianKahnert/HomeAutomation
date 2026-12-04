@@ -39,6 +39,8 @@ struct HeatingFeature: Sendable {
         var rooms: [HeatingOverviewRoom] = []
         /// The week heatmap of the overview endpoint.
         var heatmap: [HeatingHeatmapCell] = []
+        /// The time zone of the heatmap days.
+        var heatmapTimeZone = HeatingRoomSources.defaultTimeZone
         var selectedRoomID: RoomID?
         var range: HeatingRange = .day
         var detail: HeatingRoomDetail?
@@ -171,6 +173,7 @@ struct HeatingFeature: Sendable {
                 state.updatedAt = date.now
                 state.rooms = Self.sorted(overview.rooms)
                 state.heatmap = overview.heatmap
+                state.heatmapTimeZone = overview.timeZone
                 if state.selectedRoom == nil {
                     state.selectedRoomID = nil
                     state.detail = nil
@@ -395,7 +398,7 @@ struct HeatingScreen: View {
     }
 
     private var heatmap: some View {
-        HeatingHeatmapView(rooms: store.rooms, cells: store.heatmap, selectedRoomID: store.selectedRoomID)
+        HeatingHeatmapView(rooms: store.rooms, cells: store.heatmap, selectedRoomID: store.selectedRoomID, timeZone: store.heatmapTimeZone)
     }
 
     @ViewBuilder

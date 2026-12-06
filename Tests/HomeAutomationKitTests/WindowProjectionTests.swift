@@ -264,15 +264,15 @@ struct WindowProjectionTests {
         #expect(await sender.events.count == eventsBefore)
     }
 
-    @Test("opening and closing a window send quiet priority-5 updates without an alert")
-    func openAndCloseSendLowPriorityWithoutAlert() async throws {
+    @Test("opening and closing a window send priority-10 updates without an alert")
+    func openAndCloseSendHighPriorityWithoutAlert() async throws {
         try await open("Fenster", in: "Küche", minutesAfterStart: 0)
         try await open("Tür", in: "Flur", minutesAfterStart: 1)
         try await close("Tür", in: "Flur")
 
         let options = await sender.updates.map(\.options)
         #expect(options.count == 3)
-        #expect(options.allSatisfy { $0.priority == .low && $0.alert == nil })
+        #expect(options.allSatisfy { $0.priority == .high && $0.alert == nil })
     }
 
     @Test("the stale date is the earliest Fensterschließzeit among windows not yet überschritten")
@@ -360,8 +360,8 @@ struct WindowProjectionTests {
         #expect(try await projection.shouldTrigger(with: Self.clockTick(minute: 15), using: manager) == false)
     }
 
-    @Test("the quiet refresh sends priority 5 without an alert and with the current outdoor temperature")
-    func quietRefreshIsLowPriority() async throws {
+    @Test("the quiet refresh sends priority 10 without an alert and with the current outdoor temperature")
+    func quietRefreshIsHighPriority() async throws {
         try await open("Fenster", in: "Küche", minutesAfterStart: 0)
         try await manager.report(testOutdoorTemperatureKey, value: .number(5.5))
 
@@ -370,7 +370,7 @@ struct WindowProjectionTests {
         }
 
         let refresh = try #require(await sender.updates.last)
-        #expect(refresh.options.priority == .low)
+        #expect(refresh.options.priority == .high)
         #expect(refresh.options.alert == nil)
         #expect(refresh.contentState.outdoorTemperature == 5.5)
         #expect(refresh.contentState.windows.map(\.room) == ["Küche"])

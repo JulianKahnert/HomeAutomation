@@ -50,14 +50,11 @@ public struct WindowProjection: Automatable {
         }
 
         var alert: LiveActivityOptions.Alert?
-        var priority = LiveActivityOptions.Priority.low
-        // Only the alert goes at high priority: opening a window shows the Live Activity quietly.
         if case .change(let reading)? = AutomationRunContext.event, reading.deadline?.isOverdue == true {
             // The alert travels with the delivery that shows the window überschritten; a window closed meanwhile alerts not at all.
             alert = Self.closeAlert(at: reading.place, in: contentState)
-            if alert != nil { priority = .high }
         }
-        let options = LiveActivityOptions(alert: alert, staleDate: contentState.staleDate, priority: priority)
+        let options = LiveActivityOptions(alert: alert, staleDate: contentState.staleDate, priority: .high)
         await homeManager.deliver(.liveActivity(contentState: contentState, activityName: WindowContentState.activityTypeName, options: options))
     }
 

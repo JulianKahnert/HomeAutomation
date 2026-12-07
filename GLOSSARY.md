@@ -54,9 +54,6 @@ The configured radiators are off while the fireplace is on: every radiator of a 
 **Fireplace reminder** (Kamin-Erinnerung)
 The push "Kamin an? Heizkörper ausschalten" (`FireplaceReminder`), sent when the temperature of the fireplace room's sensor has risen by the *rise* (default 1,0 K) within the *window* (default 30 minutes), measured against the lowest reading in the window. It is not sent while the fireplace is on, and not again within the *minimum interval* (default 2 hours, counted from the last reminder of this server process). It carries the fireplace category, whose action switches the fireplace on; the server never switches it by itself.
 
-**Send notification** (Benachrichtigung senden)
-A generic push (`SendNotification`) with a title and a message, sent when a condition over states holds. The condition is a tree of `isOn` (a switch or the fireplace mode), `isOpen` (a contact), `all` and `any`; an unreadable part counts as false. It triggers only on a report that arms a part of the condition (a property that is now on or now open) and only if the whole condition holds afterwards: the fireplace going on while a window is open, a window opening while the fireplace is on, and a second window opening while the first is open each send a push; a window closing, the fireplace going off, a clock or sun event or a server start never do. There is no minimum interval and no repeat; the push id is the automation's name.
-
 **Fireplace state** (Kamin-Zustand)
 The state of a server-owned fireplace property; a fireplace never switched is off. It does not depend on HomeKit: a degraded HomeKit (`HomeKitHealth.degraded`) stops the radiator writes, which are retried, not the fire, so the state stays what the owner switched. A switch the database could not save still holds in the server process, so an end stays an end. The history of the former Homebridge switch `Keller_Kamin_switcher` was carried over once; its old rows stay, but nothing reads them for the fireplace. The fireplace question and its end bound the damage of a fireplace left on.
 
@@ -65,6 +62,9 @@ Two hours (`Fireplace.maxDuration`) after the fireplace went on, and two hours a
 
 **Fireplace end** (Kamin-Ende)
 Without an answer the `FireplaceTimeout` automation ends the fireplace 30 minutes (`Fireplace.answerTimeout`) after it asked, by setting the server's state, and sends the push "Kamin aus". The push goes out only from the run that switched it off, so once per question nobody answered.
+
+**Send notification** (Benachrichtigung senden)
+A generic push (`SendNotification`) with a title and a message, sent when a condition over states holds. The condition is a tree of `isOn` (a switch or a fireplace), `isOpen` (a contact), `all` and `any`; an unreadable part counts as false. It triggers only on a report that arms a part of the condition (a property that is now on or now open) and only if the whole condition holds afterwards: the fireplace going on while a window is open, a window opening while the fireplace is on, and a second window opening while the first is open each send a push; a window closing, the fireplace going off, a clock or sun event or a server start never do. There is no minimum interval and no repeat; the push id is `send-notification|` plus the automation's name.
 
 **Restart and deploy** (Neustart und Deploy)
 On a server start each room re-applies only its overrides (a window open, the fireplace on) from the stored contact states and the stored fireplace state, without waiting for the adapter to re-send them, and writes no plan target: manual values survive. After a configuration deploy each room writes its current plan target once (reason `system`).

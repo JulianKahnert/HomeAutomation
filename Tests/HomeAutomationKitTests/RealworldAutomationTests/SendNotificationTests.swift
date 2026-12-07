@@ -22,7 +22,7 @@ struct SendNotificationTests {
 
     private func automation() -> SendNotification {
         SendNotification("fireplace-window",
-                         when: .all([.isOn(testFireplaceRoom.stateQuery), .any([.isOpen(windowA), .isOpen(windowB)])]),
+                         when: .all([.isOn(testFireplaceRoom), .any([.isOpen(windowA), .isOpen(windowB)])]),
                          title: "Kamin an, Fenster offen",
                          message: "Bitte Fenster schließen")
     }
@@ -76,6 +76,15 @@ struct SendNotificationTests {
         #expect(try await !automation().shouldTrigger(with: event, using: homeManager))
     }
 
+    @Test("A stale open report does not trigger when a newer closed state is stored")
+    func staleReport() async throws {
+        setFireplace(isOn: true)
+        let stale = EntityStorageItem(key: windowA.contactSensorQuery.testKey, timestamp: Date().addingTimeInterval(-60), isContactOpen: true)
+        homeManager.storageItems.append(EntityStorageItem(key: windowA.contactSensorQuery.testKey, timestamp: Date(), isContactOpen: false))
+
+        #expect(try await !automation().shouldTrigger(with: .change(entity: stale), using: homeManager))
+    }
+
     @Test("Fireplace switched off does not trigger")
     func fireplaceOff() async throws {
         set(window: windowA, open: true)
@@ -119,7 +128,7 @@ struct SendNotificationTests {
         let push = try #require(homeManager.sentNotifications.first)
         #expect(push.title == "Kamin an, Fenster offen")
         #expect(push.message == "Bitte Fenster schließen")
-        #expect(push.id == "fireplace-window")
+        #expect(push.id == "send-notification|fireplace-window")
         #expect(push.category == nil)
     }
 

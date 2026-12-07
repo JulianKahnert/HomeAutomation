@@ -24,23 +24,26 @@ public struct SendNotification: Automatable {
         self.message = message
     }
 
-    /// What has to hold for the push. A leaf is false while its property is unreadable.
+    /// What has to hold for the push. A leaf is false while its property is unreadable. The public API is typed, so a
+    /// leaf of the wrong kind cannot be configured.
     public indirect enum Condition: Codable, Sendable {
-        /// Something is on: a switch or the fireplace mode (`FireplaceRoom.stateQuery`); any property that fits counts.
-        case isOn(FunctionQuery)
-        /// A contact is open; any contact that fits counts.
-        case isOpen(FunctionQuery)
+        case queryOn(FunctionQuery)
+        case queryOpen(FunctionQuery)
         case all([Condition])
         case any([Condition])
 
-        /// A contact sensor of the configuration that is open.
-        public static func isOpen(_ contact: ContactSensorDevice) -> Condition { .isOpen(contact.contactSensorQuery) }
+        /// The fireplace of a room burns.
+        public static func isOn(_ room: FireplaceRoom) -> Condition { .queryOn(room.stateQuery) }
+        /// A switch is on.
+        public static func isOn(_ device: SwitchDevice) -> Condition { .queryOn(device.switchQuery) }
+        /// A contact sensor is open; any contact that fits counts.
+        public static func isOpen(_ contact: ContactSensorDevice) -> Condition { .queryOpen(contact.contactSensorQuery) }
 
         /// Whether `reading` is the report of a leaf in its armed state (on, open).
         fileprivate func isArmed(by reading: Reading) -> Bool {
             switch self {
-            case .isOn(let query): return query.matches(reading) && Self.isOn(reading.item) == true
-            case .isOpen(let query): return query.matches(reading) && reading.item.isContactOpen == true
+            case .queryOn(let query): return query.matches(reading) && Self.isOn(reading.item) == true
+            case .queryOpen(let query): return query.matches(reading) && reading.item.isContactOpen == true
             case .all(let conditions), .any(let conditions): return conditions.contains { $0.isArmed(by: reading) }
             }
         }
@@ -48,9 +51,9 @@ public struct SendNotification: Automatable {
         /// Evaluates against the current states; the incoming reading stands for its own property.
         fileprivate func holds(after reading: Reading, using homeManager: HomeManagable) async -> Bool {
             switch self {
-            case .isOn(let query):
+            case .queryOn(let query):
                 return await items(of: query, reading, homeManager).contains { Self.isOn($0) == true }
-            case .isOpen(let query):
+            case .queryOpen(let query):
                 return await items(of: query, reading, homeManager).contains { $0.isContactOpen == true }
             case .all(let conditions):
                 for condition in conditions where await !condition.holds(after: reading, using: homeManager) { return false }
@@ -62,8 +65,12 @@ public struct SendNotification: Automatable {
         }
 
         private func items(of query: FunctionQuery, _ reading: Reading, _ homeManager: HomeManagable) async -> [EntityStorageItem] {
-            var items = await homeManager.getCurrentEntities(matching: query).filter { $0.key != reading.key }
-            if query.matches(reading) { items.append(reading.item) }
+            var items = await homeManager.getCurrentEntities(matching: query)
+            guard query.matches(reading) else { return items }
+            // The report stands for its property unless the stored state is newer.
+            if let stored = items.first(where: { $0.key == reading.key }), stored.timestamp > reading.timestamp { return items }
+            items.removeAll { $0.key == reading.key }
+            items.append(reading.item)
             return items
         }
 
@@ -76,6 +83,6 @@ public struct SendNotification: Automatable {
     }
 
     public func execute(using homeManager: HomeManagable) async throws {
-        await homeManager.deliver(.push(title: title, message: message, id: name, category: nil))
+        await homeManager.deliver(.push(title: title, message: message, id: "send-notification|\(name)", category: nil))
     }
 }

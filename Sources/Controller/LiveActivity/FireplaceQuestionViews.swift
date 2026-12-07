@@ -111,6 +111,13 @@ public struct FireplaceQuestionButtons: View {
     }
 }
 
+private extension FireplaceContentState {
+    /// Counts down to `endsAt` and stops at zero (`style: .timer` would count up again).
+    var countdown: Text {
+        Text(timerInterval: min(since, endsAt)...endsAt, pauseTime: endsAt, countsDown: true, showsHours: false)
+    }
+}
+
 /// "Ohne Antwort aus in 29:41" (question) or "Verschwindet in 29:41" (reminder, nothing once stale): a timer text,
 /// which runs on without a new content state.
 public struct FireplaceQuestionDeadlineText: View {
@@ -124,14 +131,14 @@ public struct FireplaceQuestionDeadlineText: View {
 
     public var body: some View {
         if contentState.kind == .reminder {
-            if !isStale {
-                Text("Disappears in \(Text(contentState.endsAt, style: .timer))", bundle: .module)
-                    .monospacedDigit()
-            }
+            // Keeps its line when stale, so the buttons below do not jump.
+            Text("Disappears in \(contentState.countdown)", bundle: .module)
+                .monospacedDigit()
+                .opacity(isStale ? 0 : 1)
         } else if isStale {
             Text("Turning off", bundle: .module)
         } else {
-            Text("Off without an answer in \(Text(contentState.endsAt, style: .timer))", bundle: .module)
+            Text("Off without an answer in \(contentState.countdown)", bundle: .module)
                 .monospacedDigit()
         }
     }
@@ -146,7 +153,7 @@ public struct FireplaceQuestionCountdown: View {
     }
 
     public var body: some View {
-        Text(contentState.endsAt, style: .timer)
+        contentState.countdown
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
             .frame(maxWidth: 48)

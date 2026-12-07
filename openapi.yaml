@@ -551,6 +551,8 @@ paths:
           description: The reminder is ended on every device.
         "404":
           description: The room has no fireplace.
+        "503":
+          description: The server core did not handle the command within five seconds. It is handled once the core gets to it, unless the server restarts first.
 
 components:
   schemas:

@@ -276,8 +276,7 @@ struct OpenAPIController: APIProtocol {
         guard try await fireplaceRooms().contains(where: { levels.roomID(home: $0.home, room: $0.room) == roomID }) else {
             return .notFound(.init())
         }
-        await request.application.homeManager.deliver(.endLiveActivities(activityType: FireplaceContentState.activityTypeName,
-                                                                         finalContentState: FireplaceContentState.ended))
+        try await request.application.commandPort.endFireplaceReminder()
         return .noContent(.init())
     }
 

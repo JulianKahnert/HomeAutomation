@@ -22,6 +22,7 @@ struct WriteCommand: Sendable {
         case setState(PropertyKey, Value)
         case setAutomationActive(name: String, isActive: Bool)
         case stopAutomation(name: String)
+        case endFireplaceReminder
         case deploy([any Automatable], homes: [HomeLocation])
 
         /// For the log line of a command that timed out.
@@ -30,6 +31,7 @@ struct WriteCommand: Sendable {
             case .setState(let key, _): return "setState(\(key))"
             case .setAutomationActive(let name, let isActive): return "\(isActive ? "activate" : "deactivate")(\(name))"
             case .stopAutomation(let name): return "stop(\(name))"
+            case .endFireplaceReminder: return "endFireplaceReminder"
             case .deploy: return "deploy"
             }
         }
@@ -92,6 +94,10 @@ struct EventFlowCommandPort: CommandPort, Log {
 
     func stopAutomation(name: String) async throws {
         _ = try await send(.stopAutomation(name: name))
+    }
+
+    func endFireplaceReminder() async throws {
+        _ = try await send(.endFireplaceReminder)
     }
 
     func deploy(_ automations: [any Automatable], homes: [HomeLocation], skipValidation: Bool) async throws {

@@ -30,6 +30,8 @@ public protocol CommandPort: Sendable {
     func setAutomationActive(name: String, to isActive: Bool) async throws
     /// Cancels the run of an automation by name; nothing happens when it is not running.
     func stopAutomation(name: String) async throws
+    /// Ends the Live Activity of the fireplace reminder on every device; changes no state.
+    func endFireplaceReminder() async throws
     /// Replaces the deployed automations and stores them with the locations of the homes.
     /// - Parameter skipValidation: Deploy although a query fits no function of the directory.
     func deploy(_ automations: [any Automatable], homes: [HomeLocation], skipValidation: Bool) async throws

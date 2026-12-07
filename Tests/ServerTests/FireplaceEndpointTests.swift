@@ -16,6 +16,7 @@ final class FireplaceEndpointTests: XCTestCase {
     private let token = "fireplace-test-token"
     private var events: EventLog!
     private var storage: MemoryStorage!
+    private let sender = EndRecordingSender()
     private var loop: Task<Void, Never>!
     private let fireplaceRoom = FireplaceRoom(home: testHome, room: "Wohnzimmer")
     private var roomID: RoomID { .test("Wohnzimmer") }
@@ -39,7 +40,7 @@ final class FireplaceEndpointTests: XCTestCase {
         // no adapter: the fireplace is the server's own state and needs none
         app.homeManager = await HomeManager(getAdapter: { nil },
                                             storageRepo: storage,
-                                            notificationSender: SilentSender(),
+                                            notificationSender: sender,
                                             location: Location(latitude: 52.52, longitude: 13.405),
                                             directory: TestIDsDirectory(),
                                             onReportedChange: { [events, app] in
@@ -226,14 +227,6 @@ final class FireplaceEndpointTests: XCTestCase {
     private var dismissPath: String { "/heating/fireplaces/\(roomID.raw.uuidString)/dismiss-reminder" }
 
     func testDismissingTheReminderEndsTheLiveActivitiesAndChangesNoState() async throws {
-        let sender = EndRecordingSender()
-        app.homeManager = await HomeManager(getAdapter: { nil },
-                                            storageRepo: storage,
-                                            notificationSender: sender,
-                                            location: Location(latitude: 52.52, longitude: 13.405),
-                                            directory: TestIDsDirectory(),
-                                            onReportedChange: { [events] in events?.append($0) })
-
         let (status, _) = try await request(.POST, dismissPath, token: token)
 
         XCTAssertEqual(status, .noContent)

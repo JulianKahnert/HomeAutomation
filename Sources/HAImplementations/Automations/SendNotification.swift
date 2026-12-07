@@ -68,7 +68,9 @@ public struct SendNotification: Automatable {
             var items = await homeManager.getCurrentEntities(matching: query)
             guard query.matches(reading) else { return items }
             // The report stands for its property unless the stored state is newer.
-            if let stored = items.first(where: { $0.key == reading.key }), stored.timestamp > reading.timestamp { return items }
+            if let stored = items.first(where: { $0.key == reading.key }), stored.timestamp > reading.timestamp {
+                return items
+            }
             items.removeAll { $0.key == reading.key }
             items.append(reading.item)
             return items

@@ -144,7 +144,9 @@ private extension FunctionQuery {
             case .tuple:
                 for element in reflectedChild.children {
                     queries.append(contentsOf: find(in: element.value, maxDepth: maxDepth - 1))
-                    if let query = element.value as? FunctionQuery { queries.append(query) }
+                    if let query = element.value as? FunctionQuery {
+                        queries.append(query)
+                    }
                 }
 
             case .optional:

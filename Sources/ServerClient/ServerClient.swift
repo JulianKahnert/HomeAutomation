@@ -257,7 +257,9 @@ public final class ServerClient: Sendable {
     /// Dismisses the fireplace reminder ("Nein"): changes nothing and ends its Live Activity on every device.
     public func dismissFireplaceReminder(room: RoomID) async throws {
         let response = try await client.dismissFireplaceReminder(path: .init(roomId: room.raw.uuidString))
-        if case .undocumented(let status, _) = response { throw ServerClientError(undocumentedStatus: status) }
+        if case .undocumented(let status, _) = response {
+            throw ServerClientError(undocumentedStatus: status)
+        }
         _ = try response.noContent
     }
 

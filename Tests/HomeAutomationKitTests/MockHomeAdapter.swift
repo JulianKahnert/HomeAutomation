@@ -248,7 +248,9 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
             notificationDates[id] = Date()
         case let .liveActivity(contentState, activityName, options, id):
             sentLiveActivities.append((contentState, activityName, options))
-            if let id { notificationDates[id] = Date() }
+            if let id {
+                notificationDates[id] = Date()
+            }
         case .endLiveActivities(let activityType, _):
             endedLiveActivities.append(activityType)
         }

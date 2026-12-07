@@ -92,7 +92,9 @@ public struct FireplaceReminder: Automatable {
 
     func execute(using homeManager: HomeManagable, on event: HomeEvent?, now: Date) async throws {
         if isEnd(event) {
-            if let sent = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)) { ended.markEnded(sent) }
+            if let sent = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)) {
+                ended.markEnded(sent)
+            }
             log.info("Ending the fireplace reminder on every device")
             await homeManager.deliver(.endLiveActivities(activityType: FireplaceContentState.activityTypeName, finalContentState: FireplaceContentState.ended))
             return

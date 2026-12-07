@@ -58,8 +58,9 @@ actor DeliveryQueue: Log {
             } catch {
                 log.warning("Failed to send notification", metadata: ["id": "\(id)", "error": "\(error)"])
             }
-        case let .liveActivity(contentState, activityName, options):
+        case let .liveActivity(contentState, activityName, options, id):
             await sender.startOrUpdateLiveActivity(contentState: contentState, activityName: activityName, options: options)
+            if let id { pushDates[id] = Date() }
         case let .endLiveActivities(activityType, finalContentState):
             await sender.endAllLiveActivities(ofActivityType: activityType, finalContentState: finalContentState)
         }

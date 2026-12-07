@@ -14,7 +14,8 @@ public enum Delivery: Sendable {
     /// - Parameter category: The notification category of the app, which gives the push its actions; `nil` for none.
     case push(title: String, message: String, id: String, category: String? = nil)
     /// Starts the Live Activity or updates the running one.
-    case liveActivity(contentState: any Encodable & Sendable, activityName: String, options: LiveActivityOptions)
+    /// - Parameter id: Names the delivery so `HomeManagable.lastNotificationDate(id:)` can tell when it was sent; `nil` for none.
+    case liveActivity(contentState: any Encodable & Sendable, activityName: String, options: LiveActivityOptions, id: String? = nil)
     /// Ends every running Live Activity of this type with `finalContentState`, which must decode as that type's content state.
     case endLiveActivities(activityType: String, finalContentState: any Encodable & Sendable)
 }

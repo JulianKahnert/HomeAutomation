@@ -67,7 +67,7 @@ public struct FireplaceRoom: Codable, Sendable, Hashable {
 }
 
 /// The fireplace mode: a `fireplaceState` property of the room with the fireplace (on = burning), set from the FlowKit
-/// Controller app (the Heizung tab, the push action "Kamin an?" and the answer "Nein" of the question) with origin `app`,
+/// Controller app (the Heizung tab, the answer "Ja" of the fireplace reminder and the answer "Nein" of the question) with origin `app`,
 /// and ended by `FireplaceTimeout` with origin `server` when nobody answers the question. Rooms read it like a window
 /// contact (`RoomContact.fireplace`); a change reaches them as an ordinary `HomeEvent.change`.
 ///
@@ -82,18 +82,11 @@ public enum Fireplace {
     /// Without an answer the server switches the fireplace off this long after it asked.
     public static let answerTimeout: TimeInterval = 30 * 60
 
-    /// Category of the push "Kamin an?"; the app registers its action under this name.
-    public static let notificationCategory = "FIREPLACE_ASK"
-    /// The action of that category that switches the fireplace on.
-    public static let switchOnActionId = "FIREPLACE_ON"
-    /// Collapse id of the reminder "Kamin an?" of a fireplace; apart from `notificationId` so the end push does not count
-    /// against its rate limit. It ends in the name of the home and the room, so the app knows which fireplace the action of
-    /// the push switches on.
+    /// Names the reminder Live Activity of a fireplace in the delivery, so the server tells when the last one was sent
+    /// (the minimum interval) and when it is due to end. Apart from `notificationId` so the end push does not count.
     public static func reminderNotificationId(for room: FireplaceRoom) -> String { "fireplace-reminder|\(room.home.name)|\(room.room.name)" }
     /// Collapse id of the fireplace pushes of a fireplace, so a newer one replaces an older.
     public static func notificationId(for room: FireplaceRoom) -> String { "fireplace|\(room.home.name)|\(room.room.name)" }
-    /// The prefix of every reminder id: the app finds the fireplace an action belongs to behind it.
-    public static let reminderNotificationPrefix = "fireplace-reminder|"
 
     /// The state of every fireplace from the server's memory, by the room it burns in; it does not depend on HomeKit: a
     /// degraded HomeKit stops the radiator writes, not the fire. A room that never reported has no entry (it is off).

@@ -660,10 +660,20 @@ public final class HomeManager: HomeManagable {
         await deliveries.lastPushDate(id: id)
     }
 
-    /// Every alert push is one journal entry, linked to the run that sent it.
+    /// Every alert push, and every Live Activity delivery that carries an alert and an id, is one journal entry,
+    /// linked to the run that sent it.
     nonisolated private static func record(_ delivery: Delivery, in journal: Journal) {
-        guard case let .push(title, message, id, _) = delivery else { return }
-        journal.recordPush(JournalPush(runId: AutomationRunContext.runId, title: title, message: message, pushId: id))
+        let entry: (title: String, message: String, id: String)
+        switch delivery {
+        case let .push(title, message, id, _):
+            entry = (title, message, id)
+        case let .liveActivity(_, _, options, id?):
+            guard let alert = options.alert else { return }
+            entry = (alert.title, alert.body, id)
+        default:
+            return
+        }
+        journal.recordPush(JournalPush(runId: AutomationRunContext.runId, title: entry.title, message: entry.message, pushId: entry.id))
     }
 
     public func deliver(_ delivery: Delivery) async {

@@ -152,13 +152,13 @@ struct FireplaceReminderTests {
         let automation = reminder()
         let key = testFireplaceRoom.stateQuery.testKey
         homeManager.register(testFireplaceRoom.stateQuery)
-        let on = HomeEvent.change(entity: EntityStorageItem(key: key, timestamp: now, isFireplaceOn: true))
-        let off = HomeEvent.change(entity: EntityStorageItem(key: key, timestamp: now, isFireplaceOn: false))
+        let switchedOn = HomeEvent.change(entity: EntityStorageItem(key: key, timestamp: now, isFireplaceOn: true))
+        let switchedOff = HomeEvent.change(entity: EntityStorageItem(key: key, timestamp: now, isFireplaceOn: false))
 
-        #expect(try await automation.shouldTrigger(with: on, using: homeManager))
-        #expect(try await !automation.shouldTrigger(with: off, using: homeManager))
+        #expect(try await automation.shouldTrigger(with: switchedOn, using: homeManager))
+        #expect(try await !automation.shouldTrigger(with: switchedOff, using: homeManager))
 
-        try await automation.execute(using: homeManager, on: on, now: now)
+        try await automation.execute(using: homeManager, on: switchedOn, now: now)
         #expect(homeManager.endedLiveActivities == [FireplaceContentState.activityTypeName])
         #expect(homeManager.sentLiveActivities.isEmpty)
     }

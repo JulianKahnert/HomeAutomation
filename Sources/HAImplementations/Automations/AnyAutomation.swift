@@ -22,6 +22,7 @@ public enum AnyAutomation: Codable, Sendable {
     case queryValues(QueryValues)
     case restartSystem(RestartSystem)
     case roomHeating(RoomHeating)
+    case sendNotification(SendNotification)
     case setLightProperties(SetLightProperties)
     case turn(Turn)
     case turnOnForDuration(TurnOnForDuration)
@@ -47,6 +48,7 @@ public enum AnyAutomation: Codable, Sendable {
         case .maintenanceAutomation(let maintenanceAutomation): return maintenanceAutomation
         case .restartSystem(let restartSystem): return restartSystem
         case .roomHeating(let roomHeating): return roomHeating
+        case .sendNotification(let sendNotification): return sendNotification
         case .setLightProperties(let setLightProperties): return setLightProperties
         case .turn(let turn): return turn
         case .windowOpen(let windowOpen): return windowOpen
@@ -79,6 +81,8 @@ public enum AnyAutomation: Codable, Sendable {
             return .restartSystem(restartSystem)
         } else if let roomHeating = automation as? RoomHeating {
             return .roomHeating(roomHeating)
+        } else if let sendNotification = automation as? SendNotification {
+            return .sendNotification(sendNotification)
         } else if let setLightProperties = automation as? SetLightProperties {
             return .setLightProperties(setLightProperties)
         } else if let turn = automation as? Turn {

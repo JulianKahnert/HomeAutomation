@@ -63,6 +63,9 @@ Two hours (`Fireplace.maxDuration`) after the fireplace went on, and two hours a
 **Fireplace end** (Kamin-Ende)
 Without an answer the `FireplaceTimeout` automation ends the fireplace 30 minutes (`Fireplace.answerTimeout`) after it asked, by setting the server's state, and sends the push "Kamin aus". The push goes out only from the run that switched it off, so once per question nobody answered.
 
+**Send notification** (Benachrichtigung senden)
+A generic push (`SendNotification`) with a title and a message, sent when a condition over states holds. The condition is a tree of `isOn` (a switch or a fireplace), `isOpen` (a contact), `all` and `any`; an unreadable part counts as false. It triggers only on a report that arms a part of the condition (a property that is now on or now open) and only if the whole condition holds afterwards: the fireplace going on while a window is open, a window opening while the fireplace is on, and a second window opening while the first is open each send a push; a window closing, the fireplace going off, a clock or sun event or a server start never do. There is no minimum interval and no repeat; the push id is `send-notification|` plus the automation's name.
+
 **Restart and deploy** (Neustart und Deploy)
 On a server start each room re-applies only its overrides (a window open, the fireplace on) from the stored contact states and the stored fireplace state, without waiting for the adapter to re-send them, and writes no plan target: manual values survive. After a configuration deploy each room writes its current plan target once (reason `system`).
 

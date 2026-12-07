@@ -137,6 +137,18 @@ private extension FunctionQuery {
                     queries.append(contentsOf: find(in: value, maxDepth: maxDepth - 1))
                 }
 
+            case .enum:
+                // The payload of an enum case, e.g. a condition tree
+                queries.append(contentsOf: find(in: child.value, maxDepth: maxDepth - 1))
+
+            case .tuple:
+                for element in reflectedChild.children {
+                    queries.append(contentsOf: find(in: element.value, maxDepth: maxDepth - 1))
+                    if let query = element.value as? FunctionQuery {
+                        queries.append(query)
+                    }
+                }
+
             case .optional:
                 // Unwrap optional and recursively search if there's a value
                 if let unwrappedValue = reflectedChild.children.first?.value {

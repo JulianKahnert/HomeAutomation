@@ -188,72 +188,7 @@ struct HeatingFireplaceFeatureTests {
         #expect(state.fireplace == .off)
     }
 
-    @Test("the push action looks the fireplace up by the names of home and room and switches that one on")
-    func pushSwitchesOnTheNamedFireplace() async {
-        let calls = Calls()
-        let answer = FireplaceState(isOn: true, since: start.addingTimeInterval(2))
-        let store = store(initial: [livingInfo(.off), info(cabin, "Hütte", .off)], switching: { _, _ in answer }, calls: calls)
-        store.exhaustivity = .off
-
-        await store.send(.switchFireplaceOn(home: "Zuhause", room: "Hütte"))
-        await store.receive(\.setFireplace)
-        await store.receive(\.fireplaceSwitched)
-
-        #expect(calls.all == [.init(room: cabin, isOn: true)])
-        #expect(store.state.fireplaces.map(\.state.isOn) == [false, true])
-    }
-
-    @Test("a push for a fireplace the server does not list switches nothing")
-    func pushForAnUnknownFireplace() async {
-        let calls = Calls()
-        let store = store(initial: [livingInfo(.off)], switching: { _, _ in .off }, calls: calls)
-        store.exhaustivity = .off
-
-        await store.send(.switchFireplaceOn(home: "Zuhause", room: "Keller"))
-        await store.finish()
-
-        #expect(calls.all.isEmpty)
-    }
-
-    // MARK: Toolbar and push
-
-    @Test("the notification id of a reminder names home and room, and the app reads them back")
-    func notificationIdParsing() {
-        let room = FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Wohnzimmer"))
-        let id = Fireplace.reminderNotificationId(for: room)
-
-        let parsed = FireplaceNotification.fireplace(inNotificationId: id)
-        #expect(parsed?.home == "Zuhause")
-        #expect(parsed?.room == "Wohnzimmer")
-    }
-
-    @Test("every fireplace has its own reminder id")
-    func notificationIdsDiffer() {
-        let one = FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationId(for: FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Wohnzimmer"))))
-        let two = FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationId(for: FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Hütte"))))
-
-        #expect(one?.room == "Wohnzimmer")
-        #expect(two?.room == "Hütte")
-    }
-
-    @Test("an id that is no reminder, or names no room, parses to nothing")
-    func notificationIdRejectsOthers() {
-        let room = FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Wohnzimmer"))
-
-        #expect(FireplaceNotification.fireplace(inNotificationId: Fireplace.notificationId(for: room)) == nil)
-        #expect(FireplaceNotification.fireplace(inNotificationId: "window-open") == nil)
-        #expect(FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationPrefix) == nil)
-        #expect(FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationPrefix + "Zuhause") == nil)
-    }
-
-    @Test("a name with a space or a dash survives the id")
-    func notificationIdKeepsOddNames() {
-        let room = FireplaceRoom(home: HomeName("Zuhause"), room: RoomName("Bad - OG"))
-        let parsed = FireplaceNotification.fireplace(inNotificationId: Fireplace.reminderNotificationId(for: room))
-
-        #expect(parsed?.home == "Zuhause")
-        #expect(parsed?.room == "Bad - OG")
-    }
+    // MARK: Toolbar
 
     @Test("the subtitle says when the server asks whether the fireplace still burns, and is empty while it is off")
     func hint() {
@@ -271,21 +206,5 @@ struct HeatingFireplaceFeatureTests {
         let asking = FireplaceState(isOn: true, since: start, asksAt: start.addingTimeInterval(Fireplace.maxDuration), isAsking: true)
 
         #expect(HeatingFormat.fireplaceHint(asking, now: start.addingTimeInterval(Fireplace.maxDuration + 60)) == "Fireplace on · question open")
-    }
-
-    @Test("the push category carries the action that switches the fireplace on, without opening the app")
-    func notificationCategory() {
-        let category = FireplaceNotification.category
-
-        #expect(category.identifier == Fireplace.notificationCategory)
-        #expect(category.actions.map(\.identifier) == [Fireplace.switchOnActionId])
-        #expect(category.actions.first?.options.contains(.foreground) == false)
-    }
-
-    @Test("only the fireplace action asks for a switch")
-    func notificationAction() {
-        #expect(FireplaceNotification.requestedState(forAction: Fireplace.switchOnActionId) == true)
-        #expect(FireplaceNotification.requestedState(forAction: UNNotificationDefaultActionIdentifier) == nil)
-        #expect(FireplaceNotification.requestedState(forAction: UNNotificationDismissActionIdentifier) == nil)
     }
 }

@@ -82,8 +82,6 @@ struct HeatingFeature: Sendable {
         case selectRoom(RoomID?)
         /// The toolbar button: switches the fireplace of a room.
         case setFireplace(RoomID, Bool)
-        /// The push action "Kamin an?": the fireplace of the room the push named is switched on.
-        case switchFireplaceOn(home: String, room: String)
         case task
     }
 
@@ -117,18 +115,9 @@ struct HeatingFeature: Sendable {
                 // The tab keeps what it knows; the overview shows the error when the server is away.
                 return .none
 
-            case let .switchFireplaceOn(home, room):
-                // The push names the fireplace by the names of home and room; the ids are the server's.
-                return .run { send in
-                    guard let fireplace = try await serverClient.getFireplaces().first(where: { $0.homeName == home && $0.roomName == room }) else { return }
-                    await send(.setFireplace(fireplace.roomID, true))
-                } catch: { error, send in
-                    await send(.fireplaceSwitched(RoomID(), .failure(error)))
-                }
-
             case let .setFireplace(room, isOn):
-                // Always asks the server, even for the state the tab shows: the tab may be stale (the push action
-                // runs in a freshly started app) and the server ignores a repeated request. Shows the new state at
+                // Always asks the server, even for the state the tab shows: the tab may be stale and the server ignores
+                // a repeated request. Shows the new state at
                 // once; the server's answer replaces it.
                 if let index = state.fireplaces.firstIndex(where: { $0.roomID == room }) {
                     let shown = state.fireplaces[index]

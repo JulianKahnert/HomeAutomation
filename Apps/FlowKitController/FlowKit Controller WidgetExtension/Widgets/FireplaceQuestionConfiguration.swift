@@ -7,7 +7,7 @@ import Controller
 import SwiftUI
 import WidgetKit
 
-/// The fireplace question "Ist der Kamin noch an?" with its answers on the Lock Screen and in the Dynamic Island.
+/// The fireplace question "Ist der Kamin noch an?" and the reminder "Ist der Kamin an?" with their answers on the Lock Screen and in the Dynamic Island.
 struct FireplaceQuestionConfiguration: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FireplaceAttributes.self) { context in
@@ -23,9 +23,9 @@ struct FireplaceQuestionConfiguration: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Ist der Kamin noch an?")
+                        FireplaceQuestionTitle(kind: context.state.kind)
                             .font(.headline)
-                        FireplaceQuestionButtons(roomId: context.state.roomId)
+                        FireplaceQuestionButtons(contentState: context.state)
                     }
                 }
             } compactLeading: {

@@ -44,6 +44,24 @@ struct JournalTests {
         #expect(await journal.pushes(runId: nil).count == 2)
     }
 
+    @Test("A Live Activity with an alert and an id is a push entry, one without either is not")
+    func liveActivityWithAlertIsJournaled() async {
+        let journal = Journal(store: InMemoryJournalStore())
+        let homeManager = await makeHomeManager(journal: journal)
+        let state = FireplaceContentState(roomId: "", since: Date(timeIntervalSince1970: 0), endsAt: Date(timeIntervalSince1970: 0))
+        let alert = LiveActivityOptions(alert: .init(title: "Ist der Kamin an?", body: "Dann"), staleDate: nil, priority: .high)
+        let silent = LiveActivityOptions(alert: nil, staleDate: nil, priority: .low)
+
+        await homeManager.deliver(.liveActivity(contentState: state, activityName: "A", options: alert, id: "reminder"))
+        await homeManager.deliver(.liveActivity(contentState: state, activityName: "A", options: alert))
+        await homeManager.deliver(.liveActivity(contentState: state, activityName: "A", options: silent, id: "silent"))
+        await journal.flush()
+
+        let pushes = await journal.pushes(runId: nil)
+        #expect(pushes.map(\.pushId) == ["reminder"])
+        #expect(pushes.map(\.title) == ["Ist der Kamin an?"])
+    }
+
     @Test("A command is never delayed by a database that hangs")
     func slowDatabaseDoesNotDelayCommands() async {
         let store = StallingStore()

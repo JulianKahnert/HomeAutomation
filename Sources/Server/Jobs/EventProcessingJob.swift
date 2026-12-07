@@ -116,6 +116,14 @@ struct HomeEventProcessingJob: Job, Log {
                 return
             case .stopAutomation(let name):
                 await automationService.stopAutomation(with: name)
+            case .endFireplaceReminder:
+                // A send can be slow: the caller waits for it, the loop does not.
+                Task {
+                    await homeManager.deliver(.endLiveActivities(activityType: FireplaceContentState.activityTypeName,
+                                                                 finalContentState: FireplaceContentState.ended))
+                    command.complete(.success(nil))
+                }
+                return
             case .deploy(let automations, let homes):
                 let saved = await automationService.startDeploy(automations, homes: homes)
                 // The automations are swapped in memory, so automations that react see the new ones.

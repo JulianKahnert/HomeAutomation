@@ -41,6 +41,31 @@ struct DeliveryQueueTests {
         #expect(await queue.lastPushDate(id: "b") != nil)
     }
 
+    @Test("the send date of an id is known while its send is still running")
+    func dateIsRecordedAtHandOver() async {
+        let sender = GatedSender()
+        let queue = DeliveryQueue(sender: sender)
+
+        let first = Task { await queue.deliver(.push(title: "slow", message: "", id: "a")) }
+        await sender.waitUntilFirstSendStarted()
+
+        #expect(await queue.lastPushDate(id: "a") != nil)
+        await sender.openGate()
+        await first.value
+    }
+
+    @Test("a Live Activity with an id records its hand-over, one without records nothing")
+    func liveActivityDateIsRecordedAtHandOver() async {
+        let queue = DeliveryQueue(sender: RecordingNotificationSender())
+        let state = WindowContentState(sortedWindows: [], outdoorTemperature: 3)
+        let options = LiveActivityOptions(alert: nil, staleDate: Date(timeIntervalSince1970: 0), priority: .low)
+
+        await queue.deliver(.liveActivity(contentState: state, activityName: "x", options: options, id: "a"))
+        await queue.deliver(.liveActivity(contentState: state, activityName: "x", options: options))
+
+        #expect(await queue.lastPushDate(id: "a") != nil)
+    }
+
     @Test("a send that never returns does not block the next delivery")
     func hungSendDoesNotBlockQueue() async {
         let sender = GatedSender()

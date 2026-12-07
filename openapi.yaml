@@ -488,7 +488,7 @@ paths:
         Every fireplace the configuration names, with the room it stands in. The fireplace mode is a `fireplaceState` property of that room, no HomeKit switch stands behind it; it is switched with `PUT /entities/state`.
         `since` is when it went on. At `asksAt` (two hours after `since`, or after the last answer "Ja") the server asks "Ist der Kamin noch an?" with a Live Activity on every device; `isAsking` is true while that question is open. Without an answer the server switches the fireplace off at `endsAt`, 30 minutes after it asked.
 
-        A deliberate exception to the generic-read direction (see `CLAUDE.md`, "API direction"): `asksAt` and `endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off, so the server computes them; the room list also covers the `FireplaceTimeout`/`FireplaceReminder` rooms, and the "Kamin an?" push action looks the room up through this endpoint.
+        A deliberate exception to the generic-read direction (see `CLAUDE.md`, "API direction"): `asksAt` and `endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off, so the server computes them; the room list also covers the `FireplaceTimeout`/`FireplaceReminder` rooms.
       operationId: getFireplaces
       responses:
         "200":
@@ -531,6 +531,28 @@ paths:
           description: The room has no fireplace.
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first.
+
+  /heating/fireplaces/{roomId}/dismiss-reminder:
+    post:
+      summary: Dismiss the fireplace reminder
+      description: |
+        The answer "Nein" to "Ist der Kamin an?" from the Live Activity. It changes no state of the fireplace and ends the reminder's Live Activity on every device (the first answer on any device ends it everywhere).
+      operationId: dismissFireplaceReminder
+      parameters:
+        - name: roomId
+          in: path
+          description: The id of the room with the fireplace
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The reminder is ended on every device.
+        "404":
+          description: The room has no fireplace.
+        "503":
+          description: The server core did not handle the command within five seconds. It is handled once the core gets to it, unless the server restarts first.
 
 components:
   schemas:

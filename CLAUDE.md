@@ -238,7 +238,7 @@ The Controller's HTTP API is generic read access to stored data; display logic (
 
 Boundary: anything that drives a push or a Live Activity is computed by the server and only displayed by the app. Two endpoints stay domain endpoints for that reason (the removed domain-shaped reads were `GET /heating/overview`, `GET /heating/rooms/{roomId}`, `GET /entities/history` and `GET /functions/{functionId}/history`):
 
-- `GET /heating/fireplaces`: `asksAt`/`endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off; the room list also covers `FireplaceTimeout`/`FireplaceReminder` rooms, and the "Kamin an?" push action looks the room up by home/room name through it.
+- `GET /heating/fireplaces`: `asksAt`/`endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off; the room list also covers `FireplaceTimeout`/`FireplaceReminder` rooms.
 - `GET /windowstates`: same content as the window Live Activity pushes.
 
 ## CI / GitHub Actions

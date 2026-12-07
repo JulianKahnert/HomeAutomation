@@ -254,6 +254,13 @@ public final class ServerClient: Sendable {
         return FireplaceState(try response.ok.body.json)
     }
 
+    /// Dismisses the fireplace reminder ("Nein"): changes nothing and ends its Live Activity on every device.
+    public func dismissFireplaceReminder(room: RoomID) async throws {
+        let response = try await client.dismissFireplaceReminder(path: .init(roomId: room.raw.uuidString))
+        if case .undocumented(let status, _) = response { throw ServerClientError(undocumentedStatus: status) }
+        _ = try response.noContent
+    }
+
     /// The level of a key as the spec names it; throws when the spec has no such level, instead of falling back to one.
     fileprivate static func apiLevel<Level: RawRepresentable>(_ level: PropertyOwner.Level) throws -> Level where Level.RawValue == String {
         guard let apiLevel = Level(rawValue: level.rawValue) else { throw InvalidResponseError(reason: "No such level: \(level)") }

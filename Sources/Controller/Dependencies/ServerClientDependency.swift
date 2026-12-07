@@ -71,6 +71,9 @@ struct ServerClientDependency: Sendable {
     /// Answers "Ist der Kamin noch an?" for the fireplace of a room; answers the state it will have
     var answerFireplaceQuestion: @Sendable (_ room: RoomID, _ stillOn: Bool) async throws -> FireplaceState
 
+    /// Dismisses the fireplace reminder of a room; the server ends its Live Activity on every device
+    var dismissFireplaceReminder: @Sendable (_ room: RoomID) async throws -> Void
+
     /// The locations of the homes, used for sunrise and sunset
     var getHomeLocations: @Sendable () async throws -> [HomeLocation]
 
@@ -202,6 +205,7 @@ extension ServerClientDependency: TestDependencyKey {
         getFireplaces: { [FireplaceInfo(roomID: HeatingPreviewData.livingRoomID, roomName: "Wohnzimmer", homeName: "Zuhause", state: .off)] },
         setFireplace: { _, isOn in isOn ? FireplaceState(isOn: true, since: Date()) : .off },
         answerFireplaceQuestion: { _, stillOn in stillOn ? FireplaceState(isOn: true, since: Date()) : .off },
+        dismissFireplaceReminder: { _ in },
         getHomeLocations: { [HomeLocation(home: "Zuhause", location: Location(latitude: 52.5, longitude: 13.4))] },
         getDevices: { DevicePreviewData.devices },
         getDevice: { id in DevicePreviewData.detail(id) },
@@ -293,6 +297,9 @@ extension ServerClientDependency: DependencyKey {
         },
         answerFireplaceQuestion: { room, stillOn in
             try await client.answerFireplaceQuestion(room: room, stillOn: stillOn)
+        },
+        dismissFireplaceReminder: { room in
+            try await client.dismissFireplaceReminder(room: room)
         },
         getHomeLocations: {
             try await client.getHomeLocations()

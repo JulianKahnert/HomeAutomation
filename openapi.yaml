@@ -532,6 +532,26 @@ paths:
         "503":
           description: The server core did not handle the write within five seconds. It is queued in memory and runs once the core gets to it, unless the server restarts first.
 
+  /heating/fireplaces/{roomId}/dismiss-reminder:
+    post:
+      summary: Dismiss the fireplace reminder
+      description: |
+        The answer "Nein" to "Ist der Kamin an?" from the Live Activity. It changes no state of the fireplace and ends the reminder's Live Activity on every device (the first answer on any device ends it everywhere).
+      operationId: dismissFireplaceReminder
+      parameters:
+        - name: roomId
+          in: path
+          description: The id of the room with the fireplace
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The reminder is ended on every device.
+        "404":
+          description: The room has no fireplace.
+
 components:
   schemas:
     Automation:

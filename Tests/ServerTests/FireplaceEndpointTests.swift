@@ -223,6 +223,38 @@ final class FireplaceEndpointTests: XCTestCase {
         try await request(.POST, answerPath, token: token, body: #"{"stillOn":\#(stillOn)}"#)
     }
 
+    private var dismissPath: String { "/heating/fireplaces/\(roomID.raw.uuidString)/dismiss-reminder" }
+
+    func testDismissingTheReminderEndsTheLiveActivitiesAndChangesNoState() async throws {
+        let sender = EndRecordingSender()
+        app.homeManager = await HomeManager(getAdapter: { nil },
+                                            storageRepo: storage,
+                                            notificationSender: sender,
+                                            location: Location(latitude: 52.52, longitude: 13.405),
+                                            directory: TestIDsDirectory(),
+                                            onReportedChange: { [events] in events?.append($0) })
+
+        let (status, _) = try await request(.POST, dismissPath, token: token)
+
+        XCTAssertEqual(status, .noContent)
+        let endedTypes = await sender.endedTypes
+        XCTAssertEqual(endedTypes, [FireplaceContentState.activityTypeName])
+        XCTAssertTrue(events.all.isEmpty)
+    }
+
+    func testDismissingTheReminderOfARoomWithoutFireplaceIsNotFound() async throws {
+        app.functionDirectory = StaticFunctionDirectory([], levels: LevelDirectory())
+
+        let (status, _) = try await request(.POST, dismissPath, token: token)
+
+        XCTAssertEqual(status, .notFound)
+    }
+
+    func testDismissingTheReminderRequiresAuthentication() async throws {
+        let (status, _) = try await request(.POST, dismissPath, token: nil)
+        XCTAssertEqual(status, .unauthorized)
+    }
+
     func testAnswerRequiresAuthentication() async throws {
         let (status, _) = try await request(.POST, answerPath, token: nil, body: #"{"stillOn":true}"#)
         XCTAssertEqual(status, .unauthorized)
@@ -297,4 +329,14 @@ struct SilentSender: NotificationSender {
     func sendNotification(title: String, message: String, id: String, category: String?) async throws {}
     func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState, activityName: String, options: LiveActivityOptions) async {}
     func endAllLiveActivities<ContentState: Encodable & Sendable>(ofActivityType activityType: String, finalContentState: ContentState) async {}
+}
+
+private actor EndRecordingSender: NotificationSender {
+    private(set) var endedTypes: [String] = []
+
+    func sendNotification(title: String, message: String, id: String, category: String?) async throws {}
+    func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState, activityName: String, options: LiveActivityOptions) async {}
+    func endAllLiveActivities<ContentState: Encodable & Sendable>(ofActivityType activityType: String, finalContentState: ContentState) async {
+        endedTypes.append(activityType)
+    }
 }

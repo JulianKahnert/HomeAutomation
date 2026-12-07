@@ -257,8 +257,7 @@ struct OpenAPIController: APIProtocol {
     }
 
     /// Deliberate exception to the generic-read direction (`CLAUDE.md`, "API direction"): `asksAt` and `endsAt`
-    /// come from the Fireplace constants `FireplaceTimeout` uses for the push and the switch-off, and the
-    /// "Kamin an?" push action looks the room up through this endpoint.
+    /// come from the Fireplace constants `FireplaceTimeout` uses for the push and the switch-off.
     func getFireplaces(_ input: Operations.GetFireplaces.Input) async throws -> Operations.GetFireplaces.Output {
         let levels = await request.application.functionDirectory.levels()
         let states = try await Fireplace.states(from: request.application.storageReader)
@@ -268,6 +267,18 @@ struct OpenAPIController: APIProtocol {
             fireplaces.append(.init(room, id: id, state: states[id] ?? .off))
         }
         return .ok(.init(body: .json(fireplaces)))
+    }
+
+    /// The answer "Nein" to the fireplace reminder: no state changes, the reminder's Live Activity ends on every device.
+    func dismissFireplaceReminder(_ input: Operations.DismissFireplaceReminder.Input) async throws -> Operations.DismissFireplaceReminder.Output {
+        let roomID = RoomID(try Self.id(input.path.roomId, named: "room"))
+        let levels = await request.application.functionDirectory.levels()
+        guard try await fireplaceRooms().contains(where: { levels.roomID(home: $0.home, room: $0.room) == roomID }) else {
+            return .notFound(.init())
+        }
+        await request.application.homeManager.deliver(.endLiveActivities(activityType: FireplaceContentState.activityTypeName,
+                                                                         finalContentState: FireplaceContentState.ended))
+        return .noContent(.init())
     }
 
     /// The answer to "Ist der Kamin noch an?": "Nein" switches the fireplace off, "Ja" sets the next question

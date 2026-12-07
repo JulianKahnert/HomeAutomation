@@ -14,7 +14,7 @@ import ServerClient
 private let logger = Logger(label: "FireplaceReminderIntent")
 
 /// The buttons "Ja, ist an" and "Nein" of the fireplace reminder. "Ja" switches the fireplace on through the server,
-/// which then ends the reminder on every device; "Nein" changes nothing and only ends it on this device.
+/// "Nein" changes nothing; either way the server ends the reminder on every device.
 public struct AnswerFireplaceReminderIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "Kamin-Erinnerung beantworten"
     public static let isDiscoverable = false
@@ -44,18 +44,21 @@ private struct FireplaceReminderAnswerer {
     @Dependency(\.liveActivity) var liveActivity
 
     func answer(roomId: String, isOn: Bool) async throws {
-        if isOn {
-            guard let id = UUID(uuidString: roomId) else { throw ServerClientError.unexpected(status: 0) }
-            logger.info("Switching the fireplace on from the reminder")
-            do {
+        guard let id = UUID(uuidString: roomId) else { throw ServerClientError.unexpected(status: 0) }
+        do {
+            if isOn {
+                logger.info("Switching the fireplace on from the reminder")
                 _ = try await serverClient.setFireplace(RoomID(id), true)
-            } catch {
-                // The reminder stays, so the resident can answer again.
-                logger.error("Failed to switch the fireplace on", metadata: ["error": "\(error)"])
-                throw error
+            } else {
+                logger.info("Dismissing the fireplace reminder")
+                try await serverClient.dismissFireplaceReminder(RoomID(id))
             }
+        } catch {
+            // The reminder stays, so the resident can answer again.
+            logger.error("Failed to answer the fireplace reminder", metadata: ["isOn": "\(isOn)", "error": "\(error)"])
+            throw error
         }
-        // The server ends it everywhere after a "Ja"; ending it here as well removes it before that push arrives.
+        // The server ends it everywhere; ending it here as well removes it before that push arrives.
         await liveActivity.endFireplaceQuestion()
     }
 }

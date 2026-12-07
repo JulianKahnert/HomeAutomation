@@ -36,8 +36,8 @@ struct SendNotificationTests {
     }
 
     @discardableResult
-    private func setFireplace(on: Bool) -> HomeEvent {
-        let item = EntityStorageItem(key: fireplaceKey, isFireplaceOn: on)
+    private func setFireplace(isOn: Bool) -> HomeEvent {
+        let item = EntityStorageItem(key: fireplaceKey, isFireplaceOn: isOn)
         homeManager.storageItems.append(item)
         return .change(entity: item)
     }
@@ -45,14 +45,14 @@ struct SendNotificationTests {
     @Test("Fireplace switched on while a window is open triggers")
     func fireplaceOnWindowOpen() async throws {
         set(window: windowA, open: true)
-        let event = setFireplace(on: true)
+        let event = setFireplace(isOn: true)
 
         #expect(try await automation().shouldTrigger(with: event, using: homeManager))
     }
 
     @Test("Window opened while the fireplace is on triggers")
     func windowOpensWhileFireplaceOn() async throws {
-        setFireplace(on: true)
+        setFireplace(isOn: true)
         let event = set(window: windowB, open: true)
 
         #expect(try await automation().shouldTrigger(with: event, using: homeManager))
@@ -60,7 +60,7 @@ struct SendNotificationTests {
 
     @Test("A second window opened while the first is open triggers again")
     func secondWindow() async throws {
-        setFireplace(on: true)
+        setFireplace(isOn: true)
         set(window: windowA, open: true)
         let event = set(window: windowB, open: true)
 
@@ -69,7 +69,7 @@ struct SendNotificationTests {
 
     @Test("A window that closes does not trigger, even with another one open")
     func windowCloses() async throws {
-        setFireplace(on: true)
+        setFireplace(isOn: true)
         set(window: windowA, open: true)
         let event = set(window: windowB, open: false)
 
@@ -79,7 +79,7 @@ struct SendNotificationTests {
     @Test("Fireplace switched off does not trigger")
     func fireplaceOff() async throws {
         set(window: windowA, open: true)
-        let event = setFireplace(on: false)
+        let event = setFireplace(isOn: false)
 
         #expect(try await !automation().shouldTrigger(with: event, using: homeManager))
     }
@@ -87,7 +87,7 @@ struct SendNotificationTests {
     @Test("Fireplace on and windows closed does not trigger")
     func allWindowsClosed() async throws {
         set(window: windowA, open: false)
-        let event = setFireplace(on: true)
+        let event = setFireplace(isOn: true)
 
         #expect(try await !automation().shouldTrigger(with: event, using: homeManager))
     }
@@ -101,7 +101,7 @@ struct SendNotificationTests {
 
     @Test("Other events and unrelated changes do not trigger")
     func otherEvents() async throws {
-        setFireplace(on: true)
+        setFireplace(isOn: true)
         set(window: windowA, open: true)
         let unrelated = EntityStorageItem(key: testKey(placeId: "Keller", name: "Anderer", characteristicsName: nil, characteristic: .temperatureSensor),
                                           temperatureInC: Measurement(value: 30, unit: .celsius))

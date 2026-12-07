@@ -29,13 +29,15 @@ actor DeliveryQueue: Log {
     /// Returns when this delivery was sent or failed; a failure is logged.
     func deliver(_ delivery: Delivery) async {
         handedOver += 1
+        // Recorded now, not after the send: a second trigger during a slow send must see this one as sent.
+        let previousDate = markHandedOver(delivery)
         let previous = tail
         let task = Task { [self] in
             await previous?.value
             // An APNS send has no deadline of its own: a stalled connection would hold every later delivery and
             // the lane of every run that waits for one. The send that is given up may still arrive late.
             do {
-                try await raceTimeout(sendTimeout, timeoutError: { DeliveryTimeout() }, operation: { await self.send(delivery) })
+                try await raceTimeout(sendTimeout, timeoutError: { DeliveryTimeout() }, operation: { await self.send(delivery, previousDate: previousDate) })
             } catch {
                 log.warning("Delivery timed out, the next one goes ahead", metadata: ["delivery": "\(delivery)"])
             }
@@ -48,19 +50,30 @@ actor DeliveryQueue: Log {
         pushDates[id]
     }
 
-    private func send(_ delivery: Delivery) async {
+    /// Records the hand-over date of a delivery that has an id; answers the date it replaced.
+    private func markHandedOver(_ delivery: Delivery) -> Date? {
+        switch delivery {
+        case let .push(_, _, id, _), let .liveActivity(_, _, _, id?):
+            defer { pushDates[id] = Date() }
+            return pushDates[id]
+        default:
+            return nil
+        }
+    }
+
+    private func send(_ delivery: Delivery, previousDate: Date?) async {
         switch delivery {
         case let .push(title, message, id, category):
             do {
                 log.debug("Sending notification", metadata: ["title": "\(title)", "id": "\(id)"])
                 try await sender.sendNotification(title: title, message: message, id: id, category: category)
-                pushDates[id] = Date()
             } catch {
+                // Not sent: the rate limit of this id does not count it.
+                pushDates[id] = previousDate
                 log.warning("Failed to send notification", metadata: ["id": "\(id)", "error": "\(error)"])
             }
         case let .liveActivity(contentState, activityName, options, id):
             await sender.startOrUpdateLiveActivity(contentState: contentState, activityName: activityName, options: options)
-            if let id { pushDates[id] = Date() }
         case let .endLiveActivities(activityType, finalContentState):
             await sender.endAllLiveActivities(ofActivityType: activityType, finalContentState: finalContentState)
         }

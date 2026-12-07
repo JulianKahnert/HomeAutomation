@@ -488,7 +488,7 @@ paths:
         Every fireplace the configuration names, with the room it stands in. The fireplace mode is a `fireplaceState` property of that room, no HomeKit switch stands behind it; it is switched with `PUT /entities/state`.
         `since` is when it went on. At `asksAt` (two hours after `since`, or after the last answer "Ja") the server asks "Ist der Kamin noch an?" with a Live Activity on every device; `isAsking` is true while that question is open. Without an answer the server switches the fireplace off at `endsAt`, 30 minutes after it asked.
 
-        A deliberate exception to the generic-read direction (see `CLAUDE.md`, "API direction"): `asksAt` and `endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off, so the server computes them; the room list also covers the `FireplaceTimeout`/`FireplaceReminder` rooms, and the "Kamin an?" push action looks the room up through this endpoint.
+        A deliberate exception to the generic-read direction (see `CLAUDE.md`, "API direction"): `asksAt` and `endsAt` come from the Fireplace constants that `FireplaceTimeout` uses for the push and the switch-off, so the server computes them; the room list also covers the `FireplaceTimeout`/`FireplaceReminder` rooms.
       operationId: getFireplaces
       responses:
         "200":

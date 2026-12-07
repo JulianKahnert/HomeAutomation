@@ -3,13 +3,12 @@
 //  ControllerFeatures
 //
 //  The fireplace switch of the Heizung tab: the toolbar button (variant H-D of the fireplace prototype),
-//  the subtitle under the title and the notification category of the push "Kamin an?"
+//  the subtitle under the title.
 //
 
 import Foundation
 import HAModels
 import SwiftUI
-import UserNotifications
 
 extension HeatingFormat {
     /// "Fireplace on · asks in 1 h" while the fireplace burns, "Fireplace on · question open" while the server
@@ -79,33 +78,6 @@ extension View {
         #else
         navigationSubtitle(text)
         #endif
-    }
-}
-
-/// The push "Kamin an?" and its action. The server sends the category (`Fireplace.notificationCategory`);
-/// the action switches the fireplace on through the server without opening the app.
-enum FireplaceNotification {
-    static var category: UNNotificationCategory {
-        UNNotificationCategory(
-            identifier: Fireplace.notificationCategory,
-            actions: [UNNotificationAction(identifier: Fireplace.switchOnActionId, title: String(localized: "Turn off radiators", bundle: .module), options: [])],
-            intentIdentifiers: [],
-            options: []
-        )
-    }
-
-    /// What the action `actionIdentifier` of a delivered notification asks for; `nil` for any other action
-    /// (tapping the notification, dismissing it).
-    static func requestedState(forAction actionIdentifier: String) -> Bool? {
-        actionIdentifier == Fireplace.switchOnActionId ? true : nil
-    }
-
-    /// The home and room of the fireplace a reminder push belongs to, from its collapse id
-    /// (`Fireplace.reminderNotificationId(for:)`); `nil` for any other id.
-    static func fireplace(inNotificationId id: String) -> (home: String, room: String)? {
-        guard id.hasPrefix(Fireplace.reminderNotificationPrefix) else { return nil }
-        let parts = id.dropFirst(Fireplace.reminderNotificationPrefix.count).split(separator: "|", maxSplits: 1).map(String.init)
-        return parts.count == 2 ? (parts[0], parts[1]) : nil
     }
 }
 

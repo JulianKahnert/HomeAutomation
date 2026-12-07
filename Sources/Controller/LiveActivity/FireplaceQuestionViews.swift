@@ -27,7 +27,7 @@ public struct FireplaceQuestionLiveActivityView: View {
                 Image(systemName: "flame.fill")
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Is the fireplace still on?", bundle: .module)
+                    FireplaceQuestionTitle(kind: contentState.kind)
                         .font(.headline)
                     FireplaceQuestionDeadlineText(contentState: contentState, isStale: isStale)
                         .font(.caption)
@@ -35,22 +35,65 @@ public struct FireplaceQuestionLiveActivityView: View {
                 }
                 Spacer(minLength: 0)
             }
-            FireplaceQuestionButtons(roomId: contentState.roomId)
+            FireplaceQuestionButtons(contentState: contentState)
         }
         .padding(14)
     }
 }
 
-/// "Nein" and "Ja", each answers through ``AnswerFireplaceQuestionIntent`` without opening the app.
-public struct FireplaceQuestionButtons: View {
-    let roomId: String
+/// "Ist der Kamin an?" (reminder) or "Ist der Kamin noch an?" (question).
+public struct FireplaceQuestionTitle: View {
+    let kind: FireplaceContentState.Kind
 
-    public init(roomId: String) {
-        self.roomId = roomId
+    public init(kind: FireplaceContentState.Kind) {
+        self.kind = kind
     }
 
     public var body: some View {
+        switch kind {
+        case .reminder: Text("Is the fireplace on?", bundle: .module)
+        case .question: Text("Is the fireplace still on?", bundle: .module)
+        }
+    }
+}
+
+/// "Nein" and "Ja", each answers through ``AnswerFireplaceQuestionIntent`` (question) or
+/// ``AnswerFireplaceReminderIntent`` (reminder) without opening the app.
+public struct FireplaceQuestionButtons: View {
+    let contentState: FireplaceContentState
+
+    public init(contentState: FireplaceContentState) {
+        self.contentState = contentState
+    }
+
+    public var body: some View {
+        switch contentState.kind {
+        case .reminder: reminderButtons
+        case .question: questionButtons
+        }
+    }
+
+    private var reminderButtons: some View {
         HStack(spacing: 8) {
+            Button(intent: AnswerFireplaceReminderIntent(roomId: contentState.roomId, isOn: false)) {
+                Text("No", bundle: .module)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            Button(intent: AnswerFireplaceReminderIntent(roomId: contentState.roomId, isOn: true)) {
+                Text("Yes, it's on", bundle: .module)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+        }
+        .font(.subheadline.weight(.semibold))
+    }
+
+    private var questionButtons: some View {
+        let roomId = contentState.roomId
+        return HStack(spacing: 8) {
             Button(intent: AnswerFireplaceQuestionIntent(roomId: roomId, stillOn: false)) {
                 Text("No, it's off", bundle: .module)
                     .frame(maxWidth: .infinity)
@@ -68,7 +111,8 @@ public struct FireplaceQuestionButtons: View {
     }
 }
 
-/// "Ohne Antwort aus in 29:41": a timer text, which runs on without a new content state.
+/// "Ohne Antwort aus in 29:41" (question) or "Verschwindet in 29:41" (reminder, nothing once stale): a timer text,
+/// which runs on without a new content state.
 public struct FireplaceQuestionDeadlineText: View {
     let contentState: FireplaceContentState
     let isStale: Bool
@@ -79,7 +123,12 @@ public struct FireplaceQuestionDeadlineText: View {
     }
 
     public var body: some View {
-        if isStale {
+        if contentState.kind == .reminder {
+            if !isStale {
+                Text("Disappears in \(Text(contentState.endsAt, style: .timer))", bundle: .module)
+                    .monospacedDigit()
+            }
+        } else if isStale {
             Text("Turning off", bundle: .module)
         } else {
             Text("Off without an answer in \(Text(contentState.endsAt, style: .timer))", bundle: .module)
@@ -103,6 +152,13 @@ public struct FireplaceQuestionCountdown: View {
             .frame(maxWidth: 48)
             .foregroundStyle(.orange)
     }
+}
+
+#Preview("Kamin-Erinnerung") {
+    FireplaceQuestionLiveActivityView(contentState: FireplaceContentState(roomId: "",
+                                                                          since: .now,
+                                                                          endsAt: .now.addingTimeInterval(1_800),
+                                                                          kind: .reminder))
 }
 
 #Preview("Kamin-Frage") {

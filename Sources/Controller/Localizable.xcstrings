@@ -1025,6 +1025,17 @@
         }
       }
     },
+    "Is the fireplace on?": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ist der Kamin an?"
+          }
+        }
+      }
+    },
     "Is the fireplace still on?": {
       "extractionState": "manual",
       "localizations": {
@@ -1428,6 +1439,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OK"
+          }
+        }
+      }
+    },
+    "Disappears in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verschwindet in %@"
           }
         }
       }
@@ -2114,17 +2136,6 @@
         }
       }
     },
-    "Turn off radiators": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Heizkörper ausschalten"
-          }
-        }
-      }
-    },
     "Turning off": {
       "extractionState": "manual",
       "localizations": {
@@ -2264,6 +2275,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fensterfristen"
+          }
+        }
+      }
+    },
+    "Yes, it's on": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja, ist an"
+          }
+        }
+      }
+    },
+    "No": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nein"
           }
         }
       }

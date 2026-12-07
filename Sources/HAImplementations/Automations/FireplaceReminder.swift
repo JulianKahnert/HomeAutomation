@@ -15,7 +15,8 @@ import HAModels
 /// It never switches the fireplace: the answer "Ja" does, from the app. The server keeps no state of the reminder:
 /// it ends the Live Activity on every device when the fireplace goes on, and `Fireplace.answerTimeout` after it
 /// sent it (a clock event within `endGrace` of that moment), and the minimum interval counts from the last delivery
-/// of this server process. A reminder swiped away counts as no answer.
+/// of this server process. The end of a reminder is delivered once, and a fireplace switched on ends one only while it
+/// is outstanding; the server remembers the ended reminder in memory only. A reminder swiped away counts as no answer.
 public struct FireplaceReminder: Automatable {
     public var isActive = true
     public let name: String
@@ -28,6 +29,12 @@ public struct FireplaceReminder: Automatable {
     public let window: TimeInterval
     /// No second reminder before this much time has passed since the last one.
     public let minInterval: TimeInterval
+    /// Which sent reminder already got its end; memory of this server process, not part of the configuration.
+    private let ended = EndedReminder()
+
+    private enum CodingKeys: String, CodingKey {
+        case isActive, name, room, roomSensor, riseInC, window, minInterval
+    }
 
     public init(_ name: String? = nil, room: FireplaceRoom, roomSensor: FunctionQuery, riseInC: Double = 1.0, window: TimeInterval = 30 * 60, minInterval: TimeInterval = 2 * 3600) {
         self.name = name ?? "fireplace-reminder-\(room.home.name)-\(room.room.name)"
@@ -44,12 +51,17 @@ public struct FireplaceReminder: Automatable {
     public func shouldTrigger(with event: HomeEvent, using homeManager: HomeManagable) async throws -> Bool {
         switch event {
         case .time(let date):
-            guard let sent = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)) else { return false }
+            guard let sent = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)),
+                  !ended.hasEnded(sent) else { return false }
             let end = sent.addingTimeInterval(Fireplace.answerTimeout)
             return date >= end && date < end.addingTimeInterval(Self.endGrace)
         case .change(let item):
-            // "Ja" (or the toolbar button) switched the fireplace on: the reminder is answered.
-            if room.stateQuery.matches(item) { return item.isFireplaceOn == true }
+            // "Ja" (or the toolbar button) switched the fireplace on: that answers a reminder that is still outstanding.
+            if room.stateQuery.matches(item) {
+                guard item.isFireplaceOn == true,
+                      let sent = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)) else { return false }
+                return !ended.hasEnded(sent) && item.timestamp < sent.addingTimeInterval(Fireplace.answerTimeout)
+            }
             return try await shouldRemind(after: item, using: homeManager)
         case .sunrise, .sunset, .serverStarted, .configDeployed:
             return false
@@ -80,6 +92,7 @@ public struct FireplaceReminder: Automatable {
 
     func execute(using homeManager: HomeManagable, on event: HomeEvent?, now: Date) async throws {
         if isEnd(event) {
+            if let sent = await homeManager.lastNotificationDate(id: Fireplace.reminderNotificationId(for: room)) { ended.markEnded(sent) }
             log.info("Ending the fireplace reminder on every device")
             await homeManager.deliver(.endLiveActivities(activityType: FireplaceContentState.activityTypeName, finalContentState: FireplaceContentState.ended))
             return
@@ -104,4 +117,13 @@ public struct FireplaceReminder: Automatable {
         default: return false
         }
     }
+}
+
+/// The send date of the reminder that was ended last, so its end is delivered once.
+private final class EndedReminder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent: Date?
+
+    func hasEnded(_ date: Date) -> Bool { lock.withLock { sent == date } }
+    func markEnded(_ date: Date) { lock.withLock { sent = date } }
 }

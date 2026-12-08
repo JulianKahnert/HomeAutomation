@@ -145,9 +145,15 @@ final class LastReportEndpointTests: XCTestCase {
         return scheduler
     }
 
+    /// Like `configure`: the scheduler for `/status` and its degraded reason for the health the home manager reports.
+    private func install(_ scheduler: Scheduler) async {
+        app.scheduler = scheduler
+        await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
+    }
+
     func testAFailingJobBelowItsThresholdLeavesTheServerHealthy() async throws {
         try await adapterIsUp()
-        app.scheduler = await schedulerWithFailingJob(failures: 1)
+        await install(await schedulerWithFailingJob(failures: 1))
 
         let (status, body) = try await get("/health")
 
@@ -156,7 +162,7 @@ final class LastReportEndpointTests: XCTestCase {
 
     func testADegradedJobAnswers503WithItsNameAndLastError() async throws {
         try await adapterIsUp()
-        app.scheduler = await schedulerWithFailingJob(failures: 2)
+        await install(await schedulerWithFailingJob(failures: 2))
 
         let (status, body) = try await get("/health")
 
@@ -170,7 +176,7 @@ final class LastReportEndpointTests: XCTestCase {
         try await adapterIsUp()
         let switchable = SwitchableJob()
         let scheduler = Scheduler(jobs: [switchable])
-        app.scheduler = scheduler
+        await install(scheduler)
 
         func runOnce(_ minute: Int, expectingRuns count: Int) async {
             await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 600))
@@ -205,7 +211,7 @@ final class LastReportEndpointTests: XCTestCase {
 
     func testStatusAnswersTheAdapterStateAndEveryJob() async throws {
         try await adapterIsUp()
-        app.scheduler = await schedulerWithFailingJob(failures: 2)
+        await install(await schedulerWithFailingJob(failures: 2))
 
         let (status, body) = try await get("/status")
 

@@ -5,7 +5,7 @@
 
 import Foundation
 import MySQLNIO
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The cursor of a history page is compared with the stored `DATETIME(6)` in the database, so the date it binds has to

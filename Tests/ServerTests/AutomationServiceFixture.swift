@@ -6,7 +6,7 @@
 import Foundation
 import HAApplicationLayer
 import HAModels
-@testable import Server
+@testable import ServerKit
 
 /// Runs are not recorded; the tests of the routes only read the deployed automations.
 actor NoRuns: AutomationRunRepository {

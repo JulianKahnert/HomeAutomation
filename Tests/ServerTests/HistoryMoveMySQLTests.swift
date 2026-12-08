@@ -7,7 +7,7 @@
 import Fluent
 import FluentMySQLDriver
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import SQLKit
 import XCTVapor
 

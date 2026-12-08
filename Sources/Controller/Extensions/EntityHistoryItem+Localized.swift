@@ -104,6 +104,18 @@ extension EntityHistoryItem {
         if let targetTemperatureInC {
             return String(localized: "Target \(decimal(targetTemperatureInC))°C", bundle: .module)
         }
+        if let heatingSetPointInC {
+            return "\(decimal(heatingSetPointInC))°C"
+        }
+        if let hotWaterTemperatureInC {
+            return "\(decimal(hotWaterTemperatureInC))°C"
+        }
+        if let waterPressureInBar {
+            return "\(decimal(waterPressureInBar, fractionDigits: 2)) bar"
+        }
+        if let gasMeterReadingInCubicMeters {
+            return "\(decimal(gasMeterReadingInCubicMeters, fractionDigits: 3)) m³"
+        }
         if let heatingMode {
             return String(localized: "Mode \(heatingMode.localizedName)", bundle: .module)
         }

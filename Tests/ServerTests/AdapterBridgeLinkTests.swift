@@ -7,7 +7,7 @@ import Foundation
 import HAApplicationLayer
 import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The AdapterBridge with the adapter behind the link (ticket 005b): batches of raw reports, the reads the server

@@ -30,6 +30,17 @@ public enum CharacteristicsType: String, Sendable, Codable, CaseIterable {
     case fireplaceState
     /// The open question "Ist der Kamin noch an?" as a deadline, at the room with the fireplace.
     case fireplaceQuestion
+    /// The setpoint an external heating appliance (a boiler or heat pump that regulates itself, no thermostat of ours)
+    /// currently targets for a room, in Celsius: a server-owned value of the room, reported by a plugin. Not the plan
+    /// target: the room's ``targetTemperature`` is what our plan wants, this is what the appliance does.
+    case heatingSetPoint
+    /// Measured domestic hot water temperature of an external heating appliance in Celsius: a server-owned value of the home.
+    case hotWaterTemperature
+    /// Water pressure of the heating circuit of an external heating appliance in bar: a server-owned value of the home.
+    case waterPressure
+    /// Cumulative reading of a gas meter in cubic metres (m³): a server-owned value of the home, reported by a plugin job
+    /// that reads the meter. Never decreases; the consumption is the difference between two readings.
+    case gasMeterReading
 }
 
 public extension CharacteristicsType {
@@ -48,7 +59,8 @@ public extension CharacteristicsType {
             return true
         case .energyPrice:
             return false
-        case .batterySensor, .valve, .lock, .pmDensitySensor, .airQualitySensor, .deadline, .fireplaceState, .fireplaceQuestion:
+        case .batterySensor, .valve, .lock, .pmDensitySensor, .airQualitySensor, .deadline, .fireplaceState, .fireplaceQuestion,
+             .heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading:
             return false
         }
     }
@@ -66,13 +78,13 @@ public extension CharacteristicsType {
     }
 
     /// The level a value of this type hangs on when the server itself owns it and no device reports it (glossary:
-    /// servereigener Wert): the fireplace on its room, the electricity price on the home. `nil` for every other type, which
+    /// servereigener Wert): the fireplace on its room, the electricity price on the home, the setpoint of an external heating appliance on its room. `nil` for every other type, which
     /// hangs on a function. A query for it finds the value on that level; for a home-level type the room of the query does
     /// not apply.
     var serverOwnedLevel: PropertyOwner.Level? {
         switch self {
-        case .fireplaceState, .fireplaceQuestion: return .room
-        case .energyPrice: return .home
+        case .fireplaceState, .fireplaceQuestion, .heatingSetPoint: return .room
+        case .energyPrice, .hotWaterTemperature, .waterPressure, .gasMeterReading: return .home
         default: return nil
         }
     }

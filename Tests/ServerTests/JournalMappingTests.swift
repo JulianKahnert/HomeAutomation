@@ -5,7 +5,7 @@
 
 import Foundation
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The repository queries need MySQL; these cover the row and API mappings without a database.

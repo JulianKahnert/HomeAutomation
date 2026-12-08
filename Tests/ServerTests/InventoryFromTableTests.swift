@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 @Suite("import-inventory --from-table: the inventory comes back from the rows of the old table")

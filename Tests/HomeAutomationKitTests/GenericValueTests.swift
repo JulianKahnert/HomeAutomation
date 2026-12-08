@@ -41,7 +41,10 @@ struct GenericValueTests {
             .init(key: id(.deadline), timestamp: date, deadline: .overdue(since: date)),
             .init(key: id(.fireplaceState), timestamp: date, isFireplaceOn: true),
             .init(key: id(.fireplaceQuestion), timestamp: date, deadline: .running(until: date))
-        ]
+        ] + [CharacteristicsType.heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading].compactMap {
+            // No typed initializer: these kinds are only reported by plugins and read through the generic value.
+            EntityStorageItem(key: id($0), timestamp: date, value: .number(20.5))
+        }
     }
 
     @Test func itemsRoundTripThroughTheGenericForm() throws {
@@ -56,6 +59,42 @@ struct GenericValueTests {
     @Test func energyPriceHasItsOwnKindWithEuroDescriptor() {
         let descriptor = ValueDescriptor.descriptor(for: .energyPrice)
         #expect(descriptor.shape == .number)
+    }
+
+    @Test func gasMeterReadingIsAServerOwnedHomeNumberKeptRawWithHourlyRollup() {
+        let type = CharacteristicsType.gasMeterReading
+        #expect(type.serverOwnedLevel == .home)
+        #expect(!type.isSubscribed && !type.isPolled && !type.isReported)
+        let descriptor = ValueDescriptor.descriptor(for: type)
+        #expect(descriptor.shape == .number)
+        #expect(descriptor.storage.deadBand == nil)
+        #expect(descriptor.storage.rawRetentionDays == 90)
+        #expect(descriptor.storage.hourlyRollup)
+        #expect(descriptor.storage.validRange?.contains(0) == true)
+        #expect(descriptor.storage.validRange?.contains(-0.1) == false)
+        #expect(descriptor.accepts(.number(44313.321)))
+    }
+
+    @Test func externalHeatingApplianceKindsAreServerOwnedNumbersThatNeverReachTheAdapter() {
+        let expected: [(CharacteristicsType, PropertyOwner.Level)] = [(.heatingSetPoint, .room), (.hotWaterTemperature, .home), (.waterPressure, .home)]
+        for (type, level) in expected {
+            #expect(type.serverOwnedLevel == level)
+            #expect(ValueDescriptor.descriptor(for: type).shape == .number)
+            #expect(!type.isSubscribed && !type.isPolled && !type.isReported)
+            #expect(!type.isHeatingRelated)
+        }
+        // The plan target of a room stays its own kind.
+        #expect(CharacteristicsType.targetTemperature.serverOwnedLevel == nil)
+        #expect(CharacteristicsType.heatingSetPoint != .targetTemperature)
+    }
+
+    @Test func externalHeatingApplianceValuesReadThroughTheHistoryItem() throws {
+        let setPoint = EntityHistoryItem(try #require(EntityStorageItem(key: PropertyKey(room: RoomID(UUID()), type: .heatingSetPoint), timestamp: date, value: .number(20.5))))
+        let hotWater = EntityHistoryItem(try #require(EntityStorageItem(key: PropertyKey(home: HomeID(UUID()), type: .hotWaterTemperature), timestamp: date, value: .number(48))))
+        let pressure = EntityHistoryItem(try #require(EntityStorageItem(key: PropertyKey(home: HomeID(UUID()), type: .waterPressure), timestamp: date, value: .number(1.7))))
+        #expect(setPoint.heatingSetPointInC == 20.5 && setPoint.targetTemperatureInC == nil)
+        #expect(hotWater.hotWaterTemperatureInC == 48)
+        #expect(pressure.waterPressureInBar == 1.7)
     }
 
     @Test func aValueThatDoesNotFitTheKindDoesNotConvert() {

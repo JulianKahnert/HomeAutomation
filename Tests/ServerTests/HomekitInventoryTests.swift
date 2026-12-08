@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Synchronization
 import Testing
 

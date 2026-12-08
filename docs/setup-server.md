@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-The image builds with Swift 6.4 on Ubuntu Noble (`swift:6.4-noble`) and runs on Ubuntu Resolute (`ubuntu:resolute`).
+The image builds with Swift 6.4 on Ubuntu Noble (`swift:6.4-noble`) and runs on Ubuntu Resolute (`ubuntu:resolute`). No image is published to a registry: build it locally (`docker build .` or `build:` in the compose file). To build your own server with plugins, see "Server plugins" in `CLAUDE.md`.
 
 ## Setup
 

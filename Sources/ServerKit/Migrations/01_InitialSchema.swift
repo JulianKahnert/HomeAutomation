@@ -20,6 +20,11 @@ enum ServerMigrations {
 /// The narrow integer types are spelled out because Fluent maps `.int8`/`.uint8` to INT on MySQL.
 /// Every table with text columns gets the binary collation `utf8mb4_0900_bin`: names compare exactly as Swift does.
 struct InitialSchema: AsyncMigration {
+    /// Fluent persists this name in `_fluent_migrations` and its default is module-qualified (`String(reflecting:)`).
+    /// The type used to live in the module `Server`; production already holds the row `Server.InitialSchema`.
+    /// Keep the name fixed: a module move or rename must not change it, or Fluent runs the migration again.
+    var name: String { "Server.InitialSchema" }
+
     /// The tables with text columns; they are converted to a binary collation.
     private static let textTables = [
         DeviceToken.schema, WeatherHour.schema, EntityDbItem.schema, EntityChangeDbItem.schema, JournalDbItem.schema,

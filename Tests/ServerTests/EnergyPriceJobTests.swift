@@ -5,7 +5,7 @@
 
 import Foundation
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Shared
 import Testing
 

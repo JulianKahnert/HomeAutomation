@@ -13,6 +13,12 @@ let package = Package(
             name: "HomeAutomationKit",
             targets: ["Adapter", "HAHomeKitModels", "HAModels", "HAImplementations", "HAApplicationLayer", "Shared", "StarActorSystem"]
         ),
+        // The server without its entry point: a private package builds its own executable on it and passes
+        // `ServerPlugin`s to `runServer(plugins:)`.
+        .library(
+            name: "ServerKit",
+            targets: ["ServerKit"]
+        ),
         .library(
             name: "ControllerKit",
             targets: ["Controller"]
@@ -48,8 +54,13 @@ let package = Package(
         .package(url: "https://github.com/swift-server-community/APNSwift", exact: "7.1.0")
     ],
     targets: [
+        // Thin executable: starts the server without plugins. The Dockerfile builds this product.
         .executableTarget(
             name: "Server",
+            dependencies: ["ServerKit"]
+        ),
+        .target(
+            name: "ServerKit",
             dependencies: [
                 "Adapter",
                 "HAHomeKitModels",
@@ -188,7 +199,7 @@ let package = Package(
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "XCTVapor", package: "vapor"),
-                "Server",
+                "ServerKit",
                 "HAHomeKitModels",
                 "HAModels"
             ],

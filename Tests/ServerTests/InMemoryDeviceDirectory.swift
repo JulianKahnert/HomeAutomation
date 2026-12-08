@@ -4,7 +4,7 @@
 //
 
 import Foundation
-@testable import Server
+@testable import ServerKit
 
 /// The device directory with its placements in memory: the double of every test that needs devices, functions or
 /// placements without a database. It applies changes with the same rules as a store (a placement is only opened or ended).

@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ================================
 # Build image
 # ================================
@@ -17,7 +18,9 @@ WORKDIR /build
 # as long as your Package.swift/Package.resolved
 # files do not change.
 COPY ./Package.* ./
-RUN swift package resolve
+RUN --mount=type=cache,target=/root/.cache,sharing=locked \
+    --mount=type=cache,target=/root/.swiftpm,sharing=locked \
+    swift package resolve
 
 # Copy entire repo into container
 COPY . .
@@ -25,31 +28,21 @@ COPY . .
 # Capture git commit hash for runtime logging
 RUN git rev-parse --short HEAD > /tmp/git-commit 2>/dev/null || echo "unknown" > /tmp/git-commit
 
-# Build the application, with optimizations, with static linking, and using jemalloc
+# Build the application, with optimizations, with static linking, and using jemalloc.
 # N.B.: The static version of jemalloc is incompatible with the static Swift runtime.
-RUN swift build -c release \
+# `.build` is a BuildKit cache mount (fast local rebuilds), so it is not part of the
+# image layers: everything that needs it (build, staging, resource check) runs in this one step.
+RUN --mount=type=cache,target=/build/.build,sharing=locked \
+    --mount=type=cache,target=/root/.cache,sharing=locked \
+    set -eu; \
+    swift build -c release \
         --product Server \
         --static-swift-stdlib \
-        -Xlinker -ljemalloc
-
-# Switch to the staging area
-WORKDIR /staging
-
-# Copy main executable to staging area
-RUN cp "$(swift build --package-path /build -c release --show-bin-path)/Server" ./
-
-# Copy static swift backtracer binary to staging area
-RUN cp "/usr/libexec/swift/linux/swift-backtrace-static" ./
-
-# Copy resources bundled by SPM to staging area.
-# The native build system names them `<Package>_<Target>.resources`, swiftbuild
-# (the default since Swift 6.4) names them `<Package>_<Target>.bundle`; the
-# generated accessor only looks for the name its build system wrote, so copy both.
-# Every module with resources gets a generated resource_bundle_accessor.swift
-# whose fatalError names its bundle: fail the build when one of them is not staged,
-# instead of shipping an image that crashes on the first `Bundle.module` access.
-RUN set -eu; \
+        -Xlinker -ljemalloc; \
+    mkdir -p /staging; cd /staging; \
     bin_path="$(swift build --package-path /build -c release --show-bin-path)"; \
+    cp "$bin_path/Server" ./; \
+    cp /usr/libexec/swift/linux/swift-backtrace-static ./; \
     find -L "$bin_path/" -maxdepth 1 -type d \( -name '*.resources' -o -name '*.bundle' \) -exec cp -Ra {} ./ \; ; \
     expected="$(find /build/.build \( -path /build/.build/checkouts -o -path /build/.build/repositories \) -prune -o -name resource_bundle_accessor.swift -exec sed -n 's/.*unable to find bundle named \([A-Za-z0-9_.-]*\).*/\1/p' {} + | sort -u)"; \
     [ -n "$expected" ] || { echo "error: no resource_bundle_accessor.swift found, cannot check resource bundles" >&2; exit 1; }; \
@@ -60,6 +53,8 @@ RUN set -eu; \
         echo "error: resource bundle $name is missing from /staging (searched $bin_path)" >&2; exit 1; \
       fi; \
     done
+
+WORKDIR /staging
 
 # Copy any resources from the public directory and views directory if the directories exist
 # Ensure that by default, neither the directory nor any of its contents are writable.

@@ -1982,6 +1982,50 @@
         }
       }
     },
+    "Heating setpoint": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heizungs-Sollwert"
+          }
+        }
+      }
+    },
+    "Hot water temperature": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warmwassertemperatur"
+          }
+        }
+      }
+    },
+    "Gas meter reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gaszählerstand"
+          }
+        }
+      }
+    },
+    "Water pressure": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wasserdruck"
+          }
+        }
+      }
+    },
     "Temperature Offset": {
       "extractionState": "manual",
       "localizations": {

@@ -7,7 +7,7 @@ import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
 import Logging
-@testable import Server
+@testable import ServerKit
 import Testing
 
 @Suite("import-inventory: a dumped inventory is stored like a handshake")

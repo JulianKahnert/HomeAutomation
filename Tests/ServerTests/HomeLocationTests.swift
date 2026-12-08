@@ -7,7 +7,7 @@ import Foundation
 import HAApplicationLayer
 import HAImplementations
 import HAModels
-@testable import Server
+@testable import ServerKit
 import Synchronization
 import Testing
 

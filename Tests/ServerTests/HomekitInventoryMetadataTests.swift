@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The metadata of a characteristic (format, unit, minimum, maximum, step) is passed on as HomeKit has it.

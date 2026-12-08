@@ -5,7 +5,7 @@
 
 import Foundation
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The mapping between a state and its narrow rows: a directory entry and one change with a number and a text.
@@ -20,7 +20,9 @@ struct EntityStorageMappingTests {
         (.valve, .bool(false)), (.targetTemperature, .number(19.5)), (.heatingMode, .number(2)),
         (.valvePosition, .number(42)), (.temperatureCalibration, .number(-0.5)),
         (.energyPrice, .number(0.31)),
-        (.deadline, .text("running 1800000000.0")), (.fireplaceState, .bool(true)), (.fireplaceQuestion, .text("overdue 1800000000.0"))
+        (.deadline, .text("running 1800000000.0")), (.fireplaceState, .bool(true)), (.fireplaceQuestion, .text("overdue 1800000000.0")),
+        (.heatingSetPoint, .number(20.5)), (.hotWaterTemperature, .number(48)), (.waterPressure, .number(1.7)),
+        (.gasMeterReading, .number(44313.321))
     ]
 
     @Test("every value kind is covered by a sample")

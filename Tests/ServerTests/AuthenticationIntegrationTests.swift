@@ -9,7 +9,7 @@
 import HAApplicationLayer
 @testable import HAImplementations
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import StarActorSystem
 import XCTVapor
 
@@ -46,6 +46,21 @@ final class AuthenticationIntegrationTests: XCTestCase {
         loop.cancel()
         try await app.asyncShutdown()
         app = nil
+    }
+
+    func testJobsStatusRequiresAuthentication() async throws {
+        try await app.test(.GET, "/jobs/status", afterResponse: { res async in
+            XCTAssertEqual(res.status, .unauthorized)
+        })
+    }
+
+    func testJobsStatusWithValidToken() async throws {
+        try await app.test(.GET, "/jobs/status", beforeRequest: { req in
+            req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
+        }, afterResponse: { res async in
+            XCTAssertEqual(res.status, .ok)
+            XCTAssertEqual(res.body.string, "[]")
+        })
     }
 
     // MARK: - Config Endpoint Tests

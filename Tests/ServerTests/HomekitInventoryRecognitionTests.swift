@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The features by which a device is recognised again: serial number, Matter ids, HomeKit identifiers and zones.

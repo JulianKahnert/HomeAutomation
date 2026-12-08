@@ -7,7 +7,7 @@
 import Fluent
 import FluentMySQLDriver
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import SQLKit
 import XCTVapor
 
@@ -97,5 +97,33 @@ final class DeviceDirectoryMySQLTests: XCTestCase {
             AND TABLE_COLLATION <> 'utf8mb4_0900_bin'
             """).all()
         XCTAssertTrue(rows.isEmpty)
+    }
+}
+
+/// A database that already ran the migration under its old module-qualified name must not run it again.
+final class MigrationNameMySQLTests: XCTestCase {
+    func testARecordedLegacyNameCountsAsDone() async throws {
+        guard let port = ProcessInfo.processInfo.environment["HA_TEST_MYSQL_PORT"].flatMap(Int.init) else {
+            throw XCTSkip("HA_TEST_MYSQL_PORT not set")
+        }
+        let app = try await Application.make(.testing)
+        var tls = TLSConfiguration.makeClientConfiguration()
+        tls.certificateVerification = .none
+        app.databases.use(.mysql(hostname: "127.0.0.1", port: port, username: "u", password: "p", database: "t", tlsConfiguration: tls), as: .mysql)
+        for migration in ServerMigrations.all { app.migrations.add(migration) }
+        do {
+            try await app.autoMigrate()
+            // Simulate production: the table exists and holds exactly the old row. A second run must be a no-op.
+            let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+            let rows = try await sql.raw("SELECT name FROM _fluent_migrations").all(decodingColumn: "name", as: String.self)
+            XCTAssertEqual(rows, ["Server.InitialSchema"])
+            try await app.autoMigrate()
+            try await app.autoRevert()
+        } catch {
+            try? await app.autoRevert()
+            try await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
     }
 }

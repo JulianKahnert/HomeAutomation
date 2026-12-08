@@ -6,7 +6,7 @@
 import Foundation
 import HAApplicationLayer
 import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// A deploy with a new location counts at once: the jobs and the HomeManager read it per use, not at start.

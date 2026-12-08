@@ -100,7 +100,7 @@ docker logs -f homeautomation-config-template-db-1
 
 The Vapor HTTP server (port 8080) requires token-based authentication for all endpoints.
 
-**Every route MUST sit behind `TokenAuthenticationMiddleware`.** There is no route outside it, no exception, not even health or version checks: the server is reachable from the public internet. Register every route, OpenAPI handler and WebSocket on `authenticatedRoutes` in `Sources/Server/routes.swift`, never on `app` directly. A new endpoint gets a test that it answers 401 without a valid token.
+**Every route MUST sit behind `TokenAuthenticationMiddleware`.** There is no route outside it, no exception, not even health or version checks: the server is reachable from the public internet. Register every route, OpenAPI handler and WebSocket on `authenticatedRoutes` in `Sources/ServerKit/routes.swift`, never on `app` directly. A new endpoint gets a test that it answers 401 without a valid token.
 
 #### Configuration
 
@@ -157,7 +157,8 @@ AUTH_TOKEN=your-secure-token-here
 
 ### SPM Modules (`Sources/`)
 
-- `Server` — Vapor executable: HTTP API (OpenAPI), database, migrations, scheduled jobs, APNS
+- `ServerKit` — Vapor server as a library (product `ServerKit`): HTTP API (OpenAPI), database, migrations, scheduled jobs, APNS, plugin seam (`ServerPlugin`, `runServer(plugins:)`)
+- `Server` — thin executable: `runServer(plugins: [])`; the Dockerfile builds this product
 - `Adapter` — HomeKit bridge, distributed actors for Server communication
 - `Controller` — TCA features, views, Live Activities for FlowKit Controller
 - `ServerClient` — Generated OpenAPI client for Controller → Server communication
@@ -179,7 +180,41 @@ AUTH_TOKEN=your-secure-token-here
 ### Other
 
 - `Dockerfile` — Multi-stage Docker build (Swift 6.4 on Ubuntu Noble to build, Ubuntu Resolute to run, jemalloc)
-- `openapi.yaml` — OpenAPI spec; both `Server` and `ServerClient` use `swift-openapi-generator`
+- `openapi.yaml` — OpenAPI spec; both `ServerKit` and `ServerClient` use `swift-openapi-generator`
+
+## Server plugins (own server in another package)
+
+`ServerKit` is a library product, so another package can build its own server executable with extra behavior and no change here. The public `Server` target is that executable without plugins.
+
+```swift
+// Package.swift of the other package
+dependencies: [.package(url: "<this repository>", branch: "main")],
+targets: [
+    .executableTarget(name: "MyServer", dependencies: [.product(name: "ServerKit", package: "HomeAutomation")])
+]
+```
+
+```swift
+// Sources/MyServer/Entrypoint.swift
+import ServerKit
+
+struct MyPlugin: ServerPlugin {
+    func scheduledJobs(_ context: ServerPluginContext) async -> [any ScheduledJob] {
+        [MyJob(homeManager: context.homeManager, token: context.environment("MY_TOKEN"))]
+    }
+}
+
+@main
+enum Entrypoint {
+    static func main() async throws { try await runServer(plugins: [MyPlugin()]) }
+}
+```
+
+- `ScheduledJob` is the same protocol as the built-in jobs (`name`, `cadence`, `runsAtStart`, `run(plannedAt:)`); a job reports values with `context.homeManager.report(_, value:, origin: .job(name))`.
+- `ServerKit` re-exports `HAModels` and `Logging`, the modules whose types the plugin API is made of.
+- `ServerPluginContext` offers the `any HomeManagable`, a `Logger` and `environment` lookup, nothing of Vapor. Every `ServerPlugin` requirement has a default (adds nothing), so a hook added later does not break a plugin.
+- Build the image with a copy of this repo's `Dockerfile` whose `--product Server` and the copied binary name are your executable's name.
+- Make something public in `ServerKit` only when a plugin needs it.
 
 ## Model layers
 
@@ -212,7 +247,7 @@ AUTH_TOKEN=your-secure-token-here
 │ - `entities`: one row per property (function, room or home  │
 │   plus type); `entityChanges`: one row per change           │
 │ - Used in: EntityStorageDbRepository                        │
-│ File: Sources/Server/Models/EntityDbItem.swift              │
+│ File: Sources/ServerKit/Models/EntityDbItem.swift              │
 └─────────────────────┬───────────────────────────────────────┘
                       │
                       ▼
@@ -249,7 +284,7 @@ PR checks run on `main` and `develop` branches (`.github/workflows/pr-checks.yml
 - **iOS Apps Build** — Matrix build of FlowKitAdapter and FlowKitController (includes Package.resolved freshness check)
 - **Docker Build** — Builds the Server Docker image on Ubuntu
 
-Additional workflows: `docker-publish.yaml` (amd64 + arm64 image for pushes to `develop`/`main` and for release tags, which also get a GitHub Release), `renovate-package-resolved.yaml` (dependency updates).
+Additional workflow: `renovate-package-resolved.yaml` (dependency updates). No Docker image is published: the image is built locally (`docker build .` or compose `build:`); for a server with plugins see "Server plugins".
 
 ## Where things are
 

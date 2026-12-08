@@ -164,7 +164,33 @@ Where a change came from: `homekit`, `server`, `app`, or the name of a polling j
 Telling the `HomeManager` a new state: an adapter reports what a device says, the server reports what it owns itself. A report is checked and set at once, tells the caller whether it changed, and a repeat changes nothing. It is not a command; the command path stays reserved for devices (ADR-003).
 
 **Server-owned property** (servereigene Eigenschaft)
-A property no device stands behind: the server keeps its state itself and reports it with origin `server` or, when the app sets it, `app`. Examples: the fireplace, a window's deadline, the plan target of a room. It hangs on the home (outdoor temperature, electricity price: each home has its own, the location comes from the configuration at the home), a room (plan target, fireplace state and question) or a function (a window's deadline, on the contact's function). There is no room `server`; the property key says where it hangs (`PropertyKey.isServerOwned`).
+A property no device stands behind: the server keeps its state itself and reports it with origin `server` or, when the app sets it, `app`. Examples: the fireplace, a window's deadline, the plan target of a room. It hangs on the home (outdoor temperature, electricity price, hot water temperature and water pressure of an external heating appliance: each home has its own, the location comes from the configuration at the home), a room (plan target, fireplace state and question, the setpoint of an external heating appliance) or a function (a window's deadline, on the contact's function). There is no room `server`; the property key says where it hangs (`PropertyKey.isServerOwned`).
+
+**External heating appliance** (externes Heizgerät)
+A boiler or heat pump that regulates itself and that a plugin reads from outside HomeKit. Its values are server-owned and carry the plugin job's name as origin: `heatingSetPoint` (what the appliance currently targets for a room, in °C; hangs on the room, never the plan target `targetTemperature`), `hotWaterTemperature` (°C) and `waterPressure` (bar), both on the home. The room's `temperatureSensor` may be reported the same way. No automation reads them yet; they are stored and shown like any value kind.
+
+**Meter reading** (Zählerstand)
+The cumulative reading of a meter that a plugin job reads from outside HomeKit, as a server-owned number on the home with the job's name as origin: `gasMeterReading` (m³). Only the reading is stored, never a rate or a consumption. The meter device judges plausibility itself: the server takes a reading the device reports without error as it is and does not compare it with earlier readings; a reading the device marks with an error is not stored, and the device's error text goes to the server log. The timestamp is the server's, never the device's. When the meter is replaced, the reading starts again low; a consumption across that point is meaningless.
+_Avoid_: counter value, meter value
+
+**Consumption** (Verbrauch)
+The difference of two meter readings over a period, in the meter's unit or converted. Always derived when read, never stored.
+
+**Gas conversion factor** (Gas-Umrechnungsfaktor)
+The factor that turns m³ of gas into kWh: Zustandszahl × Brennwert from the gas bill. It changes with every bill, so it applies when a consumption is read, never to a stored reading.
+
+**Server plugin** (Server-Plugin)
+A private Swift package that links `ServerKit`, starts the server with itself and contributes scheduled jobs. It reads its settings from the environment; it never sees the configuration of the config repo.
+_Avoid_: private job
+
+**Scheduled job** (geplanter Job)
+Work the scheduler runs on a cadence of whole minutes, built in or contributed by a server plugin. A polling job is a scheduled job.
+
+**Job status** (Job-Status)
+What the scheduler knows about one scheduled job, in memory only (gone after a restart): last run, last success, consecutive failures and last error. A job is green while its last run succeeded, yellow from its first failure in a row, and red once its failures in a row reach the job's threshold; a job without a threshold is never red. A red job makes the server degraded, like a lost adapter link: the health check fails with the job's last error as reason, and that is the only alarm. The status board in the Controller app shows the adapter link and every job's status.
+
+**Degraded** (beeinträchtigt)
+The server runs but something it is responsible for does not: the adapter link is down, HomeKit is degraded, or a job is red. The health check reports it with the reason; the healthchecks.io ping turns into a failure.
 
 **Polling job** (Polling-Job)
 A job of the scheduler with a cadence that polls a source (valves, weather, price), feeds the result into the event stream with the job's name as origin and logs an error once per disturbance.

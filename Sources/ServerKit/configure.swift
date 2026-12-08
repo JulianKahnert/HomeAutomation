@@ -346,7 +346,7 @@ public func configure(_ app: Application, plugins: [any ServerPlugin] = []) asyn
                                                                    outdoorKey: { await homeManager.outdoorTemperatureKey(of: $0) },
                                                                    report: report),
                                              LaneBacklogJob(automationService: automationService, gauge: gauge)]
-    let pluginContext = ServerPluginContext(homeManager: homeManager, logger: app.logger, eventLoopGroup: app.eventLoopGroup)
+    let pluginContext = ServerPluginContext(homeManager: homeManager, logger: app.logger)
     scheduledJobs += await ServerPluginContext.scheduledJobs(of: plugins, context: pluginContext)
     let scheduler = Scheduler(jobs: scheduledJobs)
     app.scheduler = scheduler

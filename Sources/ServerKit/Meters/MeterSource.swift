@@ -4,6 +4,9 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// One reading of a meter as the device reports it, before the server judges it.
 public struct MeterSample: Sendable, Equatable {

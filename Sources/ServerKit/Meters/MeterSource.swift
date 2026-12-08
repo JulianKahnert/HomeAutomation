@@ -14,10 +14,13 @@ public struct MeterSample: Sendable, Equatable {
     public let value: String
     /// The device's own verdict; `nil` or empty when it found nothing wrong.
     public let errorText: String?
+    /// The digits the device read before it judged them; the job logs it next to the error text. `nil` when the device sends none.
+    public let raw: String?
 
-    public init(value: String, errorText: String? = nil) {
+    public init(value: String, errorText: String? = nil, raw: String? = nil) {
         self.value = value
         self.errorText = errorText
+        self.raw = raw
     }
 }
 
@@ -73,7 +76,7 @@ public struct AIOnTheEdgeSource: MeterSource {
             throw ParseError(description: "The meter device's JSON has no number named \(numberName)")
         }
         let value = entry.value.flatMap { $0.isEmpty ? nil : $0 } ?? entry.raw ?? ""
-        return MeterSample(value: value, errorText: entry.error)
+        return MeterSample(value: value, errorText: entry.error, raw: entry.raw)
     }
 
     /// The sample of the newest line of the number `numberName` in the body of `/data` (CSV:
@@ -85,7 +88,7 @@ public struct AIOnTheEdgeSource: MeterSource {
             guard fields.count >= 8, fields[1] == numberName else { continue }
             let raw = String(fields[2])
             let value = String(fields[3])
-            return MeterSample(value: value.isEmpty ? raw : value, errorText: String(fields[7]))
+            return MeterSample(value: value.isEmpty ? raw : value, errorText: String(fields[7]), raw: raw)
         }
         throw ParseError(description: "The meter device's CSV has no line for the number \(numberName)")
     }

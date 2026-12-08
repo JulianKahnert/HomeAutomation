@@ -79,6 +79,8 @@ public final class HomeManager: HomeManagable {
     /// States dropped since the queue last had room again; keeps a stuck database from flooding the log.
     private var droppedPersistItems = 0
     private var liveness = HomeKitLiveness(startedAt: Date())
+    /// Names why the server is degraded for a reason outside HomeKit (a scheduled job that keeps failing), `nil` when there is none.
+    private var otherDegradedReason: (@Sendable () async -> String?)?
 
     /// - Parameters:
     ///   - retryTicks: Cadence at which queued failed actions are retried. Pass a stream to drive the
@@ -681,9 +683,18 @@ public final class HomeManager: HomeManagable {
         await deliveries.deliver(delivery)
     }
 
+    /// Lets the server say it is degraded for a reason that is not HomeKit: the reason shows in ``homeKitHealth()``, so `/health`
+    /// and the `HealthCheck` automation report it like a HomeKit outage. A degradation of HomeKit itself goes first.
+    public func setOtherDegradedReason(_ reason: @escaping @Sendable () async -> String?) {
+        otherDegradedReason = reason
+    }
+
     public func homeKitHealth() async -> HomeKitHealth {
         let isConnected = await getAdapter() != nil
-        return liveness.evaluate(isConnected: isConnected, at: Date())
+        let health = liveness.evaluate(isConnected: isConnected, at: Date())
+        if case .degraded = health { return health }
+        if let reason = await otherDegradedReason?() { return .degraded(reason: reason) }
+        return health
     }
 
     public func performStorageUpkeep(_ step: StorageUpkeepStep, now: Date) async throws {

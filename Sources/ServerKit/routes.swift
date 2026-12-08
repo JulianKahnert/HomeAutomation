@@ -24,11 +24,7 @@ func routes(_ app: Application) throws {
     registerAdapterWebSocket(on: authenticatedRoutes, system: app.starActorSystem)
 
     registerHealthRoute(on: authenticatedRoutes)
-
-    // The in-memory status of every scheduled job (last run, failures in a row, last error).
-    authenticatedRoutes.get("jobs", "status") { req async throws -> [JobStatus] in
-        await req.application.scheduler?.jobStatuses ?? []
-    }
+    registerStatusRoute(on: authenticatedRoutes)
 
     authenticatedRoutes.get("config") { req in
         try await req.application.configReader.load()
@@ -58,5 +54,3 @@ func routes(_ app: Application) throws {
     let handler = OpenAPIController()
     try handler.registerHandlers(on: transport, configuration: Configuration(dateTranscoder: FractionalDateTranscoder()), middlewares: [ErrorHandlingMiddleware()])
 }
-
-extension JobStatus: Content {}

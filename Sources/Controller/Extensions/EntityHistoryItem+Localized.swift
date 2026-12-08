@@ -113,8 +113,11 @@ extension EntityHistoryItem {
         if let waterPressureInBar {
             return "\(decimal(waterPressureInBar, fractionDigits: 2)) bar"
         }
-        if let gasMeterReadingInCubicMeters {
-            return "\(decimal(gasMeterReadingInCubicMeters, fractionDigits: 3)) m³"
+        // The meter readings are read through their unit, not through a typed accessor.
+        for type in [CharacteristicsType.gasMeterReading, .electricityImportReading, .electricityExportReading] {
+            if let measurement = measurement(of: type) {
+                return "\(decimal(measurement.value, fractionDigits: 3)) \(measurement.unit.symbol)"
+            }
         }
         if let heatingMode {
             return String(localized: "Mode \(heatingMode.localizedName)", bundle: .module)

@@ -48,18 +48,27 @@ final class AuthenticationIntegrationTests: XCTestCase {
         app = nil
     }
 
-    func testJobsStatusRequiresAuthentication() async throws {
-        try await app.test(.GET, "/jobs/status", afterResponse: { res async in
+    func testStatusRequiresAuthentication() async throws {
+        try await app.test(.GET, "/status", afterResponse: { res async in
             XCTAssertEqual(res.status, .unauthorized)
         })
     }
 
-    func testJobsStatusWithValidToken() async throws {
-        try await app.test(.GET, "/jobs/status", beforeRequest: { req in
+    func testStatusWithValidToken() async throws {
+        try await app.test(.GET, "/status", beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
-            XCTAssertEqual(res.body.string, "[]")
+            let answer = try? JSONDecoder().decode(ServerStatus.self, from: Data(res.body.readableBytesView))
+            XCTAssertEqual(answer, ServerStatus(adapter: .init(state: "connecting"), jobs: []))
+        })
+    }
+
+    func testTheOldJobsStatusRouteIsGone() async throws {
+        try await app.test(.GET, "/jobs/status", beforeRequest: { req in
+            req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
+        }, afterResponse: { res async in
+            XCTAssertEqual(res.status, .notFound)
         })
     }
 

@@ -164,6 +164,7 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
     // MARK: ScheduledJob
 
     let name = "OutdoorTemperatureJob"
+    let displayName = "Wetter"
     let cadence: Duration = .hours(1)
     let runsAtStart = true
 

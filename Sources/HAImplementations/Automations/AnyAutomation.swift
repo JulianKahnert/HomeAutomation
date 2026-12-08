@@ -10,7 +10,6 @@ import HAModels
 public enum AnyAutomation: Codable, Sendable {
     case createScene(CreateScene)
     case databaseCleanup(DatabaseCleanup)
-    case energyLowPrice(EnergyLowPrice)
     case fireplaceReminder(FireplaceReminder)
     case fireplaceTimeout(FireplaceTimeout)
     #if canImport(WeatherKit)
@@ -35,7 +34,6 @@ public enum AnyAutomation: Codable, Sendable {
         switch self {
         case .createScene(let createScene): return createScene
         case .databaseCleanup(let databaseCleanup): return databaseCleanup
-        case .energyLowPrice(let energyLowPrice): return energyLowPrice
         case .fireplaceReminder(let fireplaceReminder): return fireplaceReminder
         case .fireplaceTimeout(let fireplaceTimeout): return fireplaceTimeout
         case .motionAtNight(let motionAtNight): return motionAtNight
@@ -63,8 +61,6 @@ public enum AnyAutomation: Codable, Sendable {
             return .createScene(createScene)
         } else if let databaseCleanup = automation as? DatabaseCleanup {
             return .databaseCleanup(databaseCleanup)
-        } else if let energyLowPrice = automation as? EnergyLowPrice {
-            return .energyLowPrice(energyLowPrice)
         } else if let fireplaceReminder = automation as? FireplaceReminder {
             return .fireplaceReminder(fireplaceReminder)
         } else if let fireplaceTimeout = automation as? FireplaceTimeout {

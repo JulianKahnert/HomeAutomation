@@ -56,11 +56,11 @@ public struct HealthCheck: Automatable {
         try await Self.validate(url, resolver: resolver)
         let health = await homeManager.homeKitHealth()
         guard let request = Self.pingRequest(for: url, health: health) else {
-            log.info("Skipping healthcheck ping: \(health)")
+            log.info("Skipping healthcheck ping", metadata: ["health": "\(health)"])
             return
         }
         if case .degraded(let reason) = health {
-            log.warning("Reporting HomeKit as degraded to the healthcheck: \(reason)")
+            log.warning("Reporting the server as degraded to the healthcheck", metadata: ["reason": "\(reason)"])
         }
         // Redirects are not followed: a public host could otherwise bounce the request to an
         // internal address after the validation.
@@ -72,7 +72,7 @@ public struct HealthCheck: Automatable {
     }
 
     /// The healthchecks.io ping for `health`: the URL itself on success, `<url>/fail` with the
-    /// reason as body when degraded, none while the health is still unknown (server start,
+    /// reason as body when degraded (HomeKit, or a scheduled job that keeps failing), none while the health is still unknown (server start,
     /// adapter reconnect) so a short gap never raises an alert.
     static func pingRequest(for url: URL, health: HomeKitHealth) -> URLRequest? {
         var request: URLRequest

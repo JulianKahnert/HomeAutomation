@@ -15,6 +15,7 @@ struct LaneBacklogJob: ScheduledJob, Log {
     let automationService: AutomationService
     let gauge: EventLoopGauge
     var name: String { "laneBacklog" }
+    var displayName: String { "Warteschlange" }
     var cadence: Duration { .seconds(60) }
 
     func run(plannedAt: Date) async throws {

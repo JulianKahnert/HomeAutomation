@@ -34,6 +34,9 @@ struct ServerClientDependency: Sendable {
     /// How completely the server read its stored config; `nil` when unknown
     var configState: @Sendable () async throws -> ConfigState?
 
+    /// The adapter link and the status of every scheduled job (`GET /status`)
+    var getStatus: @Sendable () async throws -> ServerStatus
+
     /// Runs of one automation, newest first
     var getRuns: @Sendable (_ automation: String, _ startDate: Date?, _ endDate: Date?, _ limit: Int?) async throws -> [AutomationRun]
 
@@ -116,6 +119,7 @@ extension ServerClientDependency: TestDependencyKey {
         stop: { _ in },
         isHealthy: { true },
         configState: { .complete },
+        getStatus: { StatusPreviewData.status },
         getRuns: { name, _, _, _ in previewRuns.filter { $0.automationName == name } },
         getRecentRuns: { _, _ in previewRuns },
         getWindowContentState: {
@@ -267,6 +271,9 @@ extension ServerClientDependency: DependencyKey {
         },
         configState: {
             try await client.getConfigState()
+        },
+        getStatus: {
+            try await client.getStatus()
         },
         getRuns: { name, startDate, endDate, limit in
             try await client.getRuns(automation: name, startDate: startDate, endDate: endDate, limit: limit)

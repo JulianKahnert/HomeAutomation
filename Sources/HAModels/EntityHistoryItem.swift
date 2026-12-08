@@ -92,7 +92,13 @@ extension EntityHistoryItem {
     public var heatingSetPointInC: Double? { number(.heatingSetPoint) }
     public var hotWaterTemperatureInC: Double? { number(.hotWaterTemperature) }
     public var waterPressureInBar: Double? { number(.waterPressure) }
-    public var gasMeterReadingInCubicMeters: Double? { number(.gasMeterReading) }
+
+    /// The value as a measurement in the unit of its kind (m³ for a gas meter reading); `nil` when the item is not a
+    /// number of `type` or the kind has no unit.
+    public func measurement(of type: CharacteristicsType) -> Measurement<Dimension>? {
+        guard let unit = ValueDescriptor.descriptor(for: type).unit, let number = number(type) else { return nil }
+        return Measurement(value: number, unit: unit)
+    }
 
     /// The descriptor of the value kind; `nil` for a kind this build does not know.
     public var descriptor: ValueDescriptor? {

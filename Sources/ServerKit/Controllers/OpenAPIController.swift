@@ -232,6 +232,7 @@ struct OpenAPIController: APIProtocol {
         let item = change.item
         return .ok(.init(body: .json(.init(key: .init(key),
                                            valueKind: type.rawValue,
+                                           unit: ValueDescriptor.descriptor(for: type).unit?.symbol,
                                            value: .init(change.value),
                                            changed: change.changed,
                                            origin: item.origin.rawValue,

@@ -68,6 +68,10 @@ extension CharacteristicsType {
             return String(localized: "Water pressure", bundle: .module)
         case .gasMeterReading:
             return String(localized: "Gas meter reading", bundle: .module)
+        case .electricityImportReading:
+            return String(localized: "Electricity import reading", bundle: .module)
+        case .electricityExportReading:
+            return String(localized: "Electricity export reading", bundle: .module)
         }
     }
 

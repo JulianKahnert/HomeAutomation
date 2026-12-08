@@ -13,6 +13,8 @@ public struct KeyHistory: Sendable, Equatable {
     /// `ok`, `unknownKey`, `invalidKey` or `truncated`; another value from a newer server counts like `ok`.
     public let status: String
     public let valueKind: String?
+    /// The unit symbol of the numbers of the kind (`m³`); `nil` for a kind without a unit or from a server that sends none.
+    public let unit: String?
     public let lastReport: Date?
     /// The last state before the range; with the last page only.
     public let previous: EntityHistoryItem?
@@ -21,10 +23,11 @@ public struct KeyHistory: Sendable, Equatable {
     /// Continues with the older entries; `nil` when none follow.
     public let nextCursor: String?
 
-    public init(key: PropertyKey, status: String, valueKind: String? = nil, lastReport: Date? = nil, previous: EntityHistoryItem? = nil, entries: [EntityHistoryItem] = [], nextCursor: String? = nil) {
+    public init(key: PropertyKey, status: String, valueKind: String? = nil, unit: String? = nil, lastReport: Date? = nil, previous: EntityHistoryItem? = nil, entries: [EntityHistoryItem] = [], nextCursor: String? = nil) {
         self.key = key
         self.status = status
         self.valueKind = valueKind
+        self.unit = unit
         self.lastReport = lastReport
         self.previous = previous
         self.entries = entries
@@ -61,6 +64,7 @@ extension ServerClient {
                 KeyHistory(key: key,
                            status: result.status,
                            valueKind: result.valueKind,
+                           unit: result.unit,
                            lastReport: result.lastReport,
                            previous: result.previous.map { EntityHistoryItem($0, key: key) },
                            entries: result.entries.map { EntityHistoryItem($0, key: key) },

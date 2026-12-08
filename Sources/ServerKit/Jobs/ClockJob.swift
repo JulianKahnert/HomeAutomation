@@ -13,6 +13,7 @@ import Shared
 /// events come per home, from the location of that home.
 struct ClockJob: ScheduledJob, Log {
     let name = "ClockJob"
+    let displayName = "Uhrzeit-Takt"
     let cadence: Duration = .minutes(1)
     let location: any LocationProviding
     /// The homes of the directory; empty while it is not known yet (then there is no sun event).

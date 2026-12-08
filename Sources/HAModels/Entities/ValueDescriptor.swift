@@ -65,6 +65,9 @@ public struct ValueDescriptor: Sendable, Equatable {
     /// Whether the app may set a state of this kind through `PUT /entities/state` (the route still accepts only
     /// server-owned entities).
     public let isSettableFromApp: Bool
+    /// The physical unit a number of this kind is stored in; `nil` for a kind without one (a switch, a mode, an index,
+    /// a text). Fixed per kind: the stored number never carries its own unit.
+    public let unit: Dimension?
 
     /// Whether `value` fits the kind: the right shape and its constraint.
     public func accepts(_ value: Value) -> Bool {
@@ -138,11 +141,13 @@ public struct ValueDescriptor: Sendable, Equatable {
             shape: .bool,
             storage: .keepRaw,
             constraint: .none,
-            isSettableFromApp: isSettableFromApp
+            isSettableFromApp: isSettableFromApp,
+            unit: nil
         )
     }
 
     private static func number(
+        unit: Dimension? = nil,
         storage: StorageRule = .keepRaw,
         constraint: Constraint = .none,
         isSettableFromApp: Bool = false
@@ -151,7 +156,8 @@ public struct ValueDescriptor: Sendable, Equatable {
             shape: .number,
             storage: storage,
             constraint: constraint,
-            isSettableFromApp: isSettableFromApp
+            isSettableFromApp: isSettableFromApp,
+            unit: unit
         )
     }
 
@@ -160,7 +166,8 @@ public struct ValueDescriptor: Sendable, Equatable {
             shape: shape,
             storage: .keepRaw,
             constraint: constraint,
-            isSettableFromApp: false
+            isSettableFromApp: false,
+            unit: nil
         )
     }
 
@@ -179,37 +186,41 @@ public struct ValueDescriptor: Sendable, Equatable {
         case .heating:
             return bool()
         case .lightSensor:
-            return number(storage: lightStorage)
+            return number(unit: UnitIlluminance.lux, storage: lightStorage)
         case .carbonDioxideSensorId:
-            return number(storage: carbonDioxideStorage, constraint: .wholeNumber)
+            return number(unit: UnitDispersion.partsPerMillion, storage: carbonDioxideStorage, constraint: .wholeNumber)
         case .temperatureSensor:
-            return number()
+            return number(unit: UnitTemperature.celsius)
         case .relativeHumiditySensor:
-            return number()
+            return number(unit: UnitPercentage.percent)
         case .pmDensitySensor:
-            return number()
+            return number(unit: UnitAirParticleDensity.microgramsPerCubicMeter)
         case .batterySensor:
-            return number(storage: batteryStorage, constraint: .wholeNumber)
+            return number(unit: UnitPercentage.percent, storage: batteryStorage, constraint: .wholeNumber)
         case .brightness:
-            return number(constraint: .wholeNumber)
+            return number(unit: UnitPercentage.percent, constraint: .wholeNumber)
         case .colorTemperature:
             return number()
         case .airQualitySensor:
             return number(constraint: .wholeNumber)
         case .targetTemperature:
-            return number(isSettableFromApp: true)
+            return number(unit: UnitTemperature.celsius, isSettableFromApp: true)
         case .heatingMode:
             return number(constraint: .heatingMode, isSettableFromApp: true)
         case .valvePosition:
-            return number(constraint: .wholeNumber)
+            return number(unit: UnitPercentage.percent, constraint: .wholeNumber)
         case .temperatureCalibration:
-            return number()
+            return number(unit: UnitTemperature.celsius)
         case .energyPrice:
-            return number()
-        case .heatingSetPoint, .hotWaterTemperature, .waterPressure:
-            return number()
+            return number(unit: UnitEnergyPrice.eurosPerKilowattHour)
+        case .heatingSetPoint, .hotWaterTemperature:
+            return number(unit: UnitTemperature.celsius)
+        case .waterPressure:
+            return number(unit: UnitPressure.bars)
         case .gasMeterReading:
-            return number(storage: meterReadingStorage)
+            return number(unit: UnitVolume.cubicMeters, storage: meterReadingStorage)
+        case .electricityImportReading, .electricityExportReading:
+            return number(unit: UnitEnergy.kilowattHours, storage: meterReadingStorage)
         case .deadline, .fireplaceQuestion:
             return structured(shape: .textWithNumber, constraint: .deadlineText)
         case .fireplaceState:

@@ -14,8 +14,6 @@ import StarActorSystem
 import Vapor
 import VaporAPNS
 
-#warning("TODO: remove TibberSwift from HomeAutomationKit or also use NotificationSender there")
-
 // configures your application
 public func configure(_ app: Application, plugins: [any ServerPlugin] = []) async throws {
 
@@ -348,19 +346,12 @@ public func configure(_ app: Application, plugins: [any ServerPlugin] = []) asyn
                                                                    outdoorKey: { await homeManager.outdoorTemperatureKey(of: $0) },
                                                                    report: report),
                                              LaneBacklogJob(automationService: automationService, gauge: gauge)]
-    if let tibber = TibberService.shared {
-        scheduledJobs.append(EnergyPriceJob(currentPrice: { date in
-            try await tibber.getPricesToday().first { $0.time.contains(date) }?.price
-        }, homes: homes,
-            priceKey: { await homeManager.electricityPriceKey(of: $0) },
-            report: report))
-    }
-    let pluginContext = ServerPluginContext(homeManager: homeManager, logger: app.logger)
+    let pluginContext = ServerPluginContext(homeManager: homeManager, logger: app.logger, eventLoopGroup: app.eventLoopGroup)
     scheduledJobs += await ServerPluginContext.scheduledJobs(of: plugins, context: pluginContext)
-    let scheduler = Scheduler(jobs: scheduledJobs, notify: { [homeManager] title, message, id in
-        await homeManager.deliver(.push(title: title, message: message, id: id))
-    })
+    let scheduler = Scheduler(jobs: scheduledJobs)
     app.scheduler = scheduler
+    // A degraded job degrades the server: `/health` and the `HealthCheck` automation report it (`homeKitHealth()`).
+    await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
     // Both end with the application: a command that ends right after `configure` (`migrate`) shuts the application
     // down, and a task still reading `app.db` then runs into the cleared storage ("Core not configured").
     let schedulerTask = Task.detached {

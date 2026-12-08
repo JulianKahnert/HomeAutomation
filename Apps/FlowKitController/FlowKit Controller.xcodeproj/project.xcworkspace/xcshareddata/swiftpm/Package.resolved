@@ -497,15 +497,6 @@
       }
     },
     {
-      "identity" : "tibberswift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/juliankahnert/TibberSwift.git",
-      "state" : {
-        "branch" : "fix/linux-foundation-networking",
-        "revision" : "eaa419ade64d0c3a6503496803a9eaca9f072040"
-      }
-    },
-    {
       "identity" : "vapor",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/vapor.git",

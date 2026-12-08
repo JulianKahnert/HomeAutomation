@@ -165,7 +165,7 @@ AUTH_TOKEN=your-secure-token-here
 - `HAHomeKitModels` — HomeKit vocabulary shared by adapter and server: the raw messages (`RawReport`, `RawWrite`, `HomeKitInventory`) and the generated table of HomeKit type names; only the server's AdapterBridge interprets them
 - `HAModels` — Shared domain models (entities, automations, storage items)
 - `HAApplicationLayer` — HomeManager, AutomationService
-- `HAImplementations` — Concrete automations (14 types), Tibber integration
+- `HAImplementations` — Concrete automations
 - `Shared` — Logging, distributed actor system, utilities
 
 ### Apps (`Apps/`)
@@ -293,12 +293,6 @@ Additional workflow: `renovate-package-resolved.yaml` (dependency updates). No D
 - `docs/setup-server.md` — Server Docker setup, log levels, migration
 - `docs/database-schema.md` — the database schema and how data of the old schema moves over
 - More on how the features work: the project's folder in the knowledge base (the Obsidian vault), under `wissen/` (index: `readme.md`). Without the vault (a cloud session, CI), go on without it.
-
-## Agent skills
-
-### Issue tracker
-
-Specs are GitHub issues; their tickets live in a `## Tickets` section of the spec issue, never as issues of their own. See `docs/agents/issue-tracker.md`.
 
 ## Common Issues
 

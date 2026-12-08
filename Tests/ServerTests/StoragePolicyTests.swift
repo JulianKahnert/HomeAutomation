@@ -88,7 +88,7 @@ struct StoragePolicyTests {
 
     @Test func rollupSelectsLuxAndCO2WithAnHourAlignedCutoff90DaysBack() throws {
         let targets = StoragePolicy.rollupCutoffs(now: now)
-        #expect(Set(targets.map(\.type)) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading])
+        #expect(Set(targets.map(\.type)) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading, .electricityImportReading, .electricityExportReading])
         let co2 = try #require(targets.first { $0.type == .carbonDioxideSensorId })
         #expect(co2.before.timeIntervalSince1970.truncatingRemainder(dividingBy: 3600) == 0)
         let exact = now.addingTimeInterval(-90 * 86_400)
@@ -108,7 +108,7 @@ struct StoragePolicyTests {
         try await upkeep.perform(.journal, now: now)
 
         #expect(await store.deletedTypes.isEmpty)
-        #expect(Set(await store.rolledUpTypes) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading])
+        #expect(Set(await store.rolledUpTypes) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading, .electricityImportReading, .electricityExportReading])
         #expect(await runs.deletedBefore == [now.addingTimeInterval(-30 * 86_400)])
     }
 

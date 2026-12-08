@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import HAApplicationLayer
 import HAModels
 import Testing
 
@@ -150,6 +151,57 @@ struct HeatingEventsTests {
     func writesWithoutContacts() async throws {
         let found = try await events(writes: [write(.window, 50, active: false), write(.fireplace, 20, active: false)])
         #expect(found.map(\.source) == [.window, .fireplace])
+    }
+
+    @Test("without a contact the fireplace writes of the real Kueche evening become one interval, the on write has no area of its own")
+    func fireplaceWritesInterval() async throws {
+        let writes = [write(.fireplace, 270, active: false), write(.fireplace, 248, active: false),
+                      write(.fireplace, 186, active: false), write(.fireplace, 180, active: false), write(.fireplace, 179, active: false),
+                      write(.fireplace, 177, active: true), write(.fireplace, 177, target: 20, plan: 20)]
+        let found = try await events(writes: writes, range: .week)
+        let areas = found.filter(\.hasDuration)
+        #expect(areas.count == 1)
+        #expect(areas[0].source == .fireplace)
+        #expect(areas[0].title == "Kamin an")
+        #expect(areas[0].start == ago(270))
+        #expect(areas[0].end == ago(177))
+    }
+
+    @Test("without a contact a window off write without a following on stays open")
+    func windowWritesOpen() async throws {
+        let found = try await events(writes: [write(.window, 30, active: false)])
+        #expect(found.count == 1)
+        #expect(found[0].source == .window)
+        #expect(found[0].start == ago(30))
+        #expect(found[0].end == nil)
+    }
+
+    @Test("a failed on write does not close the interval, a failed off write does not open one")
+    func failedWritesIgnored() async throws {
+        var failedOn = write(.fireplace, 20, active: true).command
+        failedOn.status = .failed
+        var failedOff = write(.fireplace, 90, active: false).command
+        failedOff.status = .failed
+        let journal = InMemoryJournalStore(commands: [failedOff, write(.fireplace, 60, active: false).command, failedOn])
+        let builder = HeatingRoomDetailBuilder(storage: MockStorageRepository(items: []), journal: journal, now: { now })
+        let found = try await builder.detail(for: sources(), range: .day).events
+        #expect(found.count == 1)
+        #expect(found[0].start == ago(60))
+        #expect(found[0].end == nil)
+    }
+
+    @Test("a system on write after a fireplace off write closes the interval")
+    func systemWriteCloses() async throws {
+        let found = try await events(writes: [write(.fireplace, 60, active: false), write(.system, 20, active: true)])
+        let areas = found.filter(\.hasDuration)
+        #expect(areas.count == 1)
+        #expect(areas[0].start == ago(60))
+        #expect(areas[0].end == ago(20))
+    }
+
+    @Test("a target write alone after the fireplace is on again makes no event")
+    func onWithoutOff() async throws {
+        #expect(try await events(writes: [write(.fireplace, 30, active: true), write(.fireplace, 30, target: 20, plan: 20)]).isEmpty)
     }
 
     @Test("a target that differs from the value the server wrote last is an observed event")

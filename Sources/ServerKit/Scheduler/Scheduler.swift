@@ -88,6 +88,8 @@ actor Scheduler: Log {
         return reasons.isEmpty ? nil : reasons.joined(separator: "; ")
     }
 
+    func isRunning(_ name: String) -> Bool { running.contains(name) }
+
     /// The time of the last successful run per job name; a job that never succeeded is absent.
     var lastSuccesses: [String: Date] { successes }
 

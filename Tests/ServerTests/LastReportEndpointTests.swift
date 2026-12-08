@@ -166,6 +166,33 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertTrue(answer.reason.contains("meter offline"), answer.reason)
     }
 
+    func testASuccessAfterTheThresholdTurnsHealthBackTo200() async throws {
+        try await adapterIsUp()
+        let switchable = SwitchableJob()
+        let scheduler = Scheduler(jobs: [switchable])
+        app.scheduler = scheduler
+
+        func runOnce(_ minute: Int, expectingRuns count: Int) async {
+            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 600))
+            for _ in 0..<500 {
+                if await switchable.runs == count, await scheduler.jobStatuses[0].lastRunAt != nil,
+                   await !scheduler.isRunning("gas") { break }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        await runOnce(0, expectingRuns: 1)
+        await runOnce(1, expectingRuns: 2)
+        let (down, body) = try await get("/health")
+        XCTAssertEqual(down, .serviceUnavailable, utf8Text(body))
+        XCTAssertTrue(try JSONDecoder().decode(UnhealthyAnswer.self, from: body).reason.hasPrefix("Gaszähler: "))
+
+        await switchable.setFails(false)
+        await runOnce(2, expectingRuns: 3)
+
+        let (up, upBody) = try await get("/health")
+        XCTAssertEqual(up, .ok, utf8Text(upBody))
+    }
+
     func testTheHomeManagerReportsTheDegradedJobToTheHealthCheckAutomation() async throws {
         let scheduler = await schedulerWithFailingJob(failures: 2)
         await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
@@ -304,4 +331,18 @@ private struct FailingJob: ScheduledJob {
     let cadence: Duration = .minutes(10)
     let degradedAfterFailures: Int? = 2
     func run(plannedAt: Date) async throws { throw Failure() }
+}
+
+private actor SwitchableJob: ScheduledJob {
+    nonisolated let name = "gas"
+    nonisolated let displayName = "Gaszähler"
+    nonisolated let cadence: Duration = .minutes(10)
+    nonisolated let degradedAfterFailures: Int? = 2
+    private(set) var runs = 0
+    private var fails = true
+    func setFails(_ value: Bool) { fails = value }
+    func run(plannedAt: Date) async throws {
+        runs += 1
+        if fails { throw FailingJob.Failure() }
+    }
 }

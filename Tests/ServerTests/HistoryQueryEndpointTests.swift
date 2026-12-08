@@ -121,6 +121,16 @@ final class HistoryQueryEndpointTests: XCTestCase {
         XCTAssertEqual((found[1]["entries"] as? [Any])?.count, 0)
     }
 
+    func testEnergyPriceCarriesItsUnitSymbolAndAKindWithoutUnitCarriesNone() async throws {
+        var store = app.historyStore as? MemoryHistoryStore ?? MemoryHistoryStore()
+        store.changes[testElectricityPriceKey] = [change(10, 10, 0.31)]
+        app.historyStore = store
+        let (_, json) = try await query(["keys": [ref(testElectricityPriceKey), ref(battery)], "start": date(0)])
+        let found = try results(json)
+        XCTAssertEqual(found[0]["unit"] as? String, "€/kWh")
+        XCTAssertEqual(found[1]["unit"] as? String, "%")
+    }
+
     func testEntriesAreNewestFirstAndThePreviousStateComesWithIt() async throws {
         let (_, json) = try await query(["keys": [ref(battery)], "start": date(0), "end": date(25)])
         let result = try XCTUnwrap(results(json).first)

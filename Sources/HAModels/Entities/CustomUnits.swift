@@ -7,7 +7,7 @@ import Foundation
 
 /// An electricity price in EUR per kWh. Foundation has no unit for it; the base unit is EUR/kWh.
 public final class UnitEnergyPrice: Dimension, @unchecked Sendable {
-    public static let eurosPerKilowattHour = UnitEnergyPrice(symbol: "EUR/kWh", converter: UnitConverterLinear(coefficient: 1))
+    public static let eurosPerKilowattHour = UnitEnergyPrice(symbol: "€/kWh", converter: UnitConverterLinear(coefficient: 1))
     public static let centsPerKilowattHour = UnitEnergyPrice(symbol: "ct/kWh", converter: UnitConverterLinear(coefficient: 0.01))
 
     public override class func baseUnit() -> Self {

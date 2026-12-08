@@ -29,6 +29,12 @@ struct StoragePolicyTests {
         #expect(rule(type).deadBand == nil)
     }
 
+    @Test func meterReadingsAndThePriceKeepTheirUnitNextToTheirStorageRule() {
+        #expect(ValueDescriptor.descriptor(for: .gasMeterReading).unit == UnitVolume.cubicMeters)
+        #expect(ValueDescriptor.descriptor(for: .electricityImportReading).unit == UnitEnergy.kilowattHours)
+        #expect(ValueDescriptor.descriptor(for: .energyPrice).unit == UnitEnergyPrice.eurosPerKilowattHour)
+    }
+
     @Test(arguments: [CharacteristicsType.lightSensor, .carbonDioxideSensorId])
     func rollsUpLuxAndCO2HourlyAfter90Days(_ type: CharacteristicsType) {
         #expect(rule(type).rawRetentionDays == 90)

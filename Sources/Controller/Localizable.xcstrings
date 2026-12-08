@@ -3001,9 +3001,26 @@
         }
       }
     },
+    "1 failure in a row": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 Fehler in Folge"
+          }
+        }
+      }
+    },
     "status.cadence.minute": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "every minute"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",
@@ -3015,6 +3032,12 @@
     "status.cadence.hour": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hourly"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",
@@ -3026,6 +3049,12 @@
     "status.lastSuccess.format": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "last success %@"
+          }
+        },
         "de": {
           "stringUnit": {
             "state": "translated",

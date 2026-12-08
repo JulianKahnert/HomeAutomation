@@ -89,6 +89,14 @@ struct MeterReadingJobTests {
         #expect(throws: AIOnTheEdgeSource.ParseError.self) { try AIOnTheEdgeSource.parse(json: Data("nope".utf8)) }
     }
 
+    @Test func jsonWithUnreadDigitsKeepsTheRawDigitsAsValue() throws {
+        let body = Data(#"{"main":{"value":"","raw":"N44433NN","pre":"44313.321","error":"Rate too high - Read: 4443313 - Pre: 44313 - Rate: 4399000","rate":"","timestamp":"1970-01-01T01:00:34+0100"}}"#.utf8)
+        let sample = try AIOnTheEdgeSource.parse(json: body)
+        #expect(sample.value == "N44433NN")
+        #expect(sample.errorText?.hasPrefix("Rate too high") == true)
+        #expect(throws: AIOnTheEdgeSource.ParseError.self) { try AIOnTheEdgeSource.parse(json: body, numberName: "other") }
+    }
+
     // MARK: reading
 
     @Test func reportsAReadingTheDeviceAcceptsWithTheJobOrigin() async throws {

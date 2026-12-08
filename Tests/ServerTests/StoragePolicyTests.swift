@@ -35,6 +35,16 @@ struct StoragePolicyTests {
         #expect(ValueDescriptor.descriptor(for: .energyPrice).unit == UnitEnergyPrice.eurosPerKilowattHour)
     }
 
+    @Test func gasMeterReadingKeepsRaw90DaysRollsUpHourlyWithoutDeadBandAndRejectsNegatives() {
+        let gas = rule(.gasMeterReading)
+        #expect(gas.rawRetentionDays == 90)
+        #expect(gas.hourlyRollup)
+        #expect(gas.deadBand == nil)
+        #expect(gas.validRange?.contains(0) == true)
+        #expect(gas.validRange?.contains(44313.321) == true)
+        #expect(gas.validRange?.contains(-0.001) == false)
+    }
+
     @Test(arguments: [CharacteristicsType.lightSensor, .carbonDioxideSensorId])
     func rollsUpLuxAndCO2HourlyAfter90Days(_ type: CharacteristicsType) {
         #expect(rule(type).rawRetentionDays == 90)

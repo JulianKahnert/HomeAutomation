@@ -1106,6 +1106,34 @@ struct HomeManagerTests {
 
         #expect(await homeManager.homeKitHealth() == .healthy)
     }
+
+    @Test("A degraded job makes the server degraded, with the reason it gives; no reason leaves it healthy")
+    func otherDegradedReasonShowsInTheHealth() async {
+        let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .unreachable))
+        let reason = ReasonBox()
+        await homeManager.setOtherDegradedReason { await reason.value }
+        #expect(await homeManager.homeKitHealth() == .healthy)
+
+        await reason.set("Gaszähler: no reading")
+        #expect(await homeManager.homeKitHealth() == .degraded(reason: "Gaszähler: no reading"))
+
+        await reason.set(nil)
+        #expect(await homeManager.homeKitHealth() == .healthy)
+    }
+
+    @Test("A degradation of HomeKit itself goes before the reason of a job")
+    func homeKitDegradationGoesFirst() async {
+        let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .accessDenied()))
+        await homeManager.setOtherDegradedReason { "Gaszähler: no reading" }
+        await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
+        await homeManager.perform(.turnOff(switchId))
+        #expect(await homeManager.homeKitHealth() == .degraded(reason: "HomeKit refuses access (HMErrorDomain Code=80)"))
+    }
+}
+
+private actor ReasonBox {
+    private(set) var value: String?
+    func set(_ value: String?) { self.value = value }
 }
 
 /// Records what reaches the database and how many calls overlap.

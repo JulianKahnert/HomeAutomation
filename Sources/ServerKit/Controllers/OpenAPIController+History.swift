@@ -102,6 +102,7 @@ extension OpenAPIController {
         .init(key: keyRef,
               status: "truncated",
               valueKind: pending.key.type.rawValue,
+              unit: ValueDescriptor.descriptor(for: pending.key.type).unit?.symbol,
               entries: [],
               nextCursor: pending.cursor?.text ?? HistoryCursor.notStartedText)
     }
@@ -120,6 +121,7 @@ extension OpenAPIController {
         return .init(key: keyRef,
                      status: page.hasMore ? "truncated" : "ok",
                      valueKind: type.rawValue,
+                     unit: ValueDescriptor.descriptor(for: type).unit?.symbol,
                      lastReport: page.lastReport,
                      previous: page.previous.map(entry),
                      entries: page.changes.map(entry),
@@ -187,6 +189,7 @@ extension OpenAPIController {
                 return .init(key: .init(candidate.key),
                              place: candidate.place,
                              valueKind: candidate.key.type.rawValue,
+                             unit: ValueDescriptor.descriptor(for: candidate.key.type).unit?.symbol,
                              current: current.map { .init($0) },
                              lastReport: current?.lastReport)
             }

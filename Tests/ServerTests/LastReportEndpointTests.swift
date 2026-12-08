@@ -132,6 +132,79 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertTrue(health.reason.contains("Adapter connection status"))
     }
 
+    /// A scheduler with one job that has failed `failures` times in a row and degrades after two.
+    private func schedulerWithFailingJob(failures: Int) async -> Scheduler {
+        let scheduler = Scheduler(jobs: [FailingJob()])
+        for minute in 0..<failures {
+            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 600))
+            for _ in 0..<500 {
+                if await scheduler.jobStatuses[0].consecutiveFailures == minute + 1 { break }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        return scheduler
+    }
+
+    func testAFailingJobBelowItsThresholdLeavesTheServerHealthy() async throws {
+        try await adapterIsUp()
+        app.scheduler = await schedulerWithFailingJob(failures: 1)
+
+        let (status, body) = try await get("/health")
+
+        XCTAssertEqual(status, .ok, utf8Text(body))
+    }
+
+    func testADegradedJobAnswers503WithItsNameAndLastError() async throws {
+        try await adapterIsUp()
+        app.scheduler = await schedulerWithFailingJob(failures: 2)
+
+        let (status, body) = try await get("/health")
+
+        XCTAssertEqual(status, .serviceUnavailable, utf8Text(body))
+        let answer = try JSONDecoder().decode(UnhealthyAnswer.self, from: body)
+        XCTAssertTrue(answer.reason.hasPrefix("Gaszähler: "), answer.reason)
+        XCTAssertTrue(answer.reason.contains("meter offline"), answer.reason)
+    }
+
+    func testTheHomeManagerReportsTheDegradedJobToTheHealthCheckAutomation() async throws {
+        let scheduler = await schedulerWithFailingJob(failures: 2)
+        await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
+
+        let health = await homeManager.homeKitHealth()
+
+        guard case .degraded(let reason) = health else { return XCTFail("\(health)") }
+        XCTAssertTrue(reason.hasPrefix("Gaszähler: "), reason)
+    }
+
+    func testStatusAnswersTheAdapterStateAndEveryJob() async throws {
+        try await adapterIsUp()
+        app.scheduler = await schedulerWithFailingJob(failures: 2)
+
+        let (status, body) = try await get("/status")
+
+        XCTAssertEqual(status, .ok, utf8Text(body))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let answer = try decoder.decode(ServerStatus.self, from: body)
+        XCTAssertEqual(answer.adapter.state, "connected")
+        XCTAssertEqual(answer.jobs.count, 1)
+        XCTAssertEqual(answer.jobs[0].displayName, "Gaszähler")
+        XCTAssertEqual(answer.jobs[0].state, .degraded)
+        XCTAssertEqual(answer.jobs[0].degradedAfterFailures, 2)
+        XCTAssertEqual(answer.jobs[0].consecutiveFailures, 2)
+        XCTAssertEqual(answer.jobs[0].cadenceMinutes, 10)
+        XCTAssertEqual(answer.jobs[0].lastError?.contains("meter offline"), true)
+    }
+
+    func testStatusNamesAnAdapterThatIsNotConnected() async throws {
+        let (status, body) = try await get("/status")
+
+        XCTAssertEqual(status, .ok, utf8Text(body))
+        let answer = try JSONDecoder().decode(ServerStatus.self, from: body)
+        XCTAssertEqual(answer.adapter.state, "connecting")
+        XCTAssertEqual(answer.jobs, [])
+    }
+
     private func queryHistory(of key: PropertyKey) async throws -> (HTTPStatus, Data) {
         var status: HTTPStatus = .internalServerError
         var body = Data()
@@ -222,4 +295,13 @@ final class LastReportEndpointTests: XCTestCase {
 private final class SilentConnection: WireConnection, @unchecked Sendable {
     func send(_ data: Data) async throws {}
     func close() async {}
+}
+
+private struct FailingJob: ScheduledJob {
+    struct Failure: Error, CustomStringConvertible { var description: String { "meter offline" } }
+    let name = "gas"
+    let displayName = "Gaszähler"
+    let cadence: Duration = .minutes(10)
+    let degradedAfterFailures: Int? = 2
+    func run(plannedAt: Date) async throws { throw Failure() }
 }

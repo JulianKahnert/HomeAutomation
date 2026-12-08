@@ -10,10 +10,24 @@ import Logging
 import Testing
 
 private actor Store {
-    var last: MeterReadingJob.LastReading?
     var reports: [(PropertyKey, Value, Origin)] = []
-    func set(_ last: MeterReadingJob.LastReading?) { self.last = last }
     func add(_ key: PropertyKey, _ value: Value, _ origin: Origin) { reports.append((key, value, origin)) }
+}
+
+private final class LogCollector: LogHandler, @unchecked Sendable {
+    struct Entry { let level: Logger.Level; let message: String; let metadata: Logger.Metadata }
+    private let lock = NSLock()
+    private var stored: [Entry] = []
+    var entries: [Entry] { lock.withLock { stored } }
+    var metadata: Logger.Metadata = [:]
+    var logLevel: Logger.Level = .trace
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { metadata[key] }
+        set { metadata[key] = newValue }
+    }
+    func log(event: LogEvent) {
+        lock.withLock { stored.append(Entry(level: event.level, message: "\(event.message)", metadata: event.metadata ?? [:])) }
+    }
 }
 
 private struct FixedSource: MeterSource {
@@ -25,13 +39,11 @@ struct MeterReadingJobTests {
     private static let key = PropertyKey(home: HomeID(UUID()), type: .gasMeterReading)
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private static func job(_ sample: MeterSample, store: Store, maxRate: Double = 5) -> MeterReadingJob {
-        MeterReadingJob(name: "gas", key: { key }, source: FixedSource(sample: sample), maxRatePerHour: maxRate,
-                        cadence: .minutes(10), failureAlertThreshold: 3,
-                        lastReading: { _ in await store.last },
+    private static func job(_ sample: MeterSample, store: Store, logger: Logger = Logger(label: "test")) -> MeterReadingJob {
+        MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { key }, source: FixedSource(sample: sample),
+                        cadence: .minutes(10), degradedAfterFailures: 3,
                         report: { await store.add($0, $1, $2); return true },
-                        now: { now },
-                        logger: Logger(label: "test"))
+                        logger: logger)
     }
 
     // MARK: parsing
@@ -77,11 +89,10 @@ struct MeterReadingJobTests {
         #expect(throws: AIOnTheEdgeSource.ParseError.self) { try AIOnTheEdgeSource.parse(json: Data("nope".utf8)) }
     }
 
-    // MARK: plausibility
+    // MARK: reading
 
-    @Test func reportsAPlausibleReadingWithTheJobOrigin() async throws {
+    @Test func reportsAReadingTheDeviceAcceptsWithTheJobOrigin() async throws {
         let store = Store()
-        await store.set((44313.0, Self.now.addingTimeInterval(-600)))
         try await Self.job(MeterSample(value: "44313.321", errorText: "no error"), store: store).run(plannedAt: Self.now)
         let reports = await store.reports
         #expect(reports.count == 1)
@@ -90,35 +101,18 @@ struct MeterReadingJobTests {
         #expect(reports[0].2 == .job("gas"))
     }
 
-    @Test func theFirstReadingNeedsNoPredecessor() async throws {
+    @Test func theServerDoesNotJudgeThePlausibilityItself() async throws {
+        // Neither a drop (a replaced meter starts low again) nor a huge jump is the server's business.
         let store = Store()
-        try await Self.job(MeterSample(value: "44313.321", errorText: "no error"), store: store).run(plannedAt: Self.now)
-        #expect(await store.reports.count == 1)
+        let job = Self.job(MeterSample(value: "12.0", errorText: "no error"), store: store)
+        try await job.run(plannedAt: Self.now)
+        try await Self.job(MeterSample(value: "99999.9", errorText: "no error"), store: store).run(plannedAt: Self.now)
+        #expect(await store.reports.map(\.1) == [.number(12.0), .number(99999.9)])
     }
 
-    @Test func aDecreasingValueFails() async {
+    @Test func aMissingErrorTextCountsAsNoError() async throws {
         let store = Store()
-        await store.set((44313.321, Self.now.addingTimeInterval(-600)))
-        await #expect(throws: MeterReadingJob.Failure.decreased(value: 44313.0, last: 44313.321)) {
-            try await Self.job(MeterSample(value: "44313.0", errorText: "no error"), store: store).run(plannedAt: Self.now)
-        }
-        #expect(await store.reports.isEmpty)
-    }
-
-    @Test func aTooHighRateFails() async {
-        let store = Store()
-        await store.set((44313.0, Self.now.addingTimeInterval(-600))) // 10 minutes
-        // 1 m³ in 10 minutes = 6 m³/h > 5
-        await #expect(throws: MeterReadingJob.Failure.rateTooHigh(ratePerHour: 6, maxRatePerHour: 5)) {
-            try await Self.job(MeterSample(value: "44314.0", errorText: "no error"), store: store).run(plannedAt: Self.now)
-        }
-        #expect(await store.reports.isEmpty)
-    }
-
-    @Test func aRateAtTheLimitPasses() async throws {
-        let store = Store()
-        await store.set((44313.0, Self.now.addingTimeInterval(-3600)))
-        try await Self.job(MeterSample(value: "44318.0", errorText: "no error"), store: store).run(plannedAt: Self.now)
+        try await Self.job(MeterSample(value: "1.5"), store: store).run(plannedAt: Self.now)
         #expect(await store.reports.count == 1)
     }
 
@@ -131,12 +125,17 @@ struct MeterReadingJobTests {
         #expect(await store.reports.isEmpty)
     }
 
-    @Test func aDeviceErrorFailsEvenWithANumericRawValue() async {
+    @Test func aDeviceErrorFailsEvenWithANumericRawValueAndIsLoggedWithTextAndRawValue() async {
         let store = Store()
+        let collector = LogCollector()
+        let logger = Logger(label: "test") { _ in collector }
         let text = "Rate too high - Read: 44313.519 - Pre: 44313.321 - Rate: 0.198"
         await #expect(throws: MeterReadingJob.Failure.deviceError(text)) {
-            try await Self.job(MeterSample(value: "44313.519", errorText: text), store: store).run(plannedAt: Self.now)
+            try await Self.job(MeterSample(value: "44313.519", errorText: text), store: store, logger: logger).run(plannedAt: Self.now)
         }
         #expect(await store.reports.isEmpty)
+        let warning = collector.entries.first { $0.level == .warning }
+        #expect(warning?.metadata["error"] == "\(text)")
+        #expect(warning?.metadata["raw"] == "44313.519")
     }
 }

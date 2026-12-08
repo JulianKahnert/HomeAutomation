@@ -26,7 +26,6 @@ docker-compose down
 | `DATABASE_PASSWORD` | yes (release) | Release builds refuse to start without it; DEBUG builds fall back to the docker-compose default. |
 | `DATABASE_TLS_VERIFY` | no | `true` enables full TLS certificate verification for the MySQL connection. Off by default because the stock MySQL image uses a self-signed certificate; turn it on whenever the database is not on a private container network. A warning is logged while it is off. |
 | `PUSH_NOTIFICATION_*` | yes (release) | APNS key material, see `docker-compose.yml` in the config repository. |
-| `TIBBER_API_KEY` | no | Tibber API key (personal access token) for the "EnergyLowPrice" automation. Without it the Tibber service is not created and an `info` line is logged. |
 | `TZ` | no | Time zone used for time-based automations. |
 | `LOG_LEVEL` | no | `trace` … `critical`. Defaults to `notice` with `--env production` (the Docker image), else `info`. |
 | `HA_DEBUG_LOGGING` | no | `1`/`true` lowers the log level to `debug` (a `trace` level stays), e.g. to see each stored thermostat value (`Stored heating entity item`). Off by default. |

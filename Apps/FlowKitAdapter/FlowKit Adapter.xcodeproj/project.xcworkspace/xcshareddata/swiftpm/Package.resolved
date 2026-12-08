@@ -218,15 +218,6 @@
       }
     },
     {
-      "identity" : "tibberswift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/juliankahnert/TibberSwift.git",
-      "state" : {
-        "branch" : "fix/linux-foundation-networking",
-        "revision" : "eaa419ade64d0c3a6503496803a9eaca9f072040"
-      }
-    },
-    {
       "identity" : "xctest-dynamic-overlay",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/xctest-dynamic-overlay",

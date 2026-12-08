@@ -17,6 +17,7 @@ enum SettingsPath {
     case batteries(BatteryListFeature)
     case device(DeviceDetailFeature)
     case logs(LogViewerFeature)
+    case status(StatusFeature)
 }
 
 extension SettingsPath.State: Equatable, Sendable {}
@@ -246,6 +247,9 @@ struct SettingsView: View {
                             Label(String(localized: "Batteries", bundle: .module), systemImage: "battery.50")
                         }
                     }
+                    NavigationLink(state: SettingsPath.State.status(StatusFeature.State())) {
+                        Label(String(localized: "Status", bundle: .module), systemImage: "waveform.path.ecg")
+                    }
                     NavigationLink(state: SettingsPath.State.logs(LogViewerFeature.State())) {
                         Label(String(localized: "App Logs", bundle: .module), systemImage: "doc.text.magnifyingglass")
                     }
@@ -266,6 +270,8 @@ struct SettingsView: View {
                 DeviceDetailView(store: deviceStore)
             case let .logs(logStore):
                 LogViewerFeatureView(store: logStore)
+            case let .status(statusStore):
+                StatusView(store: statusStore)
             }
         }
     }

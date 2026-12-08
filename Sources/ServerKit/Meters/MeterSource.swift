@@ -8,7 +8,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// One reading of a meter as the device reports it, before the server judges it.
+/// One reading of a meter as the device reports it.
 public struct MeterSample: Sendable, Equatable {
     /// The reading as text, as the device read it from the dials (`44313.321`); the digits it could not read are `N`.
     public let value: String
@@ -31,7 +31,7 @@ public protocol MeterSource: Sendable {
 ///
 /// Without a plausible reading the device leaves `value` empty and says why in `error`; then the raw digits are the sample's
 /// value, so the job can log what the device saw. The device's own timestamp and `pre` are ignored: after a reboot it sends
-/// 1970 dates, and what counts as plausible is decided against the server's last stored value.
+/// 1970 dates, and the reading carries the server's time.
 public struct AIOnTheEdgeSource: MeterSource {
     public struct ParseError: Error, Equatable, CustomStringConvertible {
         public let description: String

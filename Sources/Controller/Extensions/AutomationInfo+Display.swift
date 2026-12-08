@@ -11,7 +11,6 @@ extension AutomationInfo {
     private static let typeDisplay: [String: (label: String.LocalizationValue, systemImage: String, trigger: String.LocalizationValue)] = [
         "CreateScene": ("Scene", "sparkles", "Manual"),
         "DatabaseCleanup": ("System", "externaldrive.badge.checkmark", "Hourly"),
-        "EnergyLowPrice": ("Energy Price", "bolt", "Electricity price"),
         "FireplaceTimeout": ("Fireplace", "flame", "Every minute"),
         "GardenWatering": ("Garden", "drop", "Schedule"),
         "HealthCheck": ("System", "stethoscope", "Every minute"),

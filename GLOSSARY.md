@@ -157,6 +157,9 @@ A push the server hands to the notification adapter, which executes deliveries i
 **Value kind** (Werttyp)
 The kind of value a state carries: Bool, number or text, with one descriptor per kind that names unit, display and storage rule. Not the storage policy's `StorageKind`, which only groups characteristic types by retention and rollup rules.
 
+**Unit** (Einheit)
+The physical unit a number of a characteristic type is stored in, named by the type's descriptor (m³, kWh, bar, °C, EUR/kWh). One per type and fixed: the stored number never carries its own unit. A type stands for a meaning, not a unit; two types may share a unit (gas and water meter reading, both m³).
+
 **Origin** (Herkunft)
 Where a change came from: `homekit`, `server`, `app`, or the name of a polling job. Only `homekit` counts as a sign of life of HomeKit.
 
@@ -170,7 +173,7 @@ A property no device stands behind: the server keeps its state itself and report
 A boiler or heat pump that regulates itself and that a plugin reads from outside HomeKit. Its values are server-owned and carry the plugin job's name as origin: `heatingSetPoint` (what the appliance currently targets for a room, in °C; hangs on the room, never the plan target `targetTemperature`), `hotWaterTemperature` (°C) and `waterPressure` (bar), both on the home. The room's `temperatureSensor` may be reported the same way. No automation reads them yet; they are stored and shown like any value kind.
 
 **Meter reading** (Zählerstand)
-The cumulative reading of a meter that a plugin job reads from outside HomeKit, as a server-owned number on the home with the job's name as origin: `gasMeterReading` (m³). Only the reading is stored, never a rate or a consumption. The meter device judges plausibility itself: the server takes a reading the device reports without error as it is and does not compare it with earlier readings; a reading the device marks with an error is not stored, and the device's error text goes to the server log. The timestamp is the server's, never the device's. When the meter is replaced, the reading starts again low; a consumption across that point is meaningless.
+The cumulative reading of a meter that a plugin job reads from outside HomeKit, as a server-owned number on the home with the job's name as origin: `gasMeterReading` (m³), `electricityImportReading` (kWh drawn from the grid, Bezug) and `electricityExportReading` (kWh fed into the grid, Einspeisung). The export reading is not the PV yield: what the house uses of its own PV power never passes the meter. Only the reading is stored, never a rate or a consumption. The meter device judges plausibility itself: the server takes a reading the device reports without error as it is and does not compare it with earlier readings; a reading the device marks with an error is not stored, and the device's error text goes to the server log. The timestamp is the server's, never the device's. When the meter is replaced, the reading starts again low; a consumption across that point is meaningless.
 _Avoid_: counter value, meter value
 
 **Consumption** (Verbrauch)

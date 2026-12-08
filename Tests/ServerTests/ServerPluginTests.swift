@@ -7,6 +7,7 @@ import Testing
 
 private struct PluginJob: ScheduledJob {
     let name = "plugin-job"
+    let displayName = "Plugin"
     let cadence: Duration = .minutes(1)
     let runsAtStart = true
     let onRun: @Sendable (Date) -> Void

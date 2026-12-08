@@ -40,7 +40,6 @@ public struct MotionAtNight: Automatable {
 - **Apple Device**: iPhone/iPad or Mac (FlowKit Adapter must run in foreground)
 - **Server**: Docker + MySQL-compatible database
 - **Developer Tools**: Swift 6.0+, Xcode (for building iOS apps)
-- **Optional**: Tibber API key (for energy price automations)
 
 ## Quick Start
 

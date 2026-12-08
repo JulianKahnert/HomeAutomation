@@ -3,6 +3,7 @@ import HAImplementations
 import HAModels
 import Shared
 import SQLKit
+import StarActorSystem
 import Vapor
 
 /// `GET /health` is the one route that looks into the core: it answers whether the process works, not what the house holds.
@@ -27,6 +28,11 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
             let connectionStatus = system.latestConnectionStatus
             guard connectionStatus == .up else {
                 return try unhealthy("Adapter connection status: \(connectionStatus.rawValue)", configReport)
+            }
+
+            // A job that failed as often in a row as it tolerates: the reason names it and its last error.
+            if let reason = await scheduler?.degradedReason {
+                return try unhealthy(reason, configReport)
             }
 
             // The link can stay up while macOS has cut the adapter off from HomeKit.
@@ -79,4 +85,25 @@ struct HealthDTO: Content {
     let configComplete: Bool
     /// How many automations of the stored config could not be decoded and are not running.
     let skippedAutomations: Int
+}
+
+/// `GET /status`: the adapter link and the in-memory status of every scheduled job (last run, failures in a row, last error).
+func registerStatusRoute(on routes: any RoutesBuilder) {
+    routes.get("status") { req async throws -> ServerStatus in
+        await ServerStatus(adapter: .init(state: req.application.starActorSystem.latestConnectionStatus.statusName),
+                           jobs: await req.application.scheduler?.jobStatuses ?? [])
+    }
+}
+
+extension ServerStatus: Content {}
+
+extension ConnectionStatus {
+    /// The state of the adapter link as `GET /status` names it.
+    var statusName: String {
+        switch self {
+        case .up: "connected"
+        case .connecting: "connecting"
+        case .error: "error"
+        }
+    }
 }

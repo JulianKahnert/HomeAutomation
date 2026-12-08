@@ -1,5 +1,5 @@
 {
-  "originHash" : "d4acd27ee74fc4f8a8c47447dac6ffb770bc9bb6510ab58c64681283b4d4a172",
+  "originHash" : "c97cd80df9922f321bd522f5bdfebe6ce52bc2b5e4a358189b54aa274f6b2432",
   "pins" : [
     {
       "identity" : "apns",
@@ -494,15 +494,6 @@
       "state" : {
         "revision" : "395a77f0aa927f0ff73941d7ac35f2b46d47c9db",
         "version" : "1.6.3"
-      }
-    },
-    {
-      "identity" : "tibberswift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/juliankahnert/TibberSwift.git",
-      "state" : {
-        "branch" : "fix/linux-foundation-networking",
-        "revision" : "eaa419ade64d0c3a6503496803a9eaca9f072040"
       }
     },
     {

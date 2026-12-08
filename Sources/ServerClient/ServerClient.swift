@@ -118,6 +118,13 @@ public final class ServerClient: Sendable {
         return try ConfigState.parse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
     }
 
+    /// The adapter link and the status of every scheduled job, from `GET /status`. Not part of the OpenAPI spec (a Vapor
+    /// route), so this calls it directly.
+    public func getStatus() async throws -> ServerStatus {
+        let (data, response) = try await session.data(from: url.appending(path: "status"))
+        return try ServerStatus.decode(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data)
+    }
+
     /// The homes of the directory with their IANA time zone, from `GET /homes`.
     public func getHomes() async throws -> [HomeInfo] {
         try await client.getHomes().ok.body.json.compactMap { home in
@@ -400,6 +407,26 @@ public struct ConfigState: Equatable, Sendable {
         }
         guard let isComplete = health.configComplete else { return nil }
         return ConfigState(isComplete: isComplete, skippedAutomations: health.skippedAutomations ?? 0)
+    }
+}
+
+extension ServerStatus {
+    /// The status out of the answer of `GET /status`; the dates are ISO 8601, with or without fractional seconds.
+    /// - Throws: ``ServerClientError`` for a status other than 200, a decoding error for a body that is not the server's.
+    public static func decode(status: Int, data: Data) throws -> ServerStatus {
+        guard status == 200 else {
+            throw status == 404 ? ServerClientError.notFound : ServerClientError.unexpected(status: status)
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            let plain = Date.ISO8601FormatStyle()
+            let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+            if let date = try? fractional.parse(text) { return date }
+            if let date = try? plain.parse(text) { return date }
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Not an ISO 8601 date: \(text)"))
+        }
+        return try decoder.decode(ServerStatus.self, from: data)
     }
 }
 

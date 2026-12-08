@@ -67,7 +67,9 @@ extension JobStatus {
     }
 
     var failuresText: String {
-        String(localized: "\(consecutiveFailures) failures in a row", bundle: .module)
+        consecutiveFailures == 1
+            ? String(localized: "1 failure in a row", bundle: .module)
+            : String(localized: "\(consecutiveFailures) failures in a row", bundle: .module)
     }
 
     var symbolName: String {
@@ -89,11 +91,11 @@ extension JobStatus {
     }
 
     /// "Zuletzt erfolgreich vor 7 Min." / "Noch nicht gelaufen", then the cadence, with the failure count in front when it failed.
-    func summary(now: Date) -> String {
+    func summary(now: Date, locale: Locale = .autoupdatingCurrent) -> String {
         let success = lastSuccessAt.map { date in
             now.timeIntervalSince(date) < 60
                 ? String(localized: "just now", bundle: .module)
-                : date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+                : { let formatter = RelativeDateTimeFormatter(); formatter.unitsStyle = .abbreviated; formatter.locale = locale; return formatter.localizedString(for: date, relativeTo: now) }()
         }
         let parts: [String?]
         switch state {
@@ -114,6 +116,8 @@ extension JobStatus {
 
 struct StatusView: View {
     let store: StoreOf<StatusFeature>
+    /// The reference for "x min. ago"; tests and snapshots pin it.
+    var now = Date()
 
     var body: some View {
         List {
@@ -125,7 +129,7 @@ struct StatusView: View {
                 }
                 Section(String(localized: "Jobs", bundle: .module)) {
                     ForEach(status.jobs, id: \.name) { job in
-                        JobRow(job: job)
+                        JobRow(job: job, now: now)
                     }
                 }
             }
@@ -172,6 +176,7 @@ struct StatusView: View {
 
 private struct JobRow: View {
     let job: JobStatus
+    let now: Date
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -180,7 +185,7 @@ private struct JobRow: View {
                 .imageScale(.large)
             VStack(alignment: .leading, spacing: 3) {
                 Text(job.displayName).font(.headline)
-                Text(job.summary(now: Date()))
+                Text(job.summary(now: now))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if job.state == .failing || job.state == .degraded, let error = job.lastError {

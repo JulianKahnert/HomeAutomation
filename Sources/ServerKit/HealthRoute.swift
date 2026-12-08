@@ -14,7 +14,6 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
         }
         let system = req.application.starActorSystem
         let homeManager = req.application.homeManager
-        let scheduler = req.application.scheduler
         let automationService = req.application.automationService
         let gauge = req.application.eventLoopGauge
 
@@ -30,17 +29,13 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
                 return try unhealthy("Adapter connection status: \(connectionStatus.rawValue)", configReport)
             }
 
-            // A job that failed as often in a row as it tolerates: the reason names it and its last error.
-            if let reason = await scheduler?.degradedReason {
+            // One source for the reason, the one the healthcheck ping uses too: HomeKit goes first, then a job that failed
+            // as often in a row as it tolerates (`HomeManager/setOtherDegradedReason(_:)`, set in `configure`).
+            if case .degraded(let reason) = await homeManager.homeKitHealth() {
                 return try unhealthy(reason, configReport)
             }
-
-            // The link can stay up while macOS has cut the adapter off from HomeKit.
-            if case .degraded(let reason) = await homeManager.homeKitHealth() {
-                return try unhealthy("HomeKit degraded: \(reason)", configReport)
-            }
             // Last success per scheduled job, so a dead source is visible (nil until first success).
-            let jobs = await scheduler?.lastSuccesses ?? [:]
+            let jobs = await req.application.scheduler?.lastSuccesses ?? [:]
             let body = HealthDTO(jobs: jobs.mapValues { $0.formatted(.iso8601) },
                                  loopAgeSeconds: gauge.age(),
                                  laneAgeSeconds: await automationService.laneAges(),

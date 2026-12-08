@@ -147,7 +147,7 @@ public struct ValueDescriptor: Sendable, Equatable {
     }
 
     private static func number(
-        unit: Dimension? = nil,
+        unit: Dimension?,
         storage: StorageRule = .keepRaw,
         constraint: Constraint = .none,
         isSettableFromApp: Bool = false
@@ -200,13 +200,13 @@ public struct ValueDescriptor: Sendable, Equatable {
         case .brightness:
             return number(unit: UnitPercentage.percent, constraint: .wholeNumber)
         case .colorTemperature:
-            return number()
+            return number(unit: nil)
         case .airQualitySensor:
-            return number(constraint: .wholeNumber)
+            return number(unit: nil, constraint: .wholeNumber)
         case .targetTemperature:
             return number(unit: UnitTemperature.celsius, isSettableFromApp: true)
         case .heatingMode:
-            return number(constraint: .heatingMode, isSettableFromApp: true)
+            return number(unit: nil, constraint: .heatingMode, isSettableFromApp: true)
         case .valvePosition:
             return number(unit: UnitPercentage.percent, constraint: .wholeNumber)
         case .temperatureCalibration:

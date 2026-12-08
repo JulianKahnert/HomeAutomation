@@ -900,7 +900,7 @@ components:
           description: The value kind (the characteristic type).
         unit:
           type: string
-          description: The unit symbol of the numbers of this value kind (`m³`, `kWh`, `°C`, `bar`); absent for a kind without a unit.
+          description: The unit symbol of the numbers of this value kind (`m³`, `kWh`, `€/kWh`, `°C`, `bar`); absent for a kind without a unit.
         lastReport:
           type: string
           format: date-time
@@ -959,7 +959,7 @@ components:
           type: string
         unit:
           type: string
-          description: The unit symbol of the numbers of this value kind (`m³`, `kWh`, `°C`, `bar`); absent for a kind without a unit.
+          description: The unit symbol of the numbers of this value kind (`m³`, `kWh`, `€/kWh`, `°C`, `bar`); absent for a kind without a unit.
         current:
           $ref: "#/components/schemas/HistoryEntry"
         lastReport:
@@ -1183,7 +1183,7 @@ components:
           type: string
         unit:
           type: string
-          description: The unit symbol of the numbers of this value kind (`m³`, `kWh`, `°C`, `bar`); absent for a kind without a unit.
+          description: The unit symbol of the numbers of this value kind (`m³`, `kWh`, `€/kWh`, `°C`, `bar`); absent for a kind without a unit.
         value:
           $ref: "#/components/schemas/Value"
         changed:

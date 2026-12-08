@@ -101,4 +101,38 @@ struct GenericValueTests {
         #expect(EntityStorageItem(key: id, value: .number(1)) == nil)
         #expect(EntityStorageItem(key: id(.heatingMode), value: .number(9)) == nil)
     }
+
+    // MARK: - units
+
+    @Test func everyNumberKindNamesItsUnitAndOnlyNumbersDo() {
+        let withoutUnit: Set<CharacteristicsType> = []
+        for type in CharacteristicsType.allCases where !withoutUnit.contains(type) {
+            let descriptor = ValueDescriptor.descriptor(for: type)
+            if descriptor.shape != .number { #expect(descriptor.unit == nil, "\(type)") }
+        }
+        let expected: [(CharacteristicsType, String)] = [(.gasMeterReading, "m³"), (.electricityImportReading, "kWh"), (.electricityExportReading, "kWh"),
+                                                         (.energyPrice, "€/kWh"), (.waterPressure, "bar"), (.hotWaterTemperature, "°C"),
+                                                         (.heatingSetPoint, "°C"), (.temperatureSensor, "°C")]
+        for (type, symbol) in expected {
+            #expect(ValueDescriptor.descriptor(for: type).unit?.symbol == symbol, "\(type)")
+        }
+        #expect(ValueDescriptor.descriptor(for: .switcher).unit == nil)
+    }
+
+    @Test func energyPriceUnitIsADimensionWithEuroPerKilowattHourAsBase() {
+        #expect(UnitEnergyPrice.baseUnit() == UnitEnergyPrice.eurosPerKilowattHour)
+        #expect(UnitEnergyPrice.eurosPerKilowattHour.symbol == "€/kWh")
+        let price = Measurement(value: 31, unit: UnitEnergyPrice.centsPerKilowattHour)
+        #expect(abs(price.converted(to: .eurosPerKilowattHour).value - 0.31) < 1e-9)
+    }
+
+    @Test func measurementOfReadsTheStoredNumberInTheDescriptorUnit() throws {
+        let gas = EntityHistoryItem(try #require(EntityStorageItem(key: PropertyKey(home: HomeID(UUID()), type: .gasMeterReading), timestamp: date, value: .number(44313.321))))
+        let measurement = try #require(gas.measurement(of: .gasMeterReading))
+        #expect(measurement.value == 44313.321)
+        #expect(measurement.unit == UnitVolume.cubicMeters)
+        #expect(gas.measurement(of: .waterPressure) == nil) // another kind
+        let mode = EntityHistoryItem(try #require(EntityStorageItem(key: id(.switcher), timestamp: date, value: .bool(true))))
+        #expect(mode.measurement(of: .switcher) == nil) // a kind without a unit
+    }
 }

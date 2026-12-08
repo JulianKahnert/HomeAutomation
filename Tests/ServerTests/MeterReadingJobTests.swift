@@ -59,7 +59,7 @@ struct MeterReadingJobTests {
 
     @Test func csvLineWithoutErrorGivesTheValue() throws {
         let sample = try AIOnTheEdgeSource.parse(csv: Self.line(0))
-        #expect(sample == MeterSample(value: "44313.321", errorText: "no error"))
+        #expect(sample == MeterSample(value: "44313.321", errorText: "no error", raw: "44313.319"))
     }
 
     @Test func csvLineWithErrorFallsBackToTheRawValue() throws {
@@ -81,10 +81,11 @@ struct MeterReadingJobTests {
 
     @Test func jsonOfTheDevice() throws {
         let ok = Data(#"{"main":{"value":"44313.321","raw":"44313.319","pre":"44313.321","error":"no error","rate":"0.0","timestamp":"2026-12-08T16:44:16+0100"}}"#.utf8)
-        #expect(try AIOnTheEdgeSource.parse(json: ok) == MeterSample(value: "44313.321", errorText: "no error"))
+        #expect(try AIOnTheEdgeSource.parse(json: ok) == MeterSample(value: "44313.321", errorText: "no error", raw: "44313.319"))
         let failed = Data(#"{"main":{"value":"","raw":"44313.529","pre":"44313.321","error":"Rate too high - Read: 44313.529 - Pre: 44313.321 - Rate: 0.208","rate":"","timestamp":"2026-12-08T16:44:16+0100"}}"#.utf8)
         let sample = try AIOnTheEdgeSource.parse(json: failed)
         #expect(sample.value == "44313.529")
+        #expect(sample.raw == "44313.529")
         #expect(sample.errorText?.hasPrefix("Rate too high") == true)
         #expect(throws: AIOnTheEdgeSource.ParseError.self) { try AIOnTheEdgeSource.parse(json: Data("nope".utf8)) }
     }
@@ -139,7 +140,7 @@ struct MeterReadingJobTests {
         let logger = Logger(label: "test") { _ in collector }
         let text = "Rate too high - Read: 44313.519 - Pre: 44313.321 - Rate: 0.198"
         await #expect(throws: MeterReadingJob.Failure.deviceError(text)) {
-            try await Self.job(MeterSample(value: "44313.519", errorText: text), store: store, logger: logger).run(plannedAt: Self.now)
+            try await Self.job(MeterSample(value: "44313.321", errorText: text, raw: "44313.519"), store: store, logger: logger).run(plannedAt: Self.now)
         }
         #expect(await store.reports.isEmpty)
         let warning = collector.entries.first { $0.level == .warning }

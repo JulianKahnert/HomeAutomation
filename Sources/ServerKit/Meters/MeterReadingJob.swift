@@ -13,7 +13,7 @@ import Logging
 /// The meter device judges plausibility itself, the server does not: it takes a reading the device reports without an
 /// error and does not compare it with an earlier one. A run fails, and so counts for the job's degradation, when
 /// - the device reports an error (`errorText` other than `no error`): logged as a warning with the device's text and its
-///   raw value, or
+///   raw value (`MeterSample/raw`), or
 /// - the value is not purely numeric (a dial it could not read is `N`).
 ///
 /// The reading carries the server's time, never the device's: it sends 1970 dates after a reboot. A failed run reports nothing.
@@ -80,7 +80,7 @@ public struct MeterReadingJob: ScheduledJob {
     public func run(plannedAt: Date) async throws {
         let sample = try await source.read()
         if let errorText = sample.errorText, !errorText.isEmpty, errorText != "no error" {
-            logger.warning("The meter device reports an error", metadata: ["job": "\(name)", "error": "\(errorText)", "raw": "\(sample.value)"])
+            logger.warning("The meter device reports an error", metadata: ["job": "\(name)", "error": "\(errorText)", "raw": "\(sample.raw ?? sample.value)"])
             throw Failure.deviceError(errorText)
         }
         guard Self.isNumeric(sample.value), let value = Double(sample.value) else {

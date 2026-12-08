@@ -3,8 +3,6 @@ import Foundation
 // passes them on: a plugin imports `ServerKit` and needs no product of its own for them.
 @_exported import HAModels
 @_exported import Logging
-// A plugin that talks WebSocket needs the client; Vapor already brings it, so no package of its own.
-@_exported import WebSocketKit
 import Vapor
 
 /// An extension of the server that lives in another package: it links `ServerKit`, passes its plugins to
@@ -28,18 +26,14 @@ public struct ServerPluginContext: Sendable {
     /// Reads states and reports values (`report`, `key(home:room:type:)`).
     public let homeManager: any HomeManagable
     public let logger: Logger
-    /// The event loops of the server, for a client that needs them (a WebSocket connection).
-    public let eventLoopGroup: any EventLoopGroup
     /// The value of an environment variable (Docker Compose, `.env`); `nil` when it is not set.
     public let environment: @Sendable (String) -> String?
 
     public init(homeManager: any HomeManagable,
                 logger: Logger,
-                eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
                 environment: @escaping @Sendable (String) -> String? = { Environment.get($0) }) {
         self.homeManager = homeManager
         self.logger = logger
-        self.eventLoopGroup = eventLoopGroup
         self.environment = environment
     }
 

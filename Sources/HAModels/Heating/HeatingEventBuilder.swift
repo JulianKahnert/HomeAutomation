@@ -34,6 +34,10 @@ struct HeatingEventBuilder {
         }
         for reason in [HeatingWriteReason.plan, .system, .window, .fireplace] {
             if let source = HeatingEventSource(rawValue: reason.rawValue), covered.contains(source) { continue }
+            if reason == .window || reason == .fireplace {
+                found += writeIntervals(reason)
+                continue
+            }
             found += Self.clusters(writes.filter { $0.reason == reason }).compactMap { pointEvent(reason, $0) }
         }
         found += observed()
@@ -100,6 +104,56 @@ struct HeatingEventBuilder {
             }
         }
         return result
+    }
+
+    /// Window and fireplace without a contact: the radiators' own writes say how long the room was off. Per radiator an
+    /// interval runs from its first "off" write of this reason to its next "on" write of any reason (further "off" writes extend it, failed writes
+    /// did not happen); the intervals of the room that overlap or begin within one cluster become one event. An "off"
+    /// without a following "on" stays open; an "on" without an "off" is no event.
+    private func writeIntervals(_ reason: HeatingWriteReason) -> [HeatingEvent] {
+        struct Span { var start: Date; var end: Date?; var names: Set<String> }
+        var spans: [Span] = []
+        for radiator in room.radiators {
+            let own = writes
+                .filter { $0.status != .failed && $0.isActive != nil && (($0.key.function.map(radiator.functions.contains)) ?? false) }
+                .sorted { $0.timestamp < $1.timestamp }
+            var openedAt: Date?
+            for write in own {
+                if write.isActive == false {
+                    if write.reason == reason, openedAt == nil { openedAt = write.timestamp }
+                } else if let opened = openedAt {
+                    spans.append(Span(start: opened, end: write.timestamp, names: [radiator.name]))
+                    openedAt = nil
+                }
+            }
+            if let opened = openedAt { spans.append(Span(start: opened, end: nil, names: [radiator.name])) }
+        }
+        var groups: [Span] = []
+        for span in spans.sorted(by: { $0.start < $1.start }) {
+            if var last = groups.last, span.start.timeIntervalSince(last.start) <= Self.cluster || last.end.map({ span.start <= $0 }) ?? true {
+                if let lastEnd = last.end, let spanEnd = span.end { last.end = max(lastEnd, spanEnd) } else { last.end = nil }
+                last.names.formUnion(span.names)
+                groups[groups.count - 1] = last
+            } else {
+                groups.append(span)
+            }
+        }
+        return groups.map { group in
+            let names = group.names.sorted().joined(separator: ", ")
+            let isFireplace = reason == .fireplace
+            let reasonText: String
+            switch (isFireplace, group.end) {
+            case (true, let end?): reasonText = "Kamin war \(Self.duration(end.timeIntervalSince(group.start))) an: \(names) war ausgeschaltet."
+            case (true, nil): reasonText = "Der Kamin brennt: \(names) ausgeschaltet."
+            case (false, let end?): reasonText = "Ein Fenster war \(Self.duration(end.timeIntervalSince(group.start))) offen: \(names) war ausgeschaltet."
+            case (false, nil): reasonText = "Ein Fenster war offen: \(names) ausgeschaltet."
+            }
+            return HeatingEvent(source: isFireplace ? .fireplace : .window,
+                                title: isFireplace ? "Kamin an" : "Fenster offen",
+                                reason: reasonText,
+                                start: group.start,
+                                end: group.end)
+        }
     }
 
     /// The plan target the room had when a cluster began: the last stored plan-target state at that time.

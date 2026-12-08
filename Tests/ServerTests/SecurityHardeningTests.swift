@@ -3,7 +3,7 @@
 //  HomeAutomation
 //
 
-@testable import Server
+@testable import ServerKit
 import XCTest
 
 final class SecurityHardeningTests: XCTestCase {

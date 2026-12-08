@@ -6,7 +6,7 @@
 import Foundation
 import HAApplicationLayer
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The sun events come per home, from the location of that home.

@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The seam "inventory in, directory and placements out": an inventory goes into `DirectorySync`, the in-memory

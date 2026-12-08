@@ -89,6 +89,10 @@ extension EntityHistoryItem {
     public var heatingMode: HeatingMode? { int(.heatingMode).flatMap(HeatingMode.init(rawValue:)) }
     public var valvePositionPercent: Int? { int(.valvePosition) }
     public var temperatureCalibrationInC: Double? { number(.temperatureCalibration) }
+    public var heatingSetPointInC: Double? { number(.heatingSetPoint) }
+    public var hotWaterTemperatureInC: Double? { number(.hotWaterTemperature) }
+    public var waterPressureInBar: Double? { number(.waterPressure) }
+    public var gasMeterReadingInCubicMeters: Double? { number(.gasMeterReading) }
 
     /// The descriptor of the value kind; `nil` for a kind this build does not know.
     public var descriptor: ValueDescriptor? {

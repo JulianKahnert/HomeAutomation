@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The seam "entities, inventory and directory in, plan out" of the move of the histories: what is assigned, what Julian

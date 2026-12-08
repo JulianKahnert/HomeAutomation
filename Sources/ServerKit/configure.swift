@@ -17,7 +17,7 @@ import VaporAPNS
 #warning("TODO: remove TibberSwift from HomeAutomationKit or also use NotificationSender there")
 
 // configures your application
-public func configure(_ app: Application) async throws {
+public func configure(_ app: Application, plugins: [any ServerPlugin] = []) async throws {
 
     // change time zone if it is set as the TZ environment variable
     // ATTENTION: DO NOT USE TimeZone.current before this! I will not change after first use
@@ -355,7 +355,11 @@ public func configure(_ app: Application) async throws {
             priceKey: { await homeManager.electricityPriceKey(of: $0) },
             report: report))
     }
-    let scheduler = Scheduler(jobs: scheduledJobs)
+    let pluginContext = ServerPluginContext(homeManager: homeManager, logger: app.logger)
+    scheduledJobs += await ServerPluginContext.scheduledJobs(of: plugins, context: pluginContext)
+    let scheduler = Scheduler(jobs: scheduledJobs, notify: { [homeManager] title, message, id in
+        await homeManager.deliver(.push(title: title, message: message, id: id))
+    })
     app.scheduler = scheduler
     // Both end with the application: a command that ends right after `configure` (`migrate`) shuts the application
     // down, and a task still reading `app.db` then runs into the cleared storage ("Core not configured").

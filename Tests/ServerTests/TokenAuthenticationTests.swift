@@ -5,7 +5,7 @@
 //  Created by Claude Code on 27.01.26.
 //
 
-@testable import Server
+@testable import ServerKit
 import XCTVapor
 
 final class TokenAuthenticationTests: XCTestCase {

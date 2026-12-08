@@ -7,7 +7,7 @@ import Foundation
 import HAApplicationLayer
 @testable import HAImplementations
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import StarActorSystem
 import XCTVapor
 
@@ -153,7 +153,7 @@ final class ThinApiLayerTests: XCTestCase {
     /// touch the core. Comments are ignored.
     func testTheApiLayerReferencesNothingOfTheCore() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Server")
+            .appendingPathComponent("Sources/ServerKit")
         let forbidden = ["HomeManager", "HomeManagable", "AutomationService", "homeManager", "automationService", "homeEventSink",
                          "homeEventsContinuation", "homeEventsStream", "scheduler", "homeAutomationConfigService",
                          "entityStorageDbRepository", "journalRepository", "eventLoopGauge"]

@@ -10,7 +10,7 @@ import Fluent
 import FluentMySQLDriver
 import HAApplicationLayer
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import SQLKit
 import StarActorSystem
 import XCTVapor

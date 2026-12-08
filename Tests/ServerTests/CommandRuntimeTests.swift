@@ -1,4 +1,4 @@
-@testable import Server
+@testable import ServerKit
 import Testing
 
 struct CommandRuntimeTests {

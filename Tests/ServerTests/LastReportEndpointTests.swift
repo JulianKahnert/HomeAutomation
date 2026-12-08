@@ -8,7 +8,7 @@ import Foundation
 import HAApplicationLayer
 @testable import HAImplementations
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import SQLKit
 @testable import StarActorSystem
 import XCTVapor

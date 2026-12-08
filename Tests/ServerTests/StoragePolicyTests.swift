@@ -7,7 +7,7 @@ import Foundation
 import HAApplicationLayer
 import HAImplementations
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 struct StoragePolicyTests {
@@ -21,7 +21,8 @@ struct StoragePolicyTests {
 
     @Test(arguments: [CharacteristicsType.temperatureSensor, .targetTemperature, .heatingMode, .valvePosition, .temperatureCalibration, .heating, .valve,
                       .relativeHumiditySensor, .contactSensor, .lock, .motionSensor, .switcher,
-                      .brightness, .colorTemperature, .color, .airQualitySensor, .pmDensitySensor, .energyPrice])
+                      .brightness, .colorTemperature, .color, .airQualitySensor, .pmDensitySensor, .energyPrice,
+                      .heatingSetPoint, .hotWaterTemperature, .waterPressure])
     func keepsRawForeverWithoutRollupOrDeadBand(_ type: CharacteristicsType) {
         #expect(rule(type).rawRetentionDays == nil)
         #expect(rule(type).hourlyRollup == false)
@@ -87,7 +88,7 @@ struct StoragePolicyTests {
 
     @Test func rollupSelectsLuxAndCO2WithAnHourAlignedCutoff90DaysBack() throws {
         let targets = StoragePolicy.rollupCutoffs(now: now)
-        #expect(Set(targets.map(\.type)) == [.lightSensor, .carbonDioxideSensorId])
+        #expect(Set(targets.map(\.type)) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading])
         let co2 = try #require(targets.first { $0.type == .carbonDioxideSensorId })
         #expect(co2.before.timeIntervalSince1970.truncatingRemainder(dividingBy: 3600) == 0)
         let exact = now.addingTimeInterval(-90 * 86_400)
@@ -107,7 +108,7 @@ struct StoragePolicyTests {
         try await upkeep.perform(.journal, now: now)
 
         #expect(await store.deletedTypes.isEmpty)
-        #expect(Set(await store.rolledUpTypes) == [.lightSensor, .carbonDioxideSensorId])
+        #expect(Set(await store.rolledUpTypes) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading])
         #expect(await runs.deletedBefore == [now.addingTimeInterval(-30 * 86_400)])
     }
 

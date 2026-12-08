@@ -90,7 +90,7 @@ flowchart LR
 
 - `Sources/HAImplementations/Automations/` - Built-in automation examples
 - `Sources/HAModels/` - Shared models (entities, events, devices)
-- `Sources/Server/` - Vapor server business logic
+- `Sources/ServerKit/` - Vapor server business logic
 - `Apps/FlowKitAdapter/` - iOS/macOS HomeKit bridge app
 - `Apps/FlowKitController/` - iOS management app
 

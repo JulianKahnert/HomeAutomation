@@ -7,7 +7,7 @@ import Foundation
 import HAApplicationLayer
 @testable import HAImplementations
 import HAModels
-@testable import Server
+@testable import ServerKit
 import Shared
 import XCTVapor
 

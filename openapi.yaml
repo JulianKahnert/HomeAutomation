@@ -4,6 +4,7 @@ info:
   title: HomeAutomationServer API
   version: 0.0.5
   description: This is the API documentation for the HomeAutomationServer API. It provides endpoints to manage automations, push devices, and window states, etc. Every response carries `X-API-Version` (the version of this contract, `2` since the generic history and properties endpoints replaced the domain-shaped heating and history reads) and is gzip-compressed when the client accepts it.
+    `GET /jobs/status` (a Vapor route, not generated from this file) answers the in-memory status of every scheduled job as a JSON array of `{name, cadenceMinutes, lastRunAt, lastSuccessAt, consecutiveFailures, lastError, state}` (`state` is `ok`, `failing` or `neverRun`; the dates are ISO 8601 and absent until set).
     `POST /config` (a Vapor route, not generated from this file) deploys a configuration and answers 422 with the duplicated names in the body when two automations share a name, whether or not `skipValidation=true` is set; it also answers 422 when entities are unknown to HomeKit (unless skipped) and 503 when the server core is busy.
 
 servers:

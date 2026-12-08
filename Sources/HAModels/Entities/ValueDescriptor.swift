@@ -124,6 +124,15 @@ public struct ValueDescriptor: Sendable, Equatable {
         validRange: nil
     )
 
+    /// A cumulative meter reading: a reading below zero is an error. No dead band: the job reports a few readings an
+    /// hour and every one counts for the consumption. The hourly rollup needs a retention, so raw rows go after 90 days.
+    private static let meterReadingStorage = StorageRule(
+        deadBand: nil,
+        rawRetentionDays: 90,
+        hourlyRollup: true,
+        validRange: 0...Double.greatestFiniteMagnitude
+    )
+
     private static func bool(isSettableFromApp: Bool = false) -> ValueDescriptor {
         ValueDescriptor(
             shape: .bool,
@@ -197,6 +206,10 @@ public struct ValueDescriptor: Sendable, Equatable {
             return number()
         case .energyPrice:
             return number()
+        case .heatingSetPoint, .hotWaterTemperature, .waterPressure:
+            return number()
+        case .gasMeterReading:
+            return number(storage: meterReadingStorage)
         case .deadline, .fireplaceQuestion:
             return structured(shape: .textWithNumber, constraint: .deadlineText)
         case .fireplaceState:

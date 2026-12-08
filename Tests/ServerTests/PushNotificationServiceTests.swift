@@ -7,7 +7,7 @@
 import Fluent
 import Foundation
 import HAModels
-@testable import Server
+@testable import ServerKit
 import Synchronization
 import XCTVapor
 

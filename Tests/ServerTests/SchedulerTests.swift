@@ -4,7 +4,7 @@
 //
 
 import Foundation
-@testable import Server
+@testable import ServerKit
 import Testing
 
 private actor ManualClock: SchedulerClock {
@@ -54,11 +54,22 @@ private struct TestJob: ScheduledJob {
     var name = "job"
     var cadence: Duration = .minutes(1)
     var runsAtStart = false
+    var failureAlertThreshold: Int?
     var body: @Sendable (Date) async throws -> Void
     func run(plannedAt: Date) async throws { try await body(plannedAt) }
 }
 
 private struct Failure: Error {}
+
+private actor Pushes {
+    private(set) var items: [(title: String, message: String, id: String)] = []
+    func add(_ title: String, _ message: String, _ id: String) { items.append((title, message, id)) }
+}
+
+private actor Switch {
+    var fails = true
+    func set(_ fails: Bool) { self.fails = fails }
+}
 
 private func eventually(_ condition: () async -> Bool) async {
     for _ in 0..<500 {
@@ -168,5 +179,76 @@ struct SchedulerTests {
         await eventually { seen.dates.count == 1 }
         #expect(seen.dates == [startDate])
         task.cancel()
+    }
+
+    @Test func statusGoesFromNeverRunToFailingToOk() async {
+        let clock = ManualClock(startDate)
+        await clock.advance(to: Date(timeIntervalSince1970: 6065))
+        let flag = Switch()
+        let scheduler = Scheduler(clock: clock, jobs: [TestJob(cadence: .minutes(5)) { _ in if await flag.fails { throw Failure() } }])
+        let initial = await scheduler.jobStatuses
+        #expect(initial.count == 1)
+        #expect(initial[0].state == .neverRun)
+        #expect(initial[0].cadenceMinutes == 5)
+        #expect(initial[0].lastRunAt == nil)
+
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
+        await eventually { await scheduler.jobStatuses[0].state == .failing }
+        var status = await scheduler.jobStatuses[0]
+        #expect(status.consecutiveFailures == 1)
+        #expect(status.lastError != nil)
+        #expect(status.lastSuccessAt == nil)
+        #expect(status.lastRunAt == Date(timeIntervalSince1970: 6065))
+
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6300))
+        await eventually { await scheduler.jobStatuses[0].consecutiveFailures == 2 }
+
+        await flag.set(false)
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6600))
+        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        status = await scheduler.jobStatuses[0]
+        #expect(status.consecutiveFailures == 0)
+        #expect(status.lastSuccessAt == Date(timeIntervalSince1970: 6065))
+    }
+
+    @Test func oneAlertAtTheThresholdAndOneRecoveryPush() async {
+        let pushes = Pushes()
+        let flag = Switch()
+        let scheduler = Scheduler(clock: ManualClock(startDate),
+                                  jobs: [TestJob(name: "gas", failureAlertThreshold: 3) { _ in if await flag.fails { throw Failure() } }],
+                                  notify: { await pushes.add($0, $1, $2) })
+        for minute in 0..<5 {
+            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 60))
+            await eventually { await scheduler.jobStatuses[0].consecutiveFailures == minute + 1 }
+        }
+        // Failures 1, 2: nothing; 3: one push; 4, 5: nothing more.
+        #expect(await pushes.items.count == 1)
+        #expect(await pushes.items[0].title.contains("gas"))
+
+        await flag.set(false)
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6300))
+        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        await eventually { await pushes.items.count == 2 }
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6360))
+        await eventually { await scheduler.jobStatuses[0].lastRunAt != nil }
+        #expect(await pushes.items.count == 2)
+        #expect(await pushes.items[1].title.contains("läuft wieder"))
+    }
+
+    @Test func noAlertWithoutAThresholdAndNoRecoveryWithoutAnAlert() async {
+        let pushes = Pushes()
+        let flag = Switch()
+        let scheduler = Scheduler(clock: ManualClock(startDate),
+                                  jobs: [TestJob(name: "plain") { _ in if await flag.fails { throw Failure() } },
+                                         TestJob(name: "short", failureAlertThreshold: 3) { _ in if await flag.fails { throw Failure() } }],
+                                  notify: { await pushes.add($0, $1, $2) })
+        for minute in 0..<2 {
+            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 60))
+            await eventually { await scheduler.jobStatuses.allSatisfy { $0.consecutiveFailures == minute + 1 } }
+        }
+        await flag.set(false)
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6120))
+        await eventually { await scheduler.jobStatuses.allSatisfy { $0.state == .ok } }
+        #expect(await pushes.items.isEmpty)
     }
 }

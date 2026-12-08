@@ -8,7 +8,7 @@ import Fluent
 import FluentMySQLDriver
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import XCTVapor
 
 final class InventoryImportMySQLTests: XCTestCase {

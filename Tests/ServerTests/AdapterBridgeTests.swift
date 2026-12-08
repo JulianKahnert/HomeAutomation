@@ -7,7 +7,7 @@ import Foundation
 import HAApplicationLayer
 import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import Testing
 
 /// The seam "raw report in, stored measurement and command out" (spec 001, test seam 1), without HomeKit: the raw

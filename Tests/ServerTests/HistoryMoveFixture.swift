@@ -6,7 +6,7 @@
 import Foundation
 @testable import HAHomeKitModels
 @testable import HAModels
-@testable import Server
+@testable import ServerKit
 import SQLKit
 
 /// A small house like the real one, with the cases of the move: a device whose entity sits in its room, one whose entity

@@ -60,6 +60,14 @@ extension CharacteristicsType {
             return String(localized: "Fireplace", bundle: .module)
         case .fireplaceQuestion:
             return String(localized: "Fireplace question", bundle: .module)
+        case .heatingSetPoint:
+            return String(localized: "Heating setpoint", bundle: .module)
+        case .hotWaterTemperature:
+            return String(localized: "Hot water temperature", bundle: .module)
+        case .waterPressure:
+            return String(localized: "Water pressure", bundle: .module)
+        case .gasMeterReading:
+            return String(localized: "Gas meter reading", bundle: .module)
         }
     }
 

@@ -1993,6 +1993,17 @@
         }
       }
     },
+    "Temperature": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temperatur"
+          }
+        }
+      }
+    },
     "Hot water temperature": {
       "extractionState": "manual",
       "localizations": {

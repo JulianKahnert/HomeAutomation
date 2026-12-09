@@ -40,6 +40,30 @@ struct PropertyKeyTests {
         #expect(id == function)
     }
 
+    @Test func theNameOfAMeasuringPointIsPartOfTheIdentity() throws {
+        let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
+        let back = PropertyKey(room: room, type: .genericTemperature, name: "Rücklauf")
+        #expect(flow != back)
+        #expect(flow != PropertyKey(room: room, type: .genericTemperature))
+        #expect(Set([flow, back, PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")]).count == 2)
+        #expect(flow.name == "Vorlauf")
+        #expect(PropertyKey(room: room, type: .genericTemperature).name == nil)
+        #expect(flow.description.contains("Vorlauf"))
+        #expect(PropertyKey(room: room, type: .temperatureSensor).description == "room:\(room.raw.uuidString)/temperatureSensor")
+        let decoded = try JSONDecoder().decode(PropertyKey.self, from: JSONEncoder().encode(flow))
+        #expect(decoded == flow)
+        #expect(decoded.name == "Vorlauf")
+    }
+
+    @Test func aPayloadWithoutANameIsReadWithoutOne() throws {
+        let json = #"{"owner":{"level":"home","id":"\#(home.raw.uuidString)"},"type":"temperatureSensor"}"#
+        let key = try JSONDecoder().decode(PropertyKey.self, from: Data(json.utf8))
+        #expect(key == PropertyKey(home: home, type: .temperatureSensor))
+        #expect(key.name == nil)
+        let encoded = try String(decoding: JSONEncoder().encode(key), as: UTF8.self)
+        #expect(!encoded.contains("name"))
+    }
+
     @Test func aReadingRoundTripsThroughJSON() throws {
         let reading = Reading(key: PropertyKey(function: function, type: .motionSensor),
                               place: Place(home: "Zuhause", room: "Bad", device: "Eve Motion", function: "Motion"),

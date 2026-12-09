@@ -47,6 +47,9 @@ public enum CharacteristicsType: String, Sendable, Codable, CaseIterable {
     /// Cumulative reading of the electricity meter for energy fed into the grid (Einspeisung, OBIS 2.8.0) in kilowatt hours:
     /// a server-owned value of the home, reported by a plugin job. Not the PV yield, what the house uses itself never passes the meter.
     case electricityExportReading
+    /// One temperature of a measuring point in Celsius (glossary: Messstelle): a server-owned value of a room or a home,
+    /// reported by a plugin job. Several of them on one level are told apart by the name in the ``PropertyKey``.
+    case genericTemperature
 }
 
 public extension CharacteristicsType {
@@ -66,7 +69,7 @@ public extension CharacteristicsType {
         case .energyPrice:
             return false
         case .batterySensor, .valve, .lock, .pmDensitySensor, .airQualitySensor, .deadline, .fireplaceState, .fireplaceQuestion,
-             .heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading:
+             .heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading, .genericTemperature:
             return false
         }
     }
@@ -89,7 +92,7 @@ public extension CharacteristicsType {
     /// not apply.
     var serverOwnedLevel: PropertyOwner.Level? {
         switch self {
-        case .fireplaceState, .fireplaceQuestion, .heatingSetPoint: return .room
+        case .fireplaceState, .fireplaceQuestion, .heatingSetPoint, .genericTemperature: return .room
         case .energyPrice, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading: return .home
         default: return nil
         }

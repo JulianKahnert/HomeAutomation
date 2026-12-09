@@ -80,13 +80,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
     }
 
     func findEntity(_ key: PropertyKey) async throws -> EntityDbItem? {
-        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue).filter(\.$name == key.name)
-        let ownerQuery = switch key.owner {
-        case .function(let id): query.filter(\.$functionId == id.raw)
-        case .room(let id): query.filter(\.$roomId == id.raw)
-        case .home(let id): query.filter(\.$homeId == id.raw)
-        }
-        return try await ownerQuery.first()
+        try await EntityDbItem.query(on: database()).filter(key: key).first()
     }
 
     /// The entry of a property; created on first sight. The key is the identity, so a renamed or moved device keeps its
@@ -120,14 +114,8 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
 
     /// One conditional UPDATE: the time only moves forward.
     func recordLastReport(of key: PropertyKey, at date: Date) async throws {
-        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue).filter(\.$name == key.name)
-        let owned: QueryBuilder<EntityDbItem>
-        switch key.owner {
-        case .function(let id): owned = query.filter(\.$functionId == id.raw)
-        case .room(let id): owned = query.filter(\.$roomId == id.raw)
-        case .home(let id): owned = query.filter(\.$homeId == id.raw)
-        }
-        try await owned
+        try await EntityDbItem.query(on: database())
+            .filter(key: key)
             .group(.or) { group in
                 group.filter(\.$lastReport == nil)
                 group.filter(\.$lastReport < date)
@@ -219,15 +207,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
             .join(EntityDbItem.self, on: \EntityChangeDbItem.$entity.$id == \EntityDbItem.$id)
         query = query.group(.or) { any in
             for key in keys {
-                any.group(.and) { one in
-                    one.filter(EntityDbItem.self, \.$characteristicType == key.type.rawValue)
-                    one.filter(EntityDbItem.self, \.$name == key.name)
-                    switch key.owner {
-                    case .function(let id): one.filter(EntityDbItem.self, \.$functionId == id.raw)
-                    case .room(let id): one.filter(EntityDbItem.self, \.$roomId == id.raw)
-                    case .home(let id): one.filter(EntityDbItem.self, \.$homeId == id.raw)
-                    }
-                }
+                any.group(.and) { $0.filter(key: key) }
             }
         }
         if let startDate { query = query.filter(\.$timestamp >= startDate) }
@@ -357,5 +337,22 @@ extension EntityStorageDbRepository: EntityRetentionStore {
                                           characteristicType: row.decode(column: "entityCharacteristicType", as: String.self),
                                           rows: row.decode(column: "rowCount", as: Int.self))
             }
+    }
+}
+
+
+extension QueryBuilder {
+    /// Narrows to the entity row of one property: its level, type and measuring point name (`NULL` for none). Works on a
+    /// query of `entities` and on one that joins it.
+    @discardableResult
+    func filter(key: PropertyKey) -> Self {
+        filter(EntityDbItem.self, \.$characteristicType == key.type.rawValue)
+        filter(EntityDbItem.self, \.$name == key.name)
+        switch key.owner {
+        case .function(let id): filter(EntityDbItem.self, \.$functionId == id.raw)
+        case .room(let id): filter(EntityDbItem.self, \.$roomId == id.raw)
+        case .home(let id): filter(EntityDbItem.self, \.$homeId == id.raw)
+        }
+        return self
     }
 }

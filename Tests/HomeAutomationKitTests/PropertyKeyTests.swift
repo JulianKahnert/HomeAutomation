@@ -60,7 +60,7 @@ struct PropertyKeyTests {
         let key = try JSONDecoder().decode(PropertyKey.self, from: Data(json.utf8))
         #expect(key == PropertyKey(home: home, type: .temperatureSensor))
         #expect(key.name == nil)
-        let encoded = try String(decoding: JSONEncoder().encode(key), as: UTF8.self)
+        let encoded = try #require(String(bytes: JSONEncoder().encode(key), encoding: .utf8))
         #expect(!encoded.contains("name"))
     }
 

@@ -56,6 +56,8 @@ final class HistoryMoveMySQLTests: XCTestCase {
 
     override func tearDown() async throws {
         if let app {
+            // the tables are not in the shape `AddMeasuringPointName` made, so only the initial schema is reverted: it drops them
+            try await sql.raw("DELETE FROM _fluent_migrations WHERE name = 'Server.AddMeasuringPointName'").run()
             try await app.autoRevert()
             try await app.asyncShutdown()
         }

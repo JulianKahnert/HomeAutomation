@@ -113,10 +113,10 @@ final class MigrationNameMySQLTests: XCTestCase {
         for migration in ServerMigrations.all { app.migrations.add(migration) }
         do {
             try await app.autoMigrate()
-            // Simulate production: the table exists and holds exactly the old row. A second run must be a no-op.
+            // Simulate production: the table exists and holds the old row (and the migrations since). A second run must be a no-op.
             let sql = try XCTUnwrap(app.db as? any SQLDatabase)
             let rows = try await sql.raw("SELECT name FROM _fluent_migrations").all(decodingColumn: "name", as: String.self)
-            XCTAssertEqual(rows, ["Server.InitialSchema"])
+            XCTAssertEqual(rows.sorted(), ["Server.AddMeasuringPointName", "Server.InitialSchema"])
             try await app.autoMigrate()
             try await app.autoRevert()
         } catch {

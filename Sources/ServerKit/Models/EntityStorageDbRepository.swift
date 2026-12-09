@@ -80,13 +80,13 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
     }
 
     func findEntity(_ key: PropertyKey) async throws -> EntityDbItem? {
-        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue)
+        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue).filter(\.$name == key.name)
         let ownerQuery = switch key.owner {
         case .function(let id): query.filter(\.$functionId == id.raw)
         case .room(let id): query.filter(\.$roomId == id.raw)
         case .home(let id): query.filter(\.$homeId == id.raw)
         }
-        return try await ownerQuery.filter(\.$name == key.name).first()
+        return try await ownerQuery.first()
     }
 
     /// The entry of a property; created on first sight. The key is the identity, so a renamed or moved device keeps its

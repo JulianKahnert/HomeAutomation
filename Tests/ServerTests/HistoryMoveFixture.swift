@@ -156,10 +156,11 @@ extension HistoryMoveFixture {
     /// name columns `placeId`, `serviceName`, `characteristicsName` and their unique key, its level columns are nullable
     /// with a CHECK of at most one (no `ownerId`, no unique key over the level), and `journal` has the name columns
     /// `entityPlaceId`, `entityName`, `entityCharacteristicsName` with `idx_journal_kind_place_timestamp` instead of the
-    /// level and owner. Nothing else differs, so the schema step below must end in the shape of a fresh database.
+    /// level and owner. Nothing else differs, so the schema step below must end in the shape of a fresh database. The columns
+    /// `name` and `nameKey` of `AddMeasuringPointName` stay: the model reads them, and in production that migration runs after the move.
     static let legacyShapeStatements: [String] = statements(in: #"""
         ALTER TABLE entities DROP CHECK chk_entities_one_level;
-        ALTER TABLE entities DROP INDEX uq_entities_owner_type, DROP COLUMN ownerId;
+        ALTER TABLE entities DROP INDEX uq_entities_owner_type_name, DROP COLUMN ownerId;
         ALTER TABLE entities
           ADD COLUMN placeId VARCHAR(255) NOT NULL, ADD COLUMN serviceName VARCHAR(255) NOT NULL, ADD COLUMN characteristicsName VARCHAR(255) NULL,
           ADD CONSTRAINT chk_entities_one_level CHECK ((functionId IS NOT NULL) + (roomId IS NOT NULL) + (homeId IS NOT NULL) <= 1),
@@ -203,7 +204,7 @@ extension HistoryMoveFixture {
           DROP COLUMN placeId, DROP COLUMN serviceName, DROP COLUMN characteristicsName,
           ADD COLUMN ownerId BINARY(16) GENERATED ALWAYS AS (COALESCE(functionId, roomId, homeId)) STORED NOT NULL,
           ADD CONSTRAINT chk_entities_one_level CHECK ((functionId IS NOT NULL) + (roomId IS NOT NULL) + (homeId IS NOT NULL) = 1),
-          ADD CONSTRAINT uq_entities_owner_type UNIQUE (ownerId, characteristicType);
+          ADD CONSTRAINT uq_entities_owner_type_name UNIQUE (ownerId, characteristicType, nameKey);
         """#
 
     /// The statements of a script: those that end in a semicolon at the end of a line, without the `--` comment lines.

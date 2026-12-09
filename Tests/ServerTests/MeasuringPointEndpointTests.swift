@@ -39,7 +39,8 @@ final class MeasuringPointEndpointTests: XCTestCase {
         app.homeManager = homeManager
         try routes(app)
         // a row from before the name existed, then two measuring points of the same room
-        try await storage.add(EntityStorageItem(key: PropertyKey(room: roomID, type: .genericTemperature), timestamp: now.addingTimeInterval(-300), value: .number(10), origin: .server)!)
+        let legacy = PropertyKey(room: roomID, type: .genericTemperature)
+        try await storage.add(XCTUnwrap(EntityStorageItem(key: legacy, timestamp: now.addingTimeInterval(-300), value: .number(10), origin: .server)))
         try await homeManager.report(PropertyKey(room: roomID, type: .genericTemperature, name: "Vorlauf"), value: .number(41.5))
         try await homeManager.report(PropertyKey(room: roomID, type: .genericTemperature, name: "Rücklauf"), value: .number(33))
         await storage.waitForChanges(3)
@@ -52,13 +53,17 @@ final class MeasuringPointEndpointTests: XCTestCase {
 
     private func send(_ method: HTTPMethod, _ path: String, body: [String: Any]? = nil) async throws -> Any {
         var data = Data()
-        try await app.test(method, path, beforeRequest: { req in
-            req.headers.add(name: .authorization, value: "Bearer \(self.token)")
-            if let body {
-                req.headers.contentType = .json
-                req.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: body))
-            }
-        }, afterResponse: { res async in data = Data(res.body.readableBytesView) })
+        let token = token
+        try await app.test(method,
+                           path,
+                           beforeRequest: { req in
+                               req.headers.add(name: .authorization, value: "Bearer \(token)")
+                               if let body {
+                                   req.headers.contentType = .json
+                                   req.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: body))
+                               }
+                           },
+                           afterResponse: { res async in data = Data(res.body.readableBytesView) })
         return try JSONSerialization.jsonObject(with: data)
     }
 

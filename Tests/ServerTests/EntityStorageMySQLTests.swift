@@ -162,8 +162,9 @@ final class EntityStorageMySQLTests: XCTestCase {
     // MARK: - measuring points
 
     /// The revert of the migration needs a database without named properties (the old key allows one per level and type).
-    private func removeNamedProperties() {
-        addTeardownBlock { [app = app!] in
+    private func removeNamedProperties() throws {
+        let app = try XCTUnwrap(app)
+        addTeardownBlock {
             let named = try await EntityDbItem.query(on: app.db).filter(\.$name != nil).all().map { try $0.requireID() }
             try await EntityChangeDbItem.query(on: app.db).filter(\.$entity.$id ~~ named).delete()
             try await EntityDbItem.query(on: app.db).filter(\.$name != nil).delete()
@@ -171,14 +172,14 @@ final class EntityStorageMySQLTests: XCTestCase {
     }
 
     func testMeasuringPointsOfOneRoomAreSeparatePropertiesAndOldRowsStayReadable() async throws {
-        removeNamedProperties()
+        try removeNamedProperties()
         let repository = app.entityStorageDbRepository
         let room = try await room("Keller")
         let unnamed = PropertyKey(room: room, type: .genericTemperature)
         let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
         let back = PropertyKey(room: room, type: .genericTemperature, name: "Rücklauf")
         for (key, value) in [(unnamed, 10.0), (flow, 41.5), (back, 33.0), (flow, 42.0)] {
-            try await repository.add(EntityStorageItem(key: key, timestamp: Date(timeIntervalSince1970: 1_000 + value), value: .number(value), origin: .server)!)
+            try await repository.add(XCTUnwrap(EntityStorageItem(key: key, timestamp: Date(timeIntervalSince1970: 1_000 + value), value: .number(value), origin: .server)))
         }
 
         let flowHistory = try await repository.getHistory(forAny: [flow], startDate: nil, limit: 10)
@@ -200,7 +201,7 @@ final class EntityStorageMySQLTests: XCTestCase {
     }
 
     func testTheMigrationKeepsExistingRowsWithoutAName() async throws {
-        removeNamedProperties()
+        try removeNamedProperties()
         let repository = app.entityStorageDbRepository
         let room = try await room("Keller")
         let unnamed = PropertyKey(room: room, type: .genericTemperature)
@@ -214,7 +215,7 @@ final class EntityStorageMySQLTests: XCTestCase {
         try await AddMeasuringPointName().prepare(on: app.db)
 
         let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
-        try await repository.add(EntityStorageItem(key: flow, timestamp: Date(timeIntervalSince1970: 1_001), value: .number(41), origin: .server)!)
+        try await repository.add(XCTUnwrap(EntityStorageItem(key: flow, timestamp: Date(timeIntervalSince1970: 1_001), value: .number(41), origin: .server)))
         let old = try await repository.getCurrent(unnamed)
         XCTAssertEqual(old?.value, .number(10))
         XCTAssertNil(old?.key.name)

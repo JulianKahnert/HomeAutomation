@@ -10,7 +10,7 @@ import Vapor
 /// The migrations of the server, in order. A new database starts from the one initial schema;
 /// the data of an old database is moved over by a separate script, never by a migration.
 enum ServerMigrations {
-    static var all: [any Migration] { [InitialSchema()] }
+    static var all: [any Migration] { [InitialSchema(), AddMeasuringPointName()] }
 }
 
 /// Creates every table the server uses. The final schema is documented in `docs/database-schema.md`.

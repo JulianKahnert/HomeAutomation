@@ -159,6 +159,80 @@ final class EntityStorageMySQLTests: XCTestCase {
         }
     }
 
+    // MARK: - measuring points
+
+    /// The revert of the migration needs a database without named properties (the old key allows one per level and type).
+    private func removeNamedProperties() {
+        addTeardownBlock { [app = app!] in
+            let named = try await EntityDbItem.query(on: app.db).filter(\.$name != nil).all().map { try $0.requireID() }
+            try await EntityChangeDbItem.query(on: app.db).filter(\.$entity.$id ~~ named).delete()
+            try await EntityDbItem.query(on: app.db).filter(\.$name != nil).delete()
+        }
+    }
+
+    func testMeasuringPointsOfOneRoomAreSeparatePropertiesAndOldRowsStayReadable() async throws {
+        removeNamedProperties()
+        let repository = app.entityStorageDbRepository
+        let room = try await room("Keller")
+        let unnamed = PropertyKey(room: room, type: .genericTemperature)
+        let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
+        let back = PropertyKey(room: room, type: .genericTemperature, name: "Rücklauf")
+        for (key, value) in [(unnamed, 10.0), (flow, 41.5), (back, 33.0), (flow, 42.0)] {
+            try await repository.add(EntityStorageItem(key: key, timestamp: Date(timeIntervalSince1970: 1_000 + value), value: .number(value), origin: .server)!)
+        }
+
+        let flowHistory = try await repository.getHistory(forAny: [flow], startDate: nil, limit: 10)
+        let backCurrent = try await repository.getCurrent(back)
+        let unnamedCurrent = try await repository.getCurrent(unnamed)
+        let keys = try await repository.getAllKeys()
+        let page = try await repository.historyPage(of: flow, start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 2_000), after: nil, limit: 10, includePrevious: false)
+        let missing = try await repository.historyPage(of: PropertyKey(room: room, type: .genericTemperature, name: "Nope"), start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 2_000), after: nil, limit: 10, includePrevious: false)
+
+        XCTAssertEqual(flowHistory.compactMap { $0.value }, [.number(42), .number(41.5)])
+        XCTAssertEqual(flowHistory.map(\.key), [flow, flow])
+        XCTAssertEqual(backCurrent?.value, .number(33))
+        XCTAssertEqual(unnamedCurrent?.value, .number(10))
+        XCTAssertEqual(Set(keys.filter { $0.type == .genericTemperature }), [unnamed, flow, back])
+        XCTAssertEqual(page?.changes.count, 2)
+        XCTAssertNil(missing)
+        let rows = try await EntityDbItem.query(on: app.db).filter(\.$characteristicType == "genericTemperature").count()
+        XCTAssertEqual(rows, 3)
+    }
+
+    func testTheMigrationKeepsExistingRowsWithoutAName() async throws {
+        removeNamedProperties()
+        let repository = app.entityStorageDbRepository
+        let room = try await room("Keller")
+        let unnamed = PropertyKey(room: room, type: .genericTemperature)
+        try await AddMeasuringPointName().revert(on: app.db)
+        // a row of the old schema: the model already has the column, so it goes in by SQL
+        let sql = try XCTUnwrap(app.db as? SQLDatabase)
+        let entityId = UUID()
+        try await sql.raw("INSERT INTO \(ident: EntityDbItem.schema) (\(ident: "id"), \(ident: "characteristicType"), \(ident: "roomId")) VALUES (\(bind: entityId), 'genericTemperature', \(bind: room.raw))").run()
+        try await sql.raw("INSERT INTO \(ident: EntityChangeDbItem.schema) (\(ident: "entityId"), \(ident: "timestamp"), \(ident: "number"), \(ident: "origin")) VALUES (\(bind: entityId), \(bind: Date(timeIntervalSince1970: 1_000)), 10, 'server')").run()
+
+        try await AddMeasuringPointName().prepare(on: app.db)
+
+        let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
+        try await repository.add(EntityStorageItem(key: flow, timestamp: Date(timeIntervalSince1970: 1_001), value: .number(41), origin: .server)!)
+        let old = try await repository.getCurrent(unnamed)
+        XCTAssertEqual(old?.value, .number(10))
+        XCTAssertNil(old?.key.name)
+        let named = try await repository.getCurrent(flow)
+        XCTAssertEqual(named?.value, .number(41))
+        // the unique key still holds one property per level, type and name
+        let duplicate = EntityDbItem(key: flow)
+        do {
+            try await duplicate.save(on: app.db)
+            XCTFail("A second row of the same measuring point was accepted")
+        } catch {}
+        let duplicateUnnamed = EntityDbItem(key: unnamed)
+        do {
+            try await duplicateUnnamed.save(on: app.db)
+            XCTFail("A second row without a name was accepted")
+        } catch {}
+    }
+
     func testOldTableIsGone() async throws {
         let repository = app.entityStorageDbRepository
         let id = try await key("Lamp", .switcher)

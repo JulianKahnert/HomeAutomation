@@ -86,7 +86,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
         case .room(let id): query.filter(\.$roomId == id.raw)
         case .home(let id): query.filter(\.$homeId == id.raw)
         }
-        return try await ownerQuery.first()
+        return try await ownerQuery.filter(\.$name == key.name).first()
     }
 
     /// The entry of a property; created on first sight. The key is the identity, so a renamed or moved device keeps its
@@ -120,7 +120,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
 
     /// One conditional UPDATE: the time only moves forward.
     func recordLastReport(of key: PropertyKey, at date: Date) async throws {
-        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue)
+        let query = EntityDbItem.query(on: database()).filter(\.$characteristicType == key.type.rawValue).filter(\.$name == key.name)
         let owned: QueryBuilder<EntityDbItem>
         switch key.owner {
         case .function(let id): owned = query.filter(\.$functionId == id.raw)
@@ -221,6 +221,7 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
             for key in keys {
                 any.group(.and) { one in
                     one.filter(EntityDbItem.self, \.$characteristicType == key.type.rawValue)
+                    one.filter(EntityDbItem.self, \.$name == key.name)
                     switch key.owner {
                     case .function(let id): one.filter(EntityDbItem.self, \.$functionId == id.raw)
                     case .room(let id): one.filter(EntityDbItem.self, \.$roomId == id.raw)

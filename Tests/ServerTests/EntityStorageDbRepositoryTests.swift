@@ -22,7 +22,8 @@ struct EntityStorageMappingTests {
         (.energyPrice, .number(0.31)),
         (.deadline, .text("running 1800000000.0")), (.fireplaceState, .bool(true)), (.fireplaceQuestion, .text("overdue 1800000000.0")),
         (.heatingSetPoint, .number(20.5)), (.hotWaterTemperature, .number(48)), (.waterPressure, .number(1.7)),
-        (.gasMeterReading, .number(44313.321)), (.electricityImportReading, .number(12345.6)), (.electricityExportReading, .number(2345.6))
+        (.gasMeterReading, .number(44313.321)), (.electricityImportReading, .number(12345.6)), (.electricityExportReading, .number(2345.6)),
+        (.genericTemperature, .number(41.5))
     ]
 
     @Test("every value kind is covered by a sample")

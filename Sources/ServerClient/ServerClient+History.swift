@@ -125,7 +125,7 @@ extension EntityHistoryItem {
 
 extension Components.Schemas.PropertyKeyRef {
     init(_ key: PropertyKey) {
-        self.init(level: key.owner.level.rawValue, id: key.owner.rawID.uuidString, characteristicType: key.type.rawValue)
+        self.init(level: key.owner.level.rawValue, id: key.owner.rawID.uuidString, characteristicType: key.type.rawValue, name: key.name)
     }
 }
 
@@ -134,6 +134,6 @@ extension PropertyKey {
     init?(_ ref: Components.Schemas.PropertyKeyRef) {
         guard let level = PropertyOwner.Level(rawValue: ref.level), let id = UUID(uuidString: ref.id),
               let type = CharacteristicsType(rawValue: ref.characteristicType) else { return nil }
-        self.init(owner: PropertyOwner(level: level, id: id), type: type)
+        self.init(owner: PropertyOwner(level: level, id: id), type: type, name: ref.name)
     }
 }

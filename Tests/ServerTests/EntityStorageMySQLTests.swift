@@ -207,6 +207,35 @@ final class EntityStorageMySQLTests: XCTestCase {
         XCTAssertEqual(rows, 3)
     }
 
+    /// Spec 003 seam: `HomeManager.report` to the database. Two names in one room stay two properties with their own history.
+    func testReportsOfTwoMeasuringPointsOfOneRoomReachTheDatabaseSeparately() async throws {
+        try removeNamedProperties()
+        let repository = app.entityStorageDbRepository
+        let room = try await room("Keller")
+        let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
+        let back = PropertyKey(room: room, type: .genericTemperature, name: "Rücklauf")
+        let homeManager = await HomeManager(getAdapter: { nil },
+                                            storageRepo: repository,
+                                            notificationSender: SilentSender(),
+                                            location: Location(latitude: 52.52, longitude: 13.405))
+
+        _ = try await homeManager.report(flow, value: .number(41.5))
+        _ = try await homeManager.report(back, value: .number(33))
+
+        // the write to the database follows the report asynchronously
+        var flowHistory: [EntityStorageItem] = []
+        var backHistory: [EntityStorageItem] = []
+        for _ in 0 ..< 50 where flowHistory.isEmpty || backHistory.isEmpty {
+            try await Task.sleep(for: .milliseconds(100))
+            flowHistory = try await repository.getHistory(forAny: [flow], startDate: nil, limit: 10)
+            backHistory = try await repository.getHistory(forAny: [back], startDate: nil, limit: 10)
+        }
+        XCTAssertEqual(flowHistory.compactMap(\.value), [.number(41.5)])
+        XCTAssertEqual(backHistory.compactMap(\.value), [.number(33)])
+        let rows = try await EntityDbItem.query(on: app.db).filter(\.$characteristicType == "genericTemperature").count()
+        XCTAssertEqual(rows, 2)
+    }
+
     func testTheMigrationKeepsExistingRowsWithoutAName() async throws {
         try removeNamedProperties()
         let repository = app.entityStorageDbRepository

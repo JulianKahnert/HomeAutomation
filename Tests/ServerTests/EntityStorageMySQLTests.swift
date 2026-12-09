@@ -161,7 +161,7 @@ final class EntityStorageMySQLTests: XCTestCase {
 
     // MARK: - measuring points
 
-    /// The revert of the migration needs a database without named properties (the old key allows one per level and type).
+    /// The old key below allows one property per level and type, so no named property may stay in the table.
     private func removeNamedProperties() throws {
         let app = try XCTUnwrap(app)
         addTeardownBlock {
@@ -169,6 +169,13 @@ final class EntityStorageMySQLTests: XCTestCase {
             try await EntityChangeDbItem.query(on: app.db).filter(\.$entity.$id ~~ named).delete()
             try await EntityDbItem.query(on: app.db).filter(\.$name != nil).delete()
         }
+    }
+
+    /// The statements of `scripts/migrations/add-measuring-point-name.sql`.
+    private func measuringPointScript() throws -> [String] {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let script = try String(contentsOf: root.appendingPathComponent("scripts/migrations/add-measuring-point-name.sql"), encoding: .utf8)
+        return HistoryMoveFixture.statements(in: script)
     }
 
     func testMeasuringPointsOfOneRoomAreSeparatePropertiesAndOldRowsStayReadable() async throws {
@@ -205,14 +212,15 @@ final class EntityStorageMySQLTests: XCTestCase {
         let repository = app.entityStorageDbRepository
         let room = try await room("Keller")
         let unnamed = PropertyKey(room: room, type: .genericTemperature)
-        try await AddMeasuringPointName().revert(on: app.db)
-        // a row of the old schema: the model already has the column, so it goes in by SQL
+        // the shape before the column existed
         let sql = try XCTUnwrap(app.db as? SQLDatabase)
+        try await sql.raw("ALTER TABLE entities DROP INDEX uq_entities_owner_type_name, DROP COLUMN nameKey, DROP COLUMN name, ADD CONSTRAINT uq_entities_owner_type UNIQUE (ownerId, characteristicType)").run()
+        // a row of the old schema
         let entityId = UUID()
         try await sql.raw("INSERT INTO \(ident: EntityDbItem.schema) (\(ident: "id"), \(ident: "characteristicType"), \(ident: "roomId")) VALUES (\(bind: entityId), 'genericTemperature', \(bind: room.raw))").run()
         try await sql.raw("INSERT INTO \(ident: EntityChangeDbItem.schema) (\(ident: "entityId"), \(ident: "timestamp"), \(ident: "number"), \(ident: "origin")) VALUES (\(bind: entityId), \(bind: Date(timeIntervalSince1970: 1_000)), 10, 'server')").run()
 
-        try await AddMeasuringPointName().prepare(on: app.db)
+        try await HistoryMoveFixture.run(measuringPointScript(), on: sql)
 
         let flow = PropertyKey(room: room, type: .genericTemperature, name: "Vorlauf")
         try await repository.add(XCTUnwrap(EntityStorageItem(key: flow, timestamp: Date(timeIntervalSince1970: 1_001), value: .number(41), origin: .server)))
@@ -223,15 +231,23 @@ final class EntityStorageMySQLTests: XCTestCase {
         XCTAssertEqual(named?.value, .number(41))
         // the unique key still holds one property per level, type and name
         let duplicate = EntityDbItem(key: flow)
-        do {
+        await assertThrowsAsync("A second row of the same measuring point was accepted") {
             try await duplicate.save(on: app.db)
-            XCTFail("A second row of the same measuring point was accepted")
-        } catch {}
+        }
         let duplicateUnnamed = EntityDbItem(key: unnamed)
-        do {
+        await assertThrowsAsync("A second row without a name was accepted") {
             try await duplicateUnnamed.save(on: app.db)
-            XCTFail("A second row without a name was accepted")
-        } catch {}
+        }
+    }
+
+    private func assertThrowsAsync(_ message: String, _ body: () async throws -> Void) async {
+        var failure: Error?
+        do {
+            try await body()
+        } catch {
+            failure = error
+        }
+        XCTAssertNotNil(failure, message)
     }
 
     func testOldTableIsGone() async throws {

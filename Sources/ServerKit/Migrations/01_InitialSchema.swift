@@ -10,7 +10,7 @@ import Vapor
 /// The migrations of the server, in order. A new database starts from the one initial schema;
 /// the data of an old database is moved over by a separate script, never by a migration.
 enum ServerMigrations {
-    static var all: [any Migration] { [InitialSchema(), AddMeasuringPointName()] }
+    static var all: [any Migration] { [InitialSchema()] }
 }
 
 /// Creates every table the server uses. The final schema is documented in `docs/database-schema.md`.
@@ -227,7 +227,10 @@ struct InitialSchema: AsyncMigration {
 
     /// The level an entity's history hangs on (ADR-011): a function, a room or a home, exactly one. Added after the
     /// directory tables because it references them. `ownerId` is generated from the three and carries the unique key with
-    /// the characteristic type: one property per level and type. The SQL for an existing database is in the migration plan.
+    /// the characteristic type and the optional measuring point name (ADR-014): one property per level, type and name. `name` stays
+    /// `NULL` for a property that is the only one of its type on its level; MySQL treats `NULL`s in a unique key as distinct, so
+    /// the key runs over the generated `nameKey` (the name, `''` for none). The SQL for an existing database is in the migration plan,
+    /// the one for `name` in `scripts/migrations/add-measuring-point-name.sql`.
     private func addEntityLevels(on database: Database, sql: any SQLDatabase) async throws {
         try await database.schema(EntityDbItem.schema)
             .field("functionId", .uuid, .references(DeviceFunctionDbItem.schema, "id", onDelete: .restrict))
@@ -237,9 +240,11 @@ struct InitialSchema: AsyncMigration {
         try await sql.raw("""
             ALTER TABLE \(ident: EntityDbItem.schema)
             ADD COLUMN \(ident: "ownerId") BINARY(16) GENERATED ALWAYS AS (COALESCE(\(ident: "functionId"), \(ident: "roomId"), \(ident: "homeId"))) STORED NOT NULL,
+            ADD COLUMN \(ident: "name") VARCHAR(64) NULL,
+            ADD COLUMN \(ident: "nameKey") VARCHAR(64) GENERATED ALWAYS AS (COALESCE(\(ident: "name"), '')) STORED NOT NULL,
             ADD CONSTRAINT \(ident: "chk_entities_one_level")
             CHECK ((\(ident: "functionId") IS NOT NULL) + (\(ident: "roomId") IS NOT NULL) + (\(ident: "homeId") IS NOT NULL) = 1),
-            ADD CONSTRAINT \(ident: "uq_entities_owner_type") UNIQUE (\(ident: "ownerId"), \(ident: "characteristicType"))
+            ADD CONSTRAINT \(ident: "uq_entities_owner_type_name") UNIQUE (\(ident: "ownerId"), \(ident: "characteristicType"), \(ident: "nameKey"))
             """).run()
     }
 

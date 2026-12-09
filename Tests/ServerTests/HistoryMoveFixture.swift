@@ -157,7 +157,7 @@ extension HistoryMoveFixture {
     /// with a CHECK of at most one (no `ownerId`, no unique key over the level), and `journal` has the name columns
     /// `entityPlaceId`, `entityName`, `entityCharacteristicsName` with `idx_journal_kind_place_timestamp` instead of the
     /// level and owner. Nothing else differs, so the schema step below must end in the shape of a fresh database. The columns
-    /// `name` and `nameKey` of `AddMeasuringPointName` stay: the model reads them, and in production that migration runs after the move.
+    /// `name` and `nameKey` stay: the model reads them, and in production the script `add-measuring-point-name.sql` runs on its own.
     static let legacyShapeStatements: [String] = statements(in: #"""
         ALTER TABLE entities DROP CHECK chk_entities_one_level;
         ALTER TABLE entities DROP INDEX uq_entities_owner_type_name, DROP COLUMN ownerId;

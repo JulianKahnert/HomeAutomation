@@ -134,6 +134,9 @@ A function without a device (`deviceFunctions.deviceId` is NULL): the history of
 **Property** (Eigenschaft)
 A single measurement or state: motion, battery level, price, plan target. It hangs on one level of the model, a home, a room or a function, and is addressed by its `PropertyKey`: the level with its own id type (`HomeID`, `RoomID`, `FunctionID`) plus the type of the property. Its origin does not change that. The old `EntityId` (room, accessory and service names) and `PlaceId` are gone.
 
+**Measuring point** (Messstelle)
+The optional name of a property (`PropertyKey.name`) when a room or a home holds several values of one type, for example the flow and the return temperature of the heat pump in the cellar (`genericTemperature`, named "Vorlauf" and "Rücklauf"). Without a measuring point a property is unique by level and type; with one, the name is part of its identity, its coding and its description (ADR-014, extending ADR-010). A payload without a name is read without one. It exists only for server-owned properties, and `GET /properties` and the history query filter by it.
+
 **Query** (Abfrage)
 How an automation names places: home, room, a kind of property and optionally a device and a function (`FunctionQuery`; the configuration writes a `DeviceQuery` without the kind, each device class adds its kind). A query is resolved at each event and each command against the current state of the model, never stored as an entity id. Several hits are the normal case: every hit triggers, every hit is commanded; "is it open" means any hit. A query without a hit refuses a deploy (HTTP 422, the queries are named). A device moved to another room no longer fits the queries of its old room, from its next report on.
 _Avoid_: entity id (for what an automation names)

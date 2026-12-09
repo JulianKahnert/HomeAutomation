@@ -213,7 +213,7 @@ public struct ValueDescriptor: Sendable, Equatable {
             return number(unit: UnitTemperature.celsius)
         case .energyPrice:
             return number(unit: UnitEnergyPrice.eurosPerKilowattHour)
-        case .heatingSetPoint, .hotWaterTemperature:
+        case .heatingSetPoint, .hotWaterTemperature, .genericTemperature:
             return number(unit: UnitTemperature.celsius)
         case .waterPressure:
             return number(unit: UnitPressure.bars)

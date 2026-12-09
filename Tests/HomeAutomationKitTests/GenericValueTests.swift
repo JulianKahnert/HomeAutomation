@@ -41,7 +41,7 @@ struct GenericValueTests {
             .init(key: id(.deadline), timestamp: date, deadline: .overdue(since: date)),
             .init(key: id(.fireplaceState), timestamp: date, isFireplaceOn: true),
             .init(key: id(.fireplaceQuestion), timestamp: date, deadline: .running(until: date))
-        ] + [CharacteristicsType.heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading].compactMap {
+        ] + [CharacteristicsType.heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading, .genericTemperature].compactMap {
             // No typed initializer: these kinds are only reported by plugins and read through the generic value.
             EntityStorageItem(key: id($0), timestamp: date, value: .number(20.5))
         }

@@ -59,19 +59,25 @@ public enum PropertyOwner: Hashable, Sendable, Codable, CustomStringConvertible 
 }
 
 /// What one value series is stored and addressed under: the level it hangs on plus its type (glossary: Eigenschaft). It
-/// needs no identity of its own and carries no name, so a renamed or moved device keeps its key (ADR-010).
+/// needs no identity of its own and carries no device name, so a renamed or moved device keeps its key (ADR-010). The one
+/// exception is the optional `name` of a measuring point (glossary: Messstelle, ADR-014): it tells several values of one type
+/// on one level apart, such as the flow and the return temperature of a room. Every other key has none.
 public struct PropertyKey: Hashable, Sendable, Codable, CustomStringConvertible {
     public let owner: PropertyOwner
     public let type: CharacteristicsType
+    /// The name of the measuring point; `nil` for every property that is the only one of its type on its level. A payload
+    /// without it decodes to `nil`, and `nil` is not encoded.
+    public let name: String?
 
-    public init(owner: PropertyOwner, type: CharacteristicsType) {
+    public init(owner: PropertyOwner, type: CharacteristicsType, name: String? = nil) {
         self.owner = owner
         self.type = type
+        self.name = name
     }
 
-    public init(function: FunctionID, type: CharacteristicsType) { self.init(owner: .function(function), type: type) }
-    public init(room: RoomID, type: CharacteristicsType) { self.init(owner: .room(room), type: type) }
-    public init(home: HomeID, type: CharacteristicsType) { self.init(owner: .home(home), type: type) }
+    public init(function: FunctionID, type: CharacteristicsType, name: String? = nil) { self.init(owner: .function(function), type: type, name: name) }
+    public init(room: RoomID, type: CharacteristicsType, name: String? = nil) { self.init(owner: .room(room), type: type, name: name) }
+    public init(home: HomeID, type: CharacteristicsType, name: String? = nil) { self.init(owner: .home(home), type: type, name: name) }
 
     /// The function the property hangs on; `nil` for a property of a room or a home.
     public var function: FunctionID? {
@@ -79,7 +85,7 @@ public struct PropertyKey: Hashable, Sendable, Codable, CustomStringConvertible 
         return nil
     }
 
-    public var description: String { "\(owner)/\(type.rawValue)" }
+    public var description: String { "\(owner)/\(type.rawValue)" + (name.map { "[\($0)]" } ?? "") }
 }
 
 /// Where a report came from, by names, at the moment of the report (ADR-011): a device that moved reports from its new room,

@@ -385,7 +385,8 @@ public func configure(_ app: Application, plugins: [any ServerPlugin] = []) asyn
 }
 
 /// `serve` (also the default without a command, or with only options) runs the server; every other command is a one-off.
-func startsRuntime(arguments: [String]) -> Bool {
+/// A package that passes plugins to ``runServer(plugins:)`` asks this first: a one-off command needs none of them.
+public func startsRuntime(arguments: [String]) -> Bool {
     guard let command = arguments.dropFirst().first else { return true }
     return command == "serve" || command.hasPrefix("-")
 }

@@ -108,4 +108,14 @@ final class MeasuringPointEndpointTests: XCTestCase {
         XCTAssertEqual((flow?.first?["key"] as? [String: Any])?["name"] as? String, "Vorlauf")
         XCTAssertEqual((flow?.first?["current"] as? [String: Any])?["n"] as? Double, 41.5)
     }
+
+    func testANameLongerThanTheColumnIsRejected() async throws {
+        let tooLong = String(repeating: "x", count: PropertyKey.maxNameLength + 1)
+        let result = try await history(of: tooLong)
+        XCTAssertEqual(result["status"] as? String, "invalidKey")
+        let exact = try await history(of: String(repeating: "x", count: PropertyKey.maxNameLength))
+        XCTAssertEqual(exact["status"] as? String, "unknownKey")
+        let problem = try await send(.GET, "/properties?name=\(tooLong)") as? [String: Any]
+        XCTAssertEqual(problem?["type"] as? String, "invalidName")
+    }
 }

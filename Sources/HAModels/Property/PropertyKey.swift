@@ -69,6 +69,9 @@ public struct PropertyKey: Hashable, Sendable, Codable, CustomStringConvertible 
     /// without it decodes to `nil`, and `nil` is not encoded.
     public let name: String?
 
+    /// The longest name the storage holds (`entities.name`, `maxLength` in `openapi.yaml`).
+    public static let maxNameLength = 64
+
     public init(owner: PropertyOwner, type: CharacteristicsType, name: String? = nil) {
         self.owner = owner
         self.type = type

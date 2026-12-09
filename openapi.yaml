@@ -330,10 +330,11 @@ paths:
             type: string
         - name: name
           in: query
-          description: Only properties with this measuring point name; a property without a name never matches.
+          description: Only properties with this measuring point name; a property without a name never matches. Longer than 64 characters is `400` `invalidName`.
           required: false
           schema:
             type: string
+            maxLength: 64
       responses:
         "200":
           description: The properties.
@@ -830,6 +831,7 @@ components:
           type: string
         name:
           type: string
+          maxLength: 64
           description: The name of a measuring point (for example `Vorlauf`), which tells several properties of one type on one level apart; absent for every other property, and a key without it never matches a named one.
 
     HistoryQuery:
@@ -903,7 +905,7 @@ components:
         status:
           type: string
           description: |
-            `ok`, `unknownKey` (the server knows no property under it), `invalidKey` (the level or id is malformed) or `truncated` (more entries follow, see `nextCursor`). A client treats another value like `ok` with what it carries.
+            `ok`, `unknownKey` (the server knows no property under it), `invalidKey` (the level or id is malformed, or the name is longer than 64 characters) or `truncated` (more entries follow, see `nextCursor`). A client treats another value like `ok` with what it carries.
         valueKind:
           type: string
           description: The value kind (the characteristic type).

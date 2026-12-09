@@ -40,6 +40,10 @@ extension OpenAPIController {
                 results[index] = .init(key: keyRef, status: "invalidKey", entries: [])
                 continue
             }
+            guard keyRef.name.map({ $0.count <= PropertyKey.maxNameLength }) ?? true else {
+                results[index] = .init(key: keyRef, status: "invalidKey", entries: [])
+                continue
+            }
             guard let type = CharacteristicsType(rawValue: keyRef.characteristicType) else {
                 results[index] = .init(key: keyRef, status: "unknownKey", entries: [])
                 continue
@@ -138,6 +142,9 @@ extension OpenAPIController {
             level = parsed
         } else {
             level = nil
+        }
+        if let name = query.name, name.count > PropertyKey.maxNameLength {
+            return Self.propertiesProblem("invalidName", "A measuring point name has at most \(PropertyKey.maxNameLength) characters")
         }
         func id(_ text: String?, _ name: String) throws -> UUID? {
             guard let text else { return nil }

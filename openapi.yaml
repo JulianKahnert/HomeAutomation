@@ -328,6 +328,12 @@ paths:
           required: false
           schema:
             type: string
+        - name: name
+          in: query
+          description: Only properties with this measuring point name; a property without a name never matches.
+          required: false
+          schema:
+            type: string
       responses:
         "200":
           description: The properties.
@@ -822,6 +828,9 @@ components:
           type: string
         characteristicType:
           type: string
+        name:
+          type: string
+          description: The name of a measuring point (for example `Vorlauf`), which tells several properties of one type on one level apart; absent for every other property, and a key without it never matches a named one.
 
     HistoryQuery:
       type: object

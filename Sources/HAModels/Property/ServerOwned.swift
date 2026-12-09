@@ -16,14 +16,14 @@ public extension PropertyKey {
 }
 
 public extension HomeManagable {
-    /// A property of `home`; `nil` while the directory does not know the home.
-    func key(home: HomeName, type: CharacteristicsType) async -> PropertyKey? {
-        await homeID(named: home).map { PropertyKey(home: $0, type: type) }
+    /// A property of `home`, of the measuring point `name` if given; `nil` while the directory does not know the home.
+    func key(home: HomeName, type: CharacteristicsType, name: String? = nil) async -> PropertyKey? {
+        await homeID(named: home).map { PropertyKey(home: $0, type: type, name: name) }
     }
 
-    /// A property of `room`; `nil` while the directory does not know the room.
-    func key(home: HomeName, room: RoomName, type: CharacteristicsType) async -> PropertyKey? {
-        await roomID(home: home, room: room).map { PropertyKey(room: $0, type: type) }
+    /// A property of `room`, of the measuring point `name` if given; `nil` while the directory does not know the room.
+    func key(home: HomeName, room: RoomName, type: CharacteristicsType, name: String? = nil) async -> PropertyKey? {
+        await roomID(home: home, room: room).map { PropertyKey(room: $0, type: type, name: name) }
     }
 
     /// The electricity price of `home`.

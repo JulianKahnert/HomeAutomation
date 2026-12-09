@@ -75,7 +75,8 @@ public struct PropertyKey: Hashable, Sendable, Codable, CustomStringConvertible 
         self.name = name
     }
 
-    public init(function: FunctionID, type: CharacteristicsType, name: String? = nil) { self.init(owner: .function(function), type: type, name: name) }
+    /// A function has no measuring point: a measuring point exists only for values the server owns, on a room or a home (ADR-014).
+    public init(function: FunctionID, type: CharacteristicsType) { self.init(owner: .function(function), type: type) }
     public init(room: RoomID, type: CharacteristicsType, name: String? = nil) { self.init(owner: .room(room), type: type, name: name) }
     public init(home: HomeID, type: CharacteristicsType, name: String? = nil) { self.init(owner: .home(home), type: type, name: name) }
 

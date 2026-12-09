@@ -55,7 +55,7 @@ final class EntityDbItem: Model, @unchecked Sendable {
     /// The key of the property; `nil` for a row of a type this server version does not know.
     var key: PropertyKey? {
         guard let type = CharacteristicsType(rawValue: characteristicType) else { return nil }
-        if let functionId { return PropertyKey(function: FunctionID(functionId), type: type, name: name) }
+        if let functionId { return PropertyKey(owner: .function(FunctionID(functionId)), type: type, name: name) }
         if let roomId { return PropertyKey(room: RoomID(roomId), type: type, name: name) }
         if let homeId { return PropertyKey(home: HomeID(homeId), type: type, name: name) }
         return nil

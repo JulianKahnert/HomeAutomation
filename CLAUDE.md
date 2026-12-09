@@ -259,7 +259,7 @@ enum Entrypoint {
 └─────────────────────────────────────────────────────────────┘
 ```
 
-The schema is one initial migration, documented in `docs/database-schema.md`. A new value kind costs a `CharacteristicsType` case, its descriptor and the adapter mapping (`CODING_STANDARDS.md`, "Database and API schema updates"); no migration, no model field.
+The schema is one initial migration (the only entry of `ServerMigrations.all`), documented in `docs/database-schema.md`; a schema change edits it, and an existing database gets a script by hand (`scripts/migrations/`). A new value kind costs a `CharacteristicsType` case, its descriptor and the adapter mapping (`CODING_STANDARDS.md`, "Database and API schema updates"); no migration, no model field.
 
 ## API direction
 

@@ -122,7 +122,7 @@ The database has one initial schema (`Sources/ServerKit/Migrations/01_InitialSch
 
 **Not needed for a new kind:** a migration, an `EntityDbItem` change, a change of `openapi.yaml`, of `EntityHistoryItem` or of the wire format. History items, the wire format and the charts carry whatever the descriptor says.
 
-**A schema change** (a new column or table, which a new kind does not need) edits `01_InitialSchema.swift` for a new database. An existing database gets a separate migration script by hand, as for the move from the old schema (`docs/database-schema.md`); the migration list stays one entry.
+**A schema change** (a new column or table, which a new kind does not need) edits `01_InitialSchema.swift` for a new database. An existing database gets a separate migration script by hand, as for the move from the old schema (`docs/database-schema.md`), kept in `scripts/migrations/`; the migration list stays one entry.
 
 #### Checklist
 

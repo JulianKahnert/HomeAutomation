@@ -80,7 +80,9 @@ final class EntityStorageDbRepository: StorageRepository, Sendable {
     }
 
     func findEntity(_ key: PropertyKey) async throws -> EntityDbItem? {
-        try await EntityDbItem.query(on: database()).filter(key: key).first()
+        let query = EntityDbItem.query(on: database())
+        query.filter(key: key)
+        return try await query.first()
     }
 
     /// The entry of a property; created on first sight. The key is the identity, so a renamed or moved device keeps its
@@ -339,7 +341,6 @@ extension EntityStorageDbRepository: EntityRetentionStore {
             }
     }
 }
-
 
 extension QueryBuilder {
     /// Narrows to the entity row of one property: its level, type and measuring point name (`NULL` for none). Works on a

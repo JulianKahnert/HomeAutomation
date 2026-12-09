@@ -12,7 +12,14 @@ public protocol NotificationSender: Sendable {
     /// and `threadIdentifier`, allowing the notification to be coalesced.
     ///
     /// - Parameter category: The notification category of the app, which gives the push its actions; `nil` for none.
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws
+    ///
+    /// - Parameter interruptionLevel: How hard the push tries to reach the user (``InterruptionLevel``); `nil` sends a plain alert
+    ///   without level and sound.
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws
+
+    /// Removes the delivered notifications of `id` (the `id` of ``sendNotification(title:message:id:category:interruptionLevel:)``)
+    /// from the notification centre of every device, by a silent background push.
+    func retractNotification(id: String) async throws
 
     /// Starts the Live Activity or updates the running one, delivered as `options` say.
     func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState,
@@ -25,6 +32,10 @@ public protocol NotificationSender: Sendable {
 
 extension NotificationSender {
     public func sendNotification(title: String, message: String, id: String) async throws {
-        try await sendNotification(title: title, message: message, id: id, category: nil)
+        try await sendNotification(title: title, message: message, id: id, category: nil, interruptionLevel: nil)
+    }
+
+    public func sendNotification(title: String, message: String, id: String, category: String?) async throws {
+        try await sendNotification(title: title, message: message, id: id, category: category, interruptionLevel: nil)
     }
 }

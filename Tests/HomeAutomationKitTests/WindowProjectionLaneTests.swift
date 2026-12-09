@@ -26,7 +26,9 @@ private actor SlowSender: NotificationSender {
         await eventually("the first send started") { sendsStarted > 0 }
     }
 
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws {}
+    func retractNotification(id: String) async throws {}
+
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws {}
 
     func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState,
                                                                        activityName: String,

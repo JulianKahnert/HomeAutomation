@@ -51,6 +51,15 @@ extension AppDelegate: UIApplicationDelegate {
         Self.store.send(.registerPushToken(token))
     }
 
+    /// The silent background push of a retract: removes the delivered notifications of the server's notification id.
+    public func application(_ application: UIApplication,
+                            didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        guard let id = userInfo["retractNotificationId"] as? String else { return .noData }
+        logger.info("Retracting notification", metadata: ["id": "\(id)"])
+        await Self.store.send(.retractNotification(id: id)).finish()
+        return .newData
+    }
+
     public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         logger.critical("Failed to register for remote notifications: \(error)")
     }

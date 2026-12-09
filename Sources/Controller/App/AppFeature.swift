@@ -74,6 +74,8 @@ struct AppFeature: Sendable {
         case startMonitoringLiveActivities
         case registerPushToken(PushToken)
         case clearDeliveredNotifications
+        /// A silent push of the server asks to remove the delivered notifications of this id.
+        case retractNotification(id: String)
         case registerForPushesIfAuthorized
 
         // Scene phase changes
@@ -172,6 +174,11 @@ struct AppFeature: Sendable {
                 return .run { _ in
                     guard await pushNotification.isAuthorized() else { return }
                     await pushNotification.registerForRemoteNotifications()
+                }
+
+            case let .retractNotification(id):
+                return .run { _ in
+                    await pushNotification.removeDeliveredNotifications(id)
                 }
 
             case .clearDeliveredNotifications:

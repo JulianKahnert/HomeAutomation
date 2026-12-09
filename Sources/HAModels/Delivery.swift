@@ -12,7 +12,10 @@ import Foundation
 public enum Delivery: Sendable {
     /// An alert push tagged with a stable `id` (`apns-collapse-id` and thread identifier).
     /// - Parameter category: The notification category of the app, which gives the push its actions; `nil` for none.
-    case push(title: String, message: String, id: String, category: String? = nil)
+    /// - Parameter interruptionLevel: How hard it tries to reach the user; `nil` sends the alert without a level and without sound.
+    case push(title: String, message: String, id: String, category: String? = nil, interruptionLevel: InterruptionLevel? = nil)
+    /// Removes the delivered notifications of this `id` from the notification centre of every device, by a silent background push.
+    case retract(id: String)
     /// Starts the Live Activity or updates the running one.
     /// - Parameter id: Names the delivery so `HomeManagable.lastNotificationDate(id:)` can tell when it was sent; `nil` for none.
     case liveActivity(contentState: any Encodable & Sendable, activityName: String, options: LiveActivityOptions, id: String? = nil)

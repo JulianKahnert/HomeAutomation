@@ -232,6 +232,10 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
 
     /// The notifications `deliver` was asked to send.
     private(set) var sentNotifications: [(title: String, message: String, id: String, category: String?)] = []
+    /// Per sent notification, its interruption level.
+    private(set) var sentInterruptionLevels: [InterruptionLevel?] = []
+    /// The ids `deliver` was asked to retract from the phones.
+    private(set) var retractedNotificationIds: [String] = []
 
     /// The Live Activity starts and updates `deliver` was asked to send.
     private(set) var sentLiveActivities: [(contentState: any Encodable & Sendable, activityName: String, options: LiveActivityOptions)] = []
@@ -242,7 +246,10 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
 
     func deliver(_ delivery: Delivery) async {
         switch delivery {
-        case let .push(title, message, id, category):
+        case .retract(let id):
+            retractedNotificationIds.append(id)
+        case let .push(title, message, id, category, interruptionLevel):
+            sentInterruptionLevels.append(interruptionLevel)
             sentNotificationTitles.append(title)
             sentNotifications.append((title, message, id, category))
             notificationDates[id] = Date()

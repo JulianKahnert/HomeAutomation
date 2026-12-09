@@ -208,7 +208,9 @@ private actor RecordingNotificationSender: NotificationSender {
     private(set) var ids: [String] = []
     private(set) var messages: [String] = []
 
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws {
+    func retractNotification(id: String) async throws {}
+
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws {
         ids.append(id)
         messages.append(message)
     }

@@ -667,7 +667,7 @@ public final class HomeManager: HomeManagable {
     nonisolated private static func record(_ delivery: Delivery, in journal: Journal) {
         let entry: (title: String, message: String, id: String)
         switch delivery {
-        case let .push(title, message, id, _):
+        case let .push(title, message, id, _, _):
             entry = (title, message, id)
         case let .liveActivity(_, _, options, id?):
             guard let alert = options.alert else { return }

@@ -132,6 +132,100 @@ struct SendNotificationTests {
         #expect(push.category == nil)
     }
 
+    private func retracting() -> SendNotification {
+        SendNotification("fireplace-window",
+                         when: .all([.isOn(testFireplaceRoom), .any([.isOpen(windowA), .isOpen(windowB)])]),
+                         title: "Kamin an, Fenster offen",
+                         message: "Bitte Fenster schließen",
+                         retractWhenCleared: true)
+    }
+
+    /// Runs the report through the automation as the service does: decide, then execute with the event.
+    private func run(_ automation: SendNotification, _ event: HomeEvent) async throws {
+        guard try await automation.shouldTrigger(with: event, using: homeManager) else { return }
+        try await AutomationRunContext.$event.withValue(event) { try await automation.execute(using: homeManager) }
+    }
+
+    @Test("The last window closing retracts the push that was sent")
+    func retractsWhenLastWindowCloses() async throws {
+        let automation = retracting()
+        setFireplace(isOn: true)
+        try await run(automation, set(window: windowA, open: true))
+        try await run(automation, set(window: windowA, open: false))
+
+        #expect(homeManager.sentNotifications.count == 1)
+        #expect(homeManager.retractedNotificationIds == ["send-notification|fireplace-window"])
+    }
+
+    @Test("The fireplace going off retracts the push")
+    func retractsWhenFireplaceGoesOff() async throws {
+        let automation = retracting()
+        set(window: windowA, open: true)
+        try await run(automation, setFireplace(isOn: true))
+        try await run(automation, setFireplace(isOn: false))
+
+        #expect(homeManager.retractedNotificationIds == ["send-notification|fireplace-window"])
+    }
+
+    @Test("A window closing while another one is open does not retract")
+    func noRetractWhileConditionHolds() async throws {
+        let automation = retracting()
+        setFireplace(isOn: true)
+        try await run(automation, set(window: windowA, open: true))
+        try await run(automation, set(window: windowB, open: true))
+        try await run(automation, set(window: windowA, open: false))
+
+        #expect(homeManager.retractedNotificationIds.isEmpty)
+    }
+
+    @Test("Nothing is retracted when this automation sent no push, and a push is retracted once")
+    func retractsOnlyAfterSending() async throws {
+        let automation = retracting()
+        setFireplace(isOn: true)
+        #expect(try await !automation.shouldTrigger(with: set(window: windowA, open: false), using: homeManager))
+
+        try await run(automation, set(window: windowA, open: true))
+        try await run(automation, set(window: windowA, open: false))
+        try await run(automation, setFireplace(isOn: false))
+
+        #expect(homeManager.retractedNotificationIds.count == 1)
+    }
+
+    @Test("Without retractWhenCleared a cleared condition retracts nothing")
+    func retractIsOffByDefault() async throws {
+        let automation = automation()
+        setFireplace(isOn: true)
+        try await run(automation, set(window: windowA, open: true))
+        #expect(try await !automation.shouldTrigger(with: set(window: windowA, open: false), using: homeManager))
+    }
+
+    @Test("A config without retractWhenCleared decodes with it off, one with it keeps it")
+    func retractCodable() throws {
+        let old = Data(#"{"sendNotification":{"_0":{"isActive":true,"name":"n","title":"t","message":"m","when":{"all":{"_0":[]}}}}}"#.utf8)
+        let decodedOld = try JSONDecoder().decode(AnyAutomation.self, from: old)
+        #expect((decodedOld.automation as? SendNotification)?.retractWhenCleared == false)
+
+        let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: retracting())))
+        #expect((decoded.automation as? SendNotification)?.retractWhenCleared == true)
+    }
+
+    @Test("The alert carries the configured interruption level, active by default")
+    func alertCarriesInterruptionLevel() async throws {
+        try await automation().execute(using: homeManager)
+        let loud = SendNotification("n", when: .isOn(testFireplaceRoom), title: "t", message: "m", interruptionLevel: .timeSensitive)
+        try await loud.execute(using: homeManager)
+        #expect(homeManager.sentInterruptionLevels == [.active, .timeSensitive])
+    }
+
+    @Test("The interruption level survives the config JSON and defaults to active")
+    func interruptionLevelCodable() throws {
+        let loud = SendNotification("n", when: .isOn(testFireplaceRoom), title: "t", message: "m", interruptionLevel: .passive)
+        let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: loud)))
+        #expect((decoded.automation as? SendNotification)?.interruptionLevel == .passive)
+        let old = Data(#"{"sendNotification":{"_0":{"isActive":true,"name":"n","title":"t","message":"m","when":{"all":{"_0":[]}}}}}"#.utf8)
+        #expect((try JSONDecoder().decode(AnyAutomation.self, from: old).automation as? SendNotification)?.interruptionLevel == .active)
+    }
+
     @Test("The condition survives the configuration JSON and its queries are found")
     func codable() throws {
         let decoded = try JSONDecoder().decode(AnyAutomation.self, from: JSONEncoder().encode(AnyAutomation.create(from: automation())))

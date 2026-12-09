@@ -25,6 +25,9 @@ struct PushNotificationDependency: Sendable {
 
     /// Clear all delivered notifications
     var clearDeliveredNotifications: @Sendable () async -> Void
+
+    /// Removes the delivered notifications whose identifier or thread identifier is `id`: the retract of a server push.
+    var removeDeliveredNotifications: @Sendable (_ id: String) async -> Void
 }
 
 // MARK: - Dependency Key Implementation
@@ -37,7 +40,8 @@ extension PushNotificationDependency: TestDependencyKey {
         requestAuthorization: { },
         isAuthorized: { false },
         registerForRemoteNotifications: { },
-        clearDeliveredNotifications: { }
+        clearDeliveredNotifications: { },
+        removeDeliveredNotifications: { _ in }
     )
 }
 
@@ -49,7 +53,7 @@ extension PushNotificationDependency: DependencyKey {
     static let liveValue: Self = {
         return Self(
             requestAuthorization: {
-                try await UNUserNotificationCenter.current().requestAuthorization(options: [.provisional])
+                try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
                 await UIApplication.shared.registerForRemoteNotifications()
             },
             isAuthorized: {
@@ -61,6 +65,13 @@ extension PushNotificationDependency: DependencyKey {
             },
             clearDeliveredNotifications: {
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            },
+            removeDeliveredNotifications: { id in
+                let center = UNUserNotificationCenter.current()
+                let matching = await center.deliveredNotifications().filter {
+                    $0.request.identifier == id || $0.request.content.threadIdentifier == id
+                }
+                center.removeDeliveredNotifications(withIdentifiers: matching.map(\.request.identifier))
             }
         )
     }()
@@ -71,7 +82,8 @@ extension PushNotificationDependency: DependencyKey {
         requestAuthorization: { },
         isAuthorized: { false },
         registerForRemoteNotifications: { },
-        clearDeliveredNotifications: { }
+        clearDeliveredNotifications: { },
+        removeDeliveredNotifications: { _ in }
     )
 }
 #endif

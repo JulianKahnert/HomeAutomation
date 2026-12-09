@@ -319,7 +319,9 @@ private final class EventLog: @unchecked Sendable {
 }
 
 struct SilentSender: NotificationSender {
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws {}
+    func retractNotification(id: String) async throws {}
+
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws {}
     func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState, activityName: String, options: LiveActivityOptions) async {}
     func endAllLiveActivities<ContentState: Encodable & Sendable>(ofActivityType activityType: String, finalContentState: ContentState) async {}
 }
@@ -327,7 +329,9 @@ struct SilentSender: NotificationSender {
 private actor EndRecordingSender: NotificationSender {
     private(set) var endedTypes: [String] = []
 
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws {}
+    func retractNotification(id: String) async throws {}
+
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws {}
     func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState, activityName: String, options: LiveActivityOptions) async {}
     func endAllLiveActivities<ContentState: Encodable & Sendable>(ofActivityType activityType: String, finalContentState: ContentState) async {
         endedTypes.append(activityType)

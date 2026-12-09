@@ -9,7 +9,9 @@ import Foundation
 import HAModels
 
 final class MockNotificationSender: NotificationSender, @unchecked Sendable {
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws {}
+    func retractNotification(id: String) async throws {}
+
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws {}
 
     func startOrUpdateLiveActivity<ContentState: Encodable & Sendable>(contentState: ContentState, activityName: String, options: LiveActivityOptions) async {}
 

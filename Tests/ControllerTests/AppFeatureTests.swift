@@ -88,6 +88,22 @@ struct AppFeatureTests {
         // No refresh actions should be dispatched
     }
 
+    @Test("retractNotification removes the delivered notifications of the id")
+    @MainActor
+    func retractsDeliveredNotifications() async {
+        let removed = LockIsolated<[String]>([])
+        let store = TestStore(initialState: AppFeature.State()) {
+            AppFeature()
+        } withDependencies: {
+            $0.pushNotification.removeDeliveredNotifications = { id in removed.withValue { $0.append(id) } }
+        }
+
+        await store.send(.retractNotification(id: "send-notification|kamin"))
+        await store.finish()
+
+        #expect(removed.value == ["send-notification|kamin"])
+    }
+
     @Test("registerForPushesIfAuthorized registers when the permission is granted")
     @MainActor
     func registersWhenAuthorized() async {

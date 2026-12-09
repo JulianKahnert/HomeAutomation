@@ -94,13 +94,41 @@ actor PushNotifcationService: NotificationSender {
         }
     }
 
-    func sendNotification(title: String, message: String, id: String, category: String?) async throws {
-        try await sendAlert(title: title, message: message, id: id, category: category)
+    func sendNotification(title: String, message: String, id: String, category: String?, interruptionLevel: InterruptionLevel?) async throws {
+        try await sendAlert(title: title, message: message, id: id, category: category, interruptionLevel: interruptionLevel)
+    }
+
+    /// The payload of a retract: the app removes the delivered notifications that carry this identifier or thread identifier,
+    /// the `id` as it was handed over (the collapse ID may be a hash of it).
+    private struct RetractPayload: Encodable, Sendable {
+        let retractNotificationId: String
+        let retractThreadId: String
+    }
+
+    func retractNotification(id: String) async throws {
+        let deviceTokens = try await DeviceToken
+            .query(on: database())
+            .filter(\.$tokenType == "pushNotification")
+            .all()
+        // A silent background push: no alert, delivered at the system's discretion (priority 5, which Apple requires).
+        let notification = APNSBackgroundNotification(expiration: .immediately,
+                                                      topic: notificationTopic,
+                                                      payload: RetractPayload(retractNotificationId: id, retractThreadId: id))
+        for deviceToken in deviceTokens {
+            do {
+                try await withDeadline { client in
+                    try await client.sendBackgroundNotification(notification, deviceToken: deviceToken.tokenString)
+                }
+            } catch {
+                if isCancellation(error) { throw CancellationError() }
+                await handleSendFailure(error, of: deviceToken, context: "retractNotification")
+            }
+        }
     }
 
     // MARK: - Private
 
-    private func sendAlert(title: String, message: String, id: String?, category: String? = nil) async throws {
+    private func sendAlert(title: String, message: String, id: String?, category: String? = nil, interruptionLevel: InterruptionLevel? = nil) async throws {
         let deviceTokens =
             try await DeviceToken
             .query(on: database())
@@ -115,6 +143,22 @@ actor PushNotifcationService: NotificationSender {
         )
 
         notification.category = category
+
+        if let interruptionLevel {
+            // Never critical: silent mode stays in charge.
+            switch interruptionLevel {
+            case .passive:
+                notification.interruptionLevel = .passive
+                notification.priority = .consideringDevicePower
+            case .active:
+                notification.interruptionLevel = .active
+                notification.sound = .default
+            case .timeSensitive:
+                notification.interruptionLevel = .timeSensitive
+                notification.relevanceScore = 1.0
+                notification.sound = .default
+            }
+        }
 
         if let id {
             notification.collapseID = Self.collapseID(for: id)

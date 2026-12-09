@@ -25,6 +25,7 @@ private final class FakeAPNSClient: APNSClientProtocol, Sendable {
     private let sent = Mutex<[String]>([])
     private let collapse = Mutex<[String]>([])
     private let gate = AsyncStream<Void>.makeStream()
+    private let recorded = Mutex<[(headers: [String: String], body: Data)]>([])
 
     init(_ behaviors: [String: Behavior] = [:]) {
         self.behaviors = behaviors
@@ -34,10 +35,17 @@ private final class FakeAPNSClient: APNSClientProtocol, Sendable {
 
     var collapseIDs: [String] { collapse.withLock { $0 } }
 
+    /// The headers and the JSON body of every request.
+    var requests: [(headers: [String: String], body: [String: Any])] {
+        recorded.withLock { $0 }.map { ($0.headers, (try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any] ?? [:]) }
+    }
+
     func openGate() { gate.continuation.finish() }
 
     func send(_ request: APNSRequest<some APNSMessage>) async throws -> APNSResponse {
         sent.withLock { $0.append(request.deviceToken) }
+        let body = (try? JSONEncoder().encode(request.message)) ?? Data()
+        recorded.withLock { $0.append((request.headers, body)) }
         if let id = request.collapseID { collapse.withLock { $0.append(id) } }
         switch behaviors[request.deviceToken] {
         case .none:
@@ -95,6 +103,73 @@ final class PushNotificationServiceTests: XCTestCase {
     }
 
     // MARK: alerts
+
+    func testTimeSensitiveAlertIsSentWithTheHighestPriorityAndSound() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("phone", token: "a")], client: client)
+
+        try await service.sendNotification(title: "t", message: "m", id: "1", category: nil, interruptionLevel: .timeSensitive)
+
+        let request = try XCTUnwrap(client.requests.first)
+        let aps = try XCTUnwrap(request.body["aps"] as? [String: Any])
+        XCTAssertEqual(aps["interruption-level"] as? String, "time-sensitive")
+        XCTAssertEqual(aps["relevance-score"] as? Double, 1.0)
+        XCTAssertEqual(aps["sound"] as? String, "default")
+        XCTAssertEqual(request.headers["apns-priority"], "10")
+    }
+
+    func testPassiveAlertIsSilentAndLowPriority() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("phone", token: "a")], client: client)
+
+        try await service.sendNotification(title: "t", message: "m", id: "1", category: nil, interruptionLevel: .passive)
+
+        let request = try XCTUnwrap(client.requests.first)
+        let aps = try XCTUnwrap(request.body["aps"] as? [String: Any])
+        XCTAssertEqual(aps["interruption-level"] as? String, "passive")
+        XCTAssertNil(aps["sound"])
+        XCTAssertEqual(request.headers["apns-priority"], "5")
+    }
+
+    func testActiveAlertPlaysTheDefaultSound() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("phone", token: "a")], client: client)
+
+        try await service.sendNotification(title: "t", message: "m", id: "1", category: nil, interruptionLevel: .active)
+
+        let aps = try XCTUnwrap(client.requests.first?.body["aps"] as? [String: Any])
+        XCTAssertEqual(aps["interruption-level"] as? String, "active")
+        XCTAssertEqual(aps["sound"] as? String, "default")
+        XCTAssertNil(aps["relevance-score"])
+    }
+
+    func testPlainAlertStaysSilentAndActive() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("phone", token: "a")], client: client)
+
+        try await service.sendNotification(title: "t", message: "m", id: "1", category: nil)
+
+        let aps = try XCTUnwrap(client.requests.first?.body["aps"] as? [String: Any])
+        XCTAssertNil(aps["interruption-level"])
+        XCTAssertNil(aps["sound"])
+    }
+
+    func testRetractIsASilentBackgroundPushWithTheNotificationId() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("phone", token: "a")], client: client)
+
+        try await service.retractNotification(id: "send-notification|kamin")
+
+        XCTAssertEqual(client.sentTokens, ["a"])
+        let request = try XCTUnwrap(client.requests.first)
+        XCTAssertEqual(request.headers["apns-push-type"], "background")
+        XCTAssertEqual(request.headers["apns-priority"], "5")
+        let aps = try XCTUnwrap(request.body["aps"] as? [String: Any])
+        XCTAssertEqual(aps["content-available"] as? Int, 1)
+        XCTAssertNil(aps["alert"])
+        XCTAssertEqual(request.body["retractNotificationId"] as? String, "send-notification|kamin")
+        XCTAssertEqual(request.body["retractThreadId"] as? String, "send-notification|kamin")
+    }
 
     func testPermanentRejectionDeletesTheToken() async throws {
         for reason in ["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken"] {

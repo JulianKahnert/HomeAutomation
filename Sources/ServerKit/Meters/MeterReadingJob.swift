@@ -11,11 +11,17 @@ import Shared
 /// Reads a cumulative meter from a ``MeterSource`` and reports it as a server-owned number (for a gas meter
 /// `.gasMeterReading` on the home) with the origin `.job(name)`.
 ///
+/// Each run asks the device for its latest raw value only (small and quick) and keeps it, with the run's time, in a window
+/// in memory (the last ``window``, at least ``rebaseAfter``). After a server start the window is empty; the first run tries
+/// once to fill it from the device's log (``MeterSource/history()``, big and slow) and starts empty, with a log at info,
+/// when that fails. The cadence must be at least the device's own interval between rounds (5 minutes for the camera):
+/// then two runs never read the same round, and ``minOccurrences`` of 2 means two different rounds. A shorter cadence would
+/// let one misread round count twice.
+///
 /// The server judges plausibility itself; the device's own verdict is ignored (its error text is not even read), because a
 /// camera misreads a dial the same wrong way again and again, so the wrong value can be the majority of a night. A misread
 /// upwards would lock in (every later true reading is then "below"), one downwards is harmless: the real consumption
-/// overtakes it. Per run, among the device's readings of the last ``window`` (by the server's clock; the device's own date
-/// is checked against it, after a reboot it says 1970):
+/// overtakes it. Per run, among the readings of the window (by the server's clock):
 /// 1. Only purely numeric raw values count (an unread dial is `N`).
 /// 2. A candidate is at least the last stored value and at most that plus ``maxRatePerHour`` times the hours since it was
 ///    stored. Without a stored value (the very first run) every value is a candidate.
@@ -49,6 +55,7 @@ public struct MeterReadingJob: ScheduledJob {
 
     private let key: @Sendable () async -> PropertyKey?
     private let source: any MeterSource
+    private let samples = SampleWindow()
     private let current: @Sendable (PropertyKey) async -> EntityStorageItem?
     private let report: @Sendable (PropertyKey, Value, Origin) async throws -> Bool
     private let logger: Logger
@@ -56,8 +63,8 @@ public struct MeterReadingJob: ScheduledJob {
     /// How much shorter than ``rebaseAfter`` the device's log may be and still count as covering it (the device logs every
     /// few minutes and the job runs on its own cadence).
     private static let coverageSlack: TimeInterval = 10 * 60
-    /// The device's clock may run a little ahead of the server's.
-    private static let clockTolerance: TimeInterval = 10 * 60
+    /// The device's interval between two rounds (AI-on-the-edge-device default).
+    private static let deviceInterval: TimeInterval = 5 * 60
 
     /// - Parameters:
     ///   - key: The property the reading is stored on, `nil` while the directory does not know it.
@@ -114,16 +121,13 @@ public struct MeterReadingJob: ScheduledJob {
         guard let key = await key() else {
             return unconfirmed("The directory does not know the home of the meter yet", context)
         }
-        let readings: [MeterReading]
+        await seedOnce(now: now)
         do {
-            readings = try await source.readings()
+            samples.add(MeterReading(timestamp: now, raw: try await source.currentRaw()))
         } catch {
             return unconfirmed("The meter device cannot be read: \(error)", context)
         }
-        // The device's date is only trusted when it is close to the server's: it says 1970 after a reboot.
-        let recent = readings.filter {
-            $0.timestamp > now.addingTimeInterval(-24 * 3600) && $0.timestamp <= now.addingTimeInterval(Self.clockTolerance)
-        }
+        let recent = samples.pruned(olderThan: now.addingTimeInterval(-max(window.timeInterval, rebaseAfter.timeInterval)))
         let windowStart = now.addingTimeInterval(-window.timeInterval)
         let inWindow = recent.filter { $0.timestamp > windowStart }
         let numeric = inWindow.compactMap { Self.number($0.raw) }
@@ -152,6 +156,22 @@ public struct MeterReadingJob: ScheduledJob {
         return unconfirmed("No reading confirmed \(minOccurrences) times in the last \(Int(window.timeInterval / 60)) min: "
                            + "\(inWindow.count) readings, \(numeric.count) numeric, \(unread) unread, "
                            + "\(numeric.count - candidates.count) out of range", context)
+    }
+
+    /// Fills the empty window from the device's log, once per server start; a failure starts it empty.
+    private func seedOnce(now: Date) async {
+        guard samples.claimSeeding() else { return }
+        do {
+            // The device's latest round is the one this run reads next: leave out what is newer than one device interval.
+            let span = max(window.timeInterval, rebaseAfter.timeInterval)
+            let seeded = try await source.history().filter {
+                $0.timestamp > now.addingTimeInterval(-span) && $0.timestamp <= now.addingTimeInterval(-Self.deviceInterval)
+            }
+            samples.add(seeded)
+            logger.info("The meter window starts with the device's log", metadata: ["job": "\(name)", "readings": "\(seeded.count)"])
+        } catch {
+            logger.info("The meter window starts empty, the device's log could not be read", metadata: ["job": "\(name)", "error": "\(error)"])
+        }
     }
 
     /// The new base when every numeric reading of the last ``rebaseAfter`` is below `stored` or all are above its upper rate
@@ -197,5 +217,26 @@ public struct MeterReadingJob: ScheduledJob {
     static func isNumeric(_ text: String) -> Bool {
         guard !text.isEmpty, text.contains(where: \.isASCII), text.filter({ $0 == "." }).count <= 1 else { return false }
         return text.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") } && text.contains { $0.isNumber }
+    }
+}
+
+/// The readings of the window, owned by the job.
+private final class SampleWindow: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [MeterReading] = []
+    private var seeding = false
+
+    /// `true` for the first caller only.
+    func claimSeeding() -> Bool { lock.withLock { defer { seeding = true }; return !seeding } }
+
+    func add(_ reading: MeterReading) { lock.withLock { items.append(reading) } }
+    func add(_ readings: [MeterReading]) { lock.withLock { items.append(contentsOf: readings) } }
+
+    /// Drops what is older than `limit` and returns what is left, oldest first.
+    func pruned(olderThan limit: Date) -> [MeterReading] {
+        lock.withLock {
+            items.removeAll { $0.timestamp <= limit }
+            return items.sorted { $0.timestamp < $1.timestamp }
+        }
     }
 }

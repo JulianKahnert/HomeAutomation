@@ -8,7 +8,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// One round of a meter device: what it read from the dials at a moment.
+/// One reading of a meter device: what it read from the dials at a moment.
 public struct MeterReading: Sendable, Equatable {
     /// When the device took the reading, by the device's clock: after a reboot it says 1970 until it knows the time, so a
     /// reader checks it against its own clock.
@@ -25,18 +25,25 @@ public struct MeterReading: Sendable, Equatable {
 
 /// Where a ``MeterReadingJob`` gets its readings from.
 public protocol MeterSource: Sendable {
-    /// The readings the device logged recently, in any order.
-    func readings() async throws -> [MeterReading]
+    /// The raw value of the device's latest round, as text (`44313.321`, unread digits `N`). Small and quick: the job asks
+    /// for it on every run.
+    func currentRaw() async throws -> String
+    /// The readings the device logged recently, in any order. Big and slow: the job asks for it once, to start with a
+    /// filled window after a server start, and goes on without it when it fails.
+    func history() async throws -> [MeterReading]
 }
 
-/// Reads the meter camera of the AI-on-the-edge-device firmware (ESP32-CAM) over HTTP: `GET <url>/data` answers the log of
-/// today (CSV, one line per round of the device, about every 5 minutes):
-/// `timestamp,numberName,rawValue,value,preValue,rate,changeAbsolute,errorText,digit confidences…`. Right after midnight
-/// that log is short, so the log of the day before (`GET <url>/fileserver/log/data/data_YYYY-MM-DD.csv`, the date by
-/// the server's calendar in `timeZone`) is read as well; it is optional, a failure to get it is ignored.
+/// Reads the meter camera of the AI-on-the-edge-device firmware (ESP32-CAM) over HTTP.
 ///
-/// Only the timestamp and the raw value of the number `numberName` are used: the device's own plausibility verdict
-/// (`value`, `preValue`, `rate`, `errorText`) is ignored, the job judges itself.
+/// - ``currentRaw()``: `GET <url>/json`, about 190 bytes: `{"main": {"value": "…", "raw": "44313.321", "pre": "…", "error": "…",
+///   "rate": "…", "timestamp": "…"}}`. Only `raw` is used. The `timestamp` there is the time of the device's last *valid*
+///   value, not of the round, so it says nothing about the raw value.
+/// - ``history()``: `GET <url>/data`, the log of today (CSV, one line per round, about every 5 minutes, about 30 KB, too slow
+///   for a run): `timestamp,numberName,rawValue,value,preValue,rate,changeAbsolute,errorText,digit confidences…`, plus
+///   yesterday's file (`GET <url>/fileserver/log/data/data_YYYY-MM-DD.csv`, the date by the server's calendar in `timeZone`);
+///   that one is optional, a failure to get it is ignored.
+///
+/// The device's own plausibility verdict (`value`, `pre`, `rate`, `error`) is ignored, the job judges itself.
 public struct AIOnTheEdgeSource: MeterSource {
     public struct ParseError: Error, Equatable, CustomStringConvertible {
         public let description: String
@@ -55,7 +62,22 @@ public struct AIOnTheEdgeSource: MeterSource {
         self.timeZone = timeZone
     }
 
-    public func readings() async throws -> [MeterReading] {
+    public func currentRaw() async throws -> String {
+        struct Entry: Decodable { let raw: String? }
+        let data = Data(try await fetch(url.appendingPathComponent("json")).utf8)
+        let entries: [String: Entry]
+        do {
+            entries = try JSONDecoder().decode([String: Entry].self, from: data)
+        } catch {
+            throw ParseError(description: "The meter device sent no readable JSON: \(error)")
+        }
+        guard let raw = entries[numberName]?.raw else {
+            throw ParseError(description: "The meter device's JSON has no raw value for the number \(numberName)")
+        }
+        return raw
+    }
+
+    public func history() async throws -> [MeterReading] {
         let today = try await fetch(url.appendingPathComponent("data"))
         var readings = Self.parse(csv: today, numberName: numberName)
         if let yesterday = Self.yesterday(from: Date(), in: timeZone),

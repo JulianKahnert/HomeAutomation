@@ -25,23 +25,23 @@ public struct MeterReading: Sendable, Equatable {
 
 /// Where a ``MeterReadingJob`` gets its readings from.
 public protocol MeterSource: Sendable {
-    /// The raw value of the device's latest round, as text (`44313.321`, unread digits `N`). Small and quick: the job asks
-    /// for it on every run.
+    /// The device's log: one reading per device round with the device's own timestamp, in any order. Big and slow (about
+    /// 30 KB, around 9 s for the camera). `since` is the oldest moment the caller cares about, `now` the server's time: a
+    /// source with a log per day reads the day before only when `since` lies on it.
+    func log(since: Date, now: Date) async throws -> [MeterReading]
+    /// The raw value of the device's latest round, as text (`44313.321`, unread digits `N`). Tiny and quick; the fallback
+    /// when ``log(since:now:)`` fails.
     func currentRaw() async throws -> String
-    /// The readings the device logged recently, in any order. Big and slow: the job asks for it once, to start with a
-    /// filled window after a server start, and goes on without it when it fails.
-    func history() async throws -> [MeterReading]
 }
 
 /// Reads the meter camera of the AI-on-the-edge-device firmware (ESP32-CAM) over HTTP.
 ///
-/// - ``currentRaw()``: `GET <url>/json`, about 190 bytes: `{"main": {"value": "…", "raw": "44313.321", "pre": "…", "error": "…",
-///   "rate": "…", "timestamp": "…"}}`. Only `raw` is used. The `timestamp` there is the time of the device's last *valid*
-///   value, not of the round, so it says nothing about the raw value.
-/// - ``history()``: `GET <url>/data`, the log of today (CSV, one line per round, about every 5 minutes, about 30 KB, too slow
-///   for a run): `timestamp,numberName,rawValue,value,preValue,rate,changeAbsolute,errorText,digit confidences…`, plus
-///   yesterday's file (`GET <url>/fileserver/log/data/data_YYYY-MM-DD.csv`, the date by the server's calendar in `timeZone`);
-///   that one is optional, a failure to get it is ignored.
+/// - ``log(since:now:)``: `GET <url>/data`, the log of today (CSV, one line per round, about every 5 minutes, about 30 KB):
+///   `timestamp,numberName,rawValue,value,preValue,rate,changeAbsolute,errorText,digit confidences…`, plus, only when `since`
+///   lies before midnight of today in `timeZone`, yesterday's file `GET <url>/fileserver/log/data/data_YYYY-MM-DD.csv`
+///   (optional, a failure to get it is ignored). Both with a 30 s timeout.
+/// - ``currentRaw()``: `GET <url>/json`, about 190 bytes: `{"main": {"value": "…", "raw": "44313.321", …}}`. Only `raw` is
+///   used. The `timestamp` there is the time of the device's last *valid* value, not of the round, so it is ignored.
 ///
 /// The device's own plausibility verdict (`value`, `pre`, `rate`, `error`) is ignored, the job judges itself.
 public struct AIOnTheEdgeSource: MeterSource {
@@ -77,14 +77,20 @@ public struct AIOnTheEdgeSource: MeterSource {
         return raw
     }
 
-    public func history() async throws -> [MeterReading] {
-        let today = try await fetch(url.appendingPathComponent("data"))
-        var readings = Self.parse(csv: today, numberName: numberName)
-        if let yesterday = Self.yesterday(from: Date(), in: timeZone),
+    public func log(since: Date, now: Date) async throws -> [MeterReading] {
+        var readings = Self.parse(csv: try await fetch(url.appendingPathComponent("data")), numberName: numberName)
+        if Self.needsYesterday(since: since, now: now, in: timeZone), let yesterday = Self.yesterday(from: now, in: timeZone),
            let text = try? await fetch(url.appendingPathComponent("fileserver/log/data/data_\(yesterday).csv")) {
             readings += Self.parse(csv: text, numberName: numberName)
         }
         return readings
+    }
+
+    /// Whether `since` lies before midnight of the day of `now` in `timeZone`.
+    static func needsYesterday(since: Date, now: Date, in timeZone: TimeZone) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return since < calendar.startOfDay(for: now)
     }
 
     private func fetch(_ url: URL) async throws -> String {

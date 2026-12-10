@@ -30,39 +30,46 @@ private final class LogCollector: LogHandler, @unchecked Sendable {
     }
 }
 
-/// The device at a moment: `/json` answers the raw value of its latest round, `/data` its log of today and yesterday.
+/// The device at a moment: `/data` answers its log of today (and yesterday's file when asked for), `/json` the raw value of its
+/// latest round.
 private final class ReplaySource: MeterSource, @unchecked Sendable {
     private let lock = NSLock()
     private var all: [MeterReading]
     private var now: Date = .distantPast
     private var failing = false
+    private var logFails = false
     private let daysBack: Int
-    /// Whether the log (`/data`) can be read; a real device often cannot deliver it in time.
-    var historyWorks = false
+    private(set) var asks: [(since: Date, now: Date)] = []
 
-    /// - Parameter daysBack: How many earlier days of the log the source also returns (the source reads yesterday's file as well).
+    /// - Parameter daysBack: 0: the device has no file of yesterday.
     init(_ readings: [MeterReading], daysBack: Int = 1) { all = readings; self.daysBack = daysBack }
 
-    func set(now: Date, failing: Bool = false) { lock.withLock { self.now = now; self.failing = failing } }
+    func set(now: Date, failing: Bool = false, logFails: Bool = false) {
+        lock.withLock { self.now = now; self.failing = failing; self.logFails = logFails }
+    }
 
     private struct Offline: Error {}
 
-    private func visible() throws -> [MeterReading] {
+    /// `/data` holds today's log of the device, which sits in UTC+1 in December.
+    private static func day(_ date: Date) -> Int { Int(((date.timeIntervalSince1970 + 3600) / 86_400).rounded(.down)) }
+
+    private func visible(includingYesterday: Bool) throws -> [MeterReading] {
         let (now, failing, all) = lock.withLock { (self.now, self.failing, self.all) }
         if failing { throw Offline() }
-        // `/data` holds today's log of the device, which sits in UTC+1 in December
-        func day(_ date: Date) -> Int { Int(((date.timeIntervalSince1970 + 3600) / 86_400).rounded(.down)) }
-        return all.filter { $0.timestamp <= now && (day(now) - daysBack...day(now)).contains(day($0.timestamp)) }
+        let first = Self.day(now) - (includingYesterday ? 1 : 0)
+        return all.filter { $0.timestamp <= now && (first...Self.day(now)).contains(Self.day($0.timestamp)) }
+    }
+
+    func log(since: Date, now: Date) async throws -> [MeterReading] {
+        let logFails = lock.withLock { asks.append((since, now)); return self.logFails }
+        if logFails { throw Offline() }
+        let midnight = Date(timeIntervalSince1970: Double(Self.day(now)) * 86_400 - 3600)
+        return try visible(includingYesterday: daysBack >= 1 && since < midnight)
     }
 
     func currentRaw() async throws -> String {
-        guard let latest = try visible().max(by: { $0.timestamp < $1.timestamp }) else { throw Offline() }
+        guard let latest = try visible(includingYesterday: true).max(by: { $0.timestamp < $1.timestamp }) else { throw Offline() }
         return latest.raw
-    }
-
-    func history() async throws -> [MeterReading] {
-        guard historyWorks else { throw Offline() }
-        return try visible()
     }
 }
 
@@ -112,9 +119,8 @@ private final class Replay: @unchecked Sendable {
     private(set) var failures = 0
     private(set) var outcomes: [(Date, JobOutcome)] = []
 
-    init(readings: [MeterReading], startedAt: Date, stored: Double?, window: Duration = .hours(3), daysBack: Int = 1, seeded: Bool = false, key: PropertyKey, logger: Logger = Logger(label: "test")) {
+    init(readings: [MeterReading], startedAt: Date, stored: Double?, window: Duration = .hours(3), daysBack: Int = 1, key: PropertyKey, logger: Logger = Logger(label: "test")) {
         source = ReplaySource(readings, daysBack: daysBack)
-        source.historyWorks = seeded
         store = MeterStore(start: stored, at: startedAt, key: key)
         self.startedAt = startedAt
         let store = store
@@ -126,8 +132,8 @@ private final class Replay: @unchecked Sendable {
     }
 
     @discardableResult
-    func run(at now: Date, deviceFailing: Bool = false) async throws -> JobOutcome {
-        source.set(now: now, failing: deviceFailing)
+    func run(at now: Date, deviceFailing: Bool = false, logFails: Bool = false) async throws -> JobOutcome {
+        source.set(now: now, failing: deviceFailing, logFails: logFails)
         store.now = now
         let outcome = try await job.run(JobRunContext(plannedAt: now, lastSuccessAt: lastSuccessAt, consecutiveFailures: failures, startedAt: startedAt))
         outcomes.append((now, outcome))
@@ -331,64 +337,102 @@ struct MeterReadingJobTests {
         #expect(await store.reports.isEmpty)
     }
 
-    // MARK: window of the job
+    // MARK: log and fallback
 
-    @Test func theFirstRunSeedsTheWindowFromTheDevicesLog() async throws {
-        let log = Self.readings(["44313.500", "44313.500", "44313.500"])
+    /// Scripted answers: per run the log (or `nil`: it fails) and the current raw value (or `nil`: it fails).
+    private actor Script: MeterSource {
+        struct Offline: Error {}
+        var runs: [(log: [MeterReading]?, raw: String?)]
+        private(set) var sinces: [Date] = []
+        init(_ runs: [(log: [MeterReading]?, raw: String?)]) { self.runs = runs }
+        func log(since: Date, now: Date) async throws -> [MeterReading] {
+            sinces.append(since)
+            guard let log = runs[0].log else { throw Offline() }
+            runs.removeFirst()
+            return log
+        }
+        func currentRaw() async throws -> String {
+            let run = runs.removeFirst()
+            guard let raw = run.raw else { throw Offline() }
+            return raw
+        }
+    }
+
+    private func scripted(_ runs: [(log: [MeterReading]?, raw: String?)], store: Store = Store(), logger: Logger = Logger(label: "test")) -> (MeterReadingJob, Script, Store) {
+        let script = Script(runs)
+        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: script, cadence: .minutes(10),
+                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil },
+                                  report: { await store.add($0, $1, $2); return true }, logger: logger)
+        return (job, script, store)
+    }
+
+    private func at(_ minutes: Double) -> Date { Self.now.addingTimeInterval(minutes * 60) }
+
+    @Test func theJobAsksForTheLogSinceTheStartOfItsWindow() async throws {
+        let (job, script, _) = scripted([(Self.readings(["1.0"]), nil)])
+        _ = try await job.run(Self.context())
+        #expect(await script.sinces == [Self.now.addingTimeInterval(-3 * 3600)]) // the window of three hours is longer than the re-base span
+    }
+
+    @Test func yesterdaysFileIsFetchedOnlyWhenTheSpanReachesBeforeMidnight() {
+        let berlin = TimeZone(identifier: "Europe/Berlin")!
+        let now = date("2026-12-10T02:00:00+0100")
+        #expect(AIOnTheEdgeSource.needsYesterday(since: date("2026-12-09T23:00:00+0100"), now: now, in: berlin))
+        #expect(!AIOnTheEdgeSource.needsYesterday(since: date("2026-12-10T00:00:00+0100"), now: now, in: berlin))
+        #expect(!AIOnTheEdgeSource.needsYesterday(since: date("2026-12-10T01:00:00+0100"), now: now, in: berlin))
+    }
+
+    @Test func theLogIsTheWindowWhateverTheCadence() async throws {
+        // the same device round twice in the log are two rows only because the device logged it twice: one run, two rows
         let store = Store()
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: ListSource(readings: log), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { await store.add($0, $1, $2); return true },
-                                  logger: Logger(label: "test"))
+        let (job, _, _) = scripted([(Self.readings(["44313.500", "44313.500"]), nil)], store: store)
         #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.5)])
     }
 
-    @Test func aFailingSeedStartsTheWindowEmptyAndLogsAtInfo() async throws {
-        let collector = LogCollector()
-        let logger = Logger(label: "test") { _ in collector }
-        let log = Self.readings(["44313.500", "44313.500", "44313.500"])
+    @Test func whenTheLogFailsTheCurrentValueJoinsTheLastGoodLog() async throws {
         let store = Store()
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: ListSource(readings: log, historyWorks: false), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { await store.add($0, $1, $2); return true },
-                                  logger: logger)
-        // one sample only: not confirmed yet
-        guard case .failed = try await job.run(Self.context()) else { Issue.record("not failed"); return }
-        #expect(await store.reports.isEmpty)
-        #expect(collector.entries.contains { $0.level == .info && $0.message.contains("starts empty") })
-        // the second run, ten minutes later, reads the same value again: two rounds
-        #expect(try await job.run(Self.context(now: Self.now.addingTimeInterval(600))) == .ok)
+        // run 1: the log holds .500 once; run 2: the log fails, the current value is .500 again: the log has the value, the
+        // fallback sample counts with it
+        let (job, _, _) = scripted([(Self.readings(["44313.500"]), nil), (nil, "44313.500")], store: store)
+        guard case .failed = try await job.run(Self.context()) else { Issue.record("one row is not confirmed"); return }
+        #expect(try await job.run(Self.context(now: at(10))) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.5)])
     }
 
-    @Test func aFailedFetchAddsNoSample() async throws {
-        actor Script: MeterSource {
-            struct Offline: Error {}
-            var answers: [String?]
-            init(_ answers: [String?]) { self.answers = answers }
-            func currentRaw() async throws -> String {
-                guard let answer = answers.removeFirst() else { throw Offline() }
-                return answer
-            }
-            func history() async throws -> [MeterReading] { throw Offline() }
-        }
+    @Test func fallbackSamplesAloneNeverConfirmAValue() async throws {
         let store = Store()
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: Script(["44313.500", nil, "44313.500"]), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { await store.add($0, $1, $2); return true },
-                                  logger: Logger(label: "test"))
-        guard case .failed = try await job.run(Self.context()) else { Issue.record("one sample is not confirmed"); return }
-        guard case .failed(let reason) = try await job.run(Self.context(now: Self.now.addingTimeInterval(600))) else { Issue.record("not failed"); return }
+        let (job, _, _) = scripted([(nil, "44313.500"), (nil, "44313.500"), (nil, "44313.500")], store: store)
+        for minutes in [0.0, 10, 20] {
+            guard case .failed = try await job.run(Self.context(now: at(minutes))) else { Issue.record("confirmed by fallback alone"); return }
+        }
+        #expect(await store.reports.isEmpty)
+    }
+
+    @Test func aRecoveredLogReplacesTheFallbackSamples() async throws {
+        let store = Store()
+        // run 2 confirms with log + fallback; run 3 has a log with one row only: the fallback sample is gone
+        let (job, _, _) = scripted([(Self.readings(["44313.500"]), nil), (nil, "44313.500"), (Self.readings(["44313.700"], endingAt: at(20)), nil)], store: store)
+        _ = try await job.run(Self.context())
+        #expect(try await job.run(Self.context(now: at(10))) == .ok)
+        guard case .failed = try await job.run(Self.context(now: at(20))) else { Issue.record("the old rows and samples should be gone"); return }
+        #expect(await store.reports.count == 1)
+    }
+
+    @Test func whenLogAndCurrentValueBothFailTheRunFails() async throws {
+        let (job, _, store) = scripted([(nil, nil)])
+        guard case .failed(let reason) = try await job.run(Self.context()) else { Issue.record("not failed"); return }
         #expect(reason.hasPrefix("The meter device cannot be read"))
         #expect(await store.reports.isEmpty)
-        // the failed run left no sample: the third run has two (the first and its own), not three
-        #expect(try await job.run(Self.context(now: Self.now.addingTimeInterval(1200))) == .ok)
-        #expect(await store.reports.count == 1)
+        let (late, _, _) = scripted([(nil, nil)])
+        guard case .degraded = try await late.run(Self.context(lastSuccessAt: Self.now.addingTimeInterval(-7 * 3600))) else { Issue.record("not degraded"); return }
     }
 
     @Test func aDeviceThatCannotBeReadFailsAndLaterDegrades() async throws {
         struct Offline: Error {}
         struct Dead: MeterSource {
             func currentRaw() async throws -> String { throw Offline() }
-            func history() async throws -> [MeterReading] { throw Offline() }
+            func log(since: Date, now: Date) async throws -> [MeterReading] { throw Offline() }
         }
         let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: Dead(), cadence: .minutes(10),
                                   maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { _, _, _ in true }, logger: Logger(label: "test"))
@@ -443,10 +487,8 @@ struct MeterReadingJobTests {
 
     private static let misreads = [44315.656, 44315.657, 44315.687, 47314.767]
 
-    @Test func theRealLogNeverStoresAMisreadValue() async throws {
-        // One sample per 10 minute run (every second device round) and a six hour window: with three hours the true value
-        // is seen twice too rarely, see the next test.
-        let replay = try makeReplay(window: .hours(6), startedAt: "2026-12-09T00:00:00+0100")
+    @Test func theRealLogNeverStoresAMisreadValueWithAThreeHourWindow() async throws {
+        let replay = try makeReplay(window: .hours(3), startedAt: "2026-12-09T00:00:00+0100")
         try await replay.run(from: date("2026-12-09T00:10:00+0100"), to: date("2026-12-10T14:00:00+0100"))
         let series = replay.store.series
         for bad in Self.misreads {
@@ -454,22 +496,26 @@ struct MeterReadingJobTests {
         }
         #expect(series == series.sorted())
         // 9 Dec evening: the true value after the long standstill at 44314.985
-        let evening = try makeReplay(window: .hours(6), startedAt: "2026-12-09T00:00:00+0100")
-        try await evening.run(from: date("2026-12-09T00:10:00+0100"), to: date("2026-12-10T00:10:00+0100"))
+        let evening = try makeReplay(window: .hours(3), startedAt: "2026-12-09T00:00:00+0100")
+        try await evening.run(from: date("2026-12-09T00:10:00+0100"), to: date("2026-12-09T23:50:00+0100"))
         #expect(evening.store.stored == 44315.056)
-        // 10 Dec: on the way to 44315.369 (the six hours of window lag behind)
-        #expect(series.suffix(1).first.map { $0 >= 44315.105 && $0 <= 44315.369 } == true)
-        #expect(series.contains(44315.056))
+        // 10 Dec: 44315.105 and .107 on the way to 44315.369
+        #expect(series.suffix(3) == [44315.105, 44315.107, 44315.369])
         #expect(replay.degradedCount() == 0)
     }
 
-    @Test func aThreeHourWindowOfTenMinuteSamplesLocksInAMisreadOfTheRealLogThatTheRebaseHealsLater() async throws {
-        // The camera reads the true .056 only every third round, so even three hours of every second round often hold the
-        // true value just once, and the misread .656 is the smallest value seen twice.
-        let replay = try makeReplay(window: .hours(3), startedAt: "2026-12-09T00:00:00+0100")
+    @Test func theRealLogNeverStoresAMisreadValueWithASixHourWindowButLags() async throws {
+        let replay = try makeReplay(window: .hours(6), startedAt: "2026-12-09T00:00:00+0100")
         try await replay.run(from: date("2026-12-09T00:10:00+0100"), to: date("2026-12-10T14:00:00+0100"))
-        #expect(replay.store.series.contains(44315.656))
+        let series = replay.store.series
+        for bad in Self.misreads {
+            #expect(!series.contains(bad), "stored \(bad)")
+        }
+        #expect(series == series.sorted())
+        #expect(series.contains(44315.056))
+        // the true value was 44315.369 since 11:26, the window holds the stored value back
         #expect(replay.store.stored.map { $0 >= 44315.105 && $0 <= 44315.369 } == true)
+        #expect(replay.degradedCount() == 0)
     }
 
     @Test func aMisreadStoredValueIsRebasedAfterTwoHoursOfLowerReadings() async throws {
@@ -525,13 +571,13 @@ struct MeterReadingJobTests {
 private struct ListSource: MeterSource {
     struct Offline: Error {}
     let readings: [MeterReading]
-    var historyWorks = true
+    var logWorks = true
+    func log(since: Date, now: Date) async throws -> [MeterReading] {
+        guard logWorks else { throw Offline() }
+        return readings
+    }
     func currentRaw() async throws -> String {
         guard let latest = readings.max(by: { $0.timestamp < $1.timestamp }) else { throw Offline() }
         return latest.raw
-    }
-    func history() async throws -> [MeterReading] {
-        guard historyWorks else { throw Offline() }
-        return readings
     }
 }

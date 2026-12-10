@@ -11,12 +11,15 @@ import Shared
 /// Reads a cumulative meter from a ``MeterSource`` and reports it as a server-owned number (for a gas meter
 /// `.gasMeterReading` on the home) with the origin `.job(name)`.
 ///
-/// Each run asks the device for its latest raw value only (small and quick) and keeps it, with the run's time, in a window
-/// in memory (the last ``window``, at least ``rebaseAfter``). After a server start the window is empty; the first run tries
-/// once to fill it from the device's log (``MeterSource/history()``, big and slow) and starts empty, with a log at info,
-/// when that fails. The cadence must be at least the device's own interval between rounds (5 minutes for the camera):
-/// then two runs never read the same round, and ``minOccurrences`` of 2 means two different rounds. A shorter cadence would
-/// let one misread round count twice.
+/// Each run reads the device's log (``MeterSource/log(since:now:)``, one line per device round with the device's own
+/// timestamp, so nothing is counted twice whatever the cadence) and rebuilds the window from it: the rows of the last
+/// ``window`` (at least ``rebaseAfter``) by the device's clock, which is checked against the server's (after a reboot the
+/// device says 1970). The last good log stays in memory. When the log cannot be fetched (the ESP32 is slow, or busy while it
+/// reboots), the run asks for the device's latest raw value instead (``MeterSource/currentRaw()``, tiny) and adds it, stamped
+/// with the run's time, to the rows of the last good log. Such a fallback sample may be a round that a later log carries too,
+/// so it counts toward ``minOccurrences`` only together with at least one occurrence of the same value from the log; two
+/// fallback samples alone never confirm a value. As soon as the log can be fetched again the window is rebuilt from the log
+/// alone and the fallback samples are dropped. With neither, the run fails.
 ///
 /// The server judges plausibility itself; the device's own verdict is ignored (its error text is not even read), because a
 /// camera misreads a dial the same wrong way again and again, so the wrong value can be the majority of a night. A misread
@@ -55,7 +58,7 @@ public struct MeterReadingJob: ScheduledJob {
 
     private let key: @Sendable () async -> PropertyKey?
     private let source: any MeterSource
-    private let samples = SampleWindow()
+    private let rows = LogRows()
     private let current: @Sendable (PropertyKey) async -> EntityStorageItem?
     private let report: @Sendable (PropertyKey, Value, Origin) async throws -> Bool
     private let logger: Logger
@@ -63,8 +66,8 @@ public struct MeterReadingJob: ScheduledJob {
     /// How much shorter than ``rebaseAfter`` the device's log may be and still count as covering it (the device logs every
     /// few minutes and the job runs on its own cadence).
     private static let coverageSlack: TimeInterval = 10 * 60
-    /// The device's interval between two rounds (AI-on-the-edge-device default).
-    private static let deviceInterval: TimeInterval = 5 * 60
+    /// The device's clock may run a little ahead of the server's.
+    private static let clockTolerance: TimeInterval = 10 * 60
 
     /// - Parameters:
     ///   - key: The property the reading is stored on, `nil` while the directory does not know it.
@@ -121,16 +124,25 @@ public struct MeterReadingJob: ScheduledJob {
         guard let key = await key() else {
             return unconfirmed("The directory does not know the home of the meter yet", context)
         }
-        await seedOnce(now: now)
-        do {
-            samples.add(MeterReading(timestamp: now, raw: try await source.currentRaw()))
-        } catch {
-            return unconfirmed("The meter device cannot be read: \(error)", context)
-        }
-        let recent = samples.pruned(olderThan: now.addingTimeInterval(-max(window.timeInterval, rebaseAfter.timeInterval)))
         let windowStart = now.addingTimeInterval(-window.timeInterval)
+        let spanStart = now.addingTimeInterval(-max(window.timeInterval, rebaseAfter.timeInterval))
+        let recent: [Sample]
+        do {
+            let log = try await source.log(since: spanStart, now: now)
+            // The device's date is only trusted when it is close to the server's: it says 1970 after a reboot.
+            recent = rows.replace(with: log.filter { $0.timestamp > spanStart && $0.timestamp <= now.addingTimeInterval(Self.clockTolerance) },
+                                  keeping: spanStart)
+        } catch let logError {
+            do {
+                let raw = try await source.currentRaw()
+                logger.debug("The meter log could not be read, using the current value", metadata: ["job": "\(name)", "error": "\(logError)"])
+                recent = rows.addFallback(MeterReading(timestamp: now, raw: raw), keeping: spanStart)
+            } catch {
+                return unconfirmed("The meter device cannot be read: \(logError); \(error)", context)
+            }
+        }
         let inWindow = recent.filter { $0.timestamp > windowStart }
-        let numeric = inWindow.compactMap { Self.number($0.raw) }
+        let numeric = inWindow.filter { Self.number($0.raw) != nil }
 
         let stored = await current(key).flatMap { item -> (value: Double, at: Date)? in
             guard case .number(let value)? = item.value else { return nil }
@@ -139,7 +151,7 @@ public struct MeterReadingJob: ScheduledJob {
         var candidates = numeric
         if let stored {
             let upper = stored.value + maxRatePerHour * max(0, now.timeIntervalSince(stored.at)) / 3600
-            candidates = numeric.filter { $0 >= stored.value && $0 <= upper }
+            candidates = numeric.filter { Self.number($0.raw)! >= stored.value && Self.number($0.raw)! <= upper }
         }
         if let confirmed = smallest(occurringIn: candidates) {
             logger.debug("Meter reading confirmed", metadata: ["job": "\(name)", "value": "\(confirmed)"])
@@ -158,29 +170,14 @@ public struct MeterReadingJob: ScheduledJob {
                            + "\(numeric.count - candidates.count) out of range", context)
     }
 
-    /// Fills the empty window from the device's log, once per server start; a failure starts it empty.
-    private func seedOnce(now: Date) async {
-        guard samples.claimSeeding() else { return }
-        do {
-            // The device's latest round is the one this run reads next: leave out what is newer than one device interval.
-            let span = max(window.timeInterval, rebaseAfter.timeInterval)
-            let seeded = try await source.history().filter {
-                $0.timestamp > now.addingTimeInterval(-span) && $0.timestamp <= now.addingTimeInterval(-Self.deviceInterval)
-            }
-            samples.add(seeded)
-            logger.info("The meter window starts with the device's log", metadata: ["job": "\(name)", "readings": "\(seeded.count)"])
-        } catch {
-            logger.info("The meter window starts empty, the device's log could not be read", metadata: ["job": "\(name)", "error": "\(error)"])
-        }
-    }
-
     /// The new base when every numeric reading of the last ``rebaseAfter`` is below `stored` or all are above its upper rate
     /// bound, and the device's log covers that span; the smallest value that occurs at least ``minOccurrences`` times, with
     /// the direction (`down` or `up`). `nil` when there is none.
-    private func rebase(from stored: (value: Double, at: Date), recent: [MeterReading], now: Date) -> (Double, String)? {
+    private func rebase(from stored: (value: Double, at: Date), recent: [Sample], now: Date) -> (Double, String)? {
         let span = rebaseAfter.timeInterval
         guard let oldest = recent.map(\.timestamp).min(), oldest <= now.addingTimeInterval(-span + Self.coverageSlack) else { return nil }
-        let values = recent.filter { $0.timestamp > now.addingTimeInterval(-span) }.compactMap { Self.number($0.raw) }
+        let samples = recent.filter { $0.timestamp > now.addingTimeInterval(-span) && Self.number($0.raw) != nil }
+        let values = samples.compactMap { Self.number($0.raw) }
         guard values.count >= minOccurrences else { return nil }
         let upper = stored.value + maxRatePerHour * max(0, now.timeIntervalSince(stored.at)) / 3600
         let direction: String
@@ -191,13 +188,19 @@ public struct MeterReadingJob: ScheduledJob {
         } else {
             return nil
         }
-        return smallest(occurringIn: values).map { ($0, direction) }
+        return smallest(occurringIn: samples).map { ($0, direction) }
     }
 
-    private func smallest(occurringIn values: [Double]) -> Double? {
-        var counts: [Double: Int] = [:]
-        for value in values { counts[value, default: 0] += 1 }
-        return counts.filter { $0.value >= minOccurrences }.keys.min()
+    /// The smallest value that occurs at least ``minOccurrences`` times; fallback samples count only when the log has the
+    /// value too.
+    private func smallest(occurringIn samples: [Sample]) -> Double? {
+        var fromLog: [Double: Int] = [:]
+        var fallback: [Double: Int] = [:]
+        for sample in samples {
+            guard let value = Self.number(sample.raw) else { continue }
+            if sample.fromLog { fromLog[value, default: 0] += 1 } else { fallback[value, default: 0] += 1 }
+        }
+        return fromLog.filter { $0.value + (fallback[$0.key] ?? 0) >= minOccurrences }.keys.min()
     }
 
     /// Nothing was confirmed: failed, or degraded once the last ok run (or the start) is more than ``alertAfter`` ago.
@@ -220,23 +223,39 @@ public struct MeterReadingJob: ScheduledJob {
     }
 }
 
-/// The readings of the window, owned by the job.
-private final class SampleWindow: @unchecked Sendable {
+/// One reading of the window: a row of the device's log, or a fallback sample of the current value.
+struct Sample: Sendable {
+    let timestamp: Date
+    let raw: String
+    let fromLog: Bool
+}
+
+/// The rows of the last good log and the fallback samples since, owned by the job.
+private final class LogRows: @unchecked Sendable {
     private let lock = NSLock()
-    private var items: [MeterReading] = []
-    private var seeding = false
+    private var log: [MeterReading] = []
+    private var fallback: [MeterReading] = []
 
-    /// `true` for the first caller only.
-    func claimSeeding() -> Bool { lock.withLock { defer { seeding = true }; return !seeding } }
-
-    func add(_ reading: MeterReading) { lock.withLock { items.append(reading) } }
-    func add(_ readings: [MeterReading]) { lock.withLock { items.append(contentsOf: readings) } }
-
-    /// Drops what is older than `limit` and returns what is left, oldest first.
-    func pruned(olderThan limit: Date) -> [MeterReading] {
+    /// A good log replaces everything, fallback samples included.
+    func replace(with readings: [MeterReading], keeping start: Date) -> [Sample] {
         lock.withLock {
-            items.removeAll { $0.timestamp <= limit }
-            return items.sorted { $0.timestamp < $1.timestamp }
+            log = readings
+            fallback = []
+            return samples(after: start)
         }
+    }
+
+    func addFallback(_ reading: MeterReading, keeping start: Date) -> [Sample] {
+        lock.withLock {
+            fallback.append(reading)
+            return samples(after: start)
+        }
+    }
+
+    private func samples(after start: Date) -> [Sample] {
+        log.removeAll { $0.timestamp <= start }
+        fallback.removeAll { $0.timestamp <= start }
+        return (log.map { Sample(timestamp: $0.timestamp, raw: $0.raw, fromLog: true) }
+                + fallback.map { Sample(timestamp: $0.timestamp, raw: $0.raw, fromLog: false) }).sorted { $0.timestamp < $1.timestamp }
     }
 }

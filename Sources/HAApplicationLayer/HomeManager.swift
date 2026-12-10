@@ -80,7 +80,8 @@ public final class HomeManager: HomeManagable {
     private var droppedPersistItems = 0
     private var liveness = HomeKitLiveness(startedAt: Date())
     /// Names why the server is degraded for a reason outside HomeKit (a scheduled job that keeps failing), `nil` when there is none.
-    private var otherDegradedReason: (@Sendable () async -> String?)?
+    private var serverDegradedReason: (@Sendable () async -> String?)?
+    private var alertReason: (@Sendable () async -> String?)?
 
     /// - Parameters:
     ///   - retryTicks: Cadence at which queued failed actions are retried. Pass a stream to drive the
@@ -683,17 +684,32 @@ public final class HomeManager: HomeManagable {
         await deliveries.deliver(delivery)
     }
 
-    /// Lets the server say it is degraded for a reason that is not HomeKit: the reason shows in ``homeKitHealth()``, so `/health`
-    /// and the `HealthCheck` automation report it like a HomeKit outage. A degradation of HomeKit itself goes first.
-    public func setOtherDegradedReason(_ reason: @escaping @Sendable () async -> String?) {
-        otherDegradedReason = reason
+    /// Lets the server say it is degraded for a reason that is not HomeKit and that makes the process unhealthy: the reason
+    /// shows in ``homeKitHealth()``, so `/health` answers 503. A degradation of HomeKit itself goes first. The reason of a
+    /// scheduled job that is `serverDegraded` comes in here; a merely degraded job does not (see ``setAlertReason(_:)``).
+    public func setServerDegradedReason(_ reason: @escaping @Sendable () async -> String?) {
+        serverDegradedReason = reason
+    }
+
+    /// Lets the server raise an alert for a reason that is not HomeKit and that does not make the process unhealthy: the
+    /// reason shows in ``alertHealth()``, so the `HealthCheck` automation pings `/fail`, while `/health` stays 200. The
+    /// reason of every degraded or server-degraded job comes in here.
+    public func setAlertReason(_ reason: @escaping @Sendable () async -> String?) {
+        alertReason = reason
     }
 
     public func homeKitHealth() async -> HomeKitHealth {
-        let isConnected = await getAdapter() != nil
-        let health = liveness.evaluate(isConnected: isConnected, at: Date())
+        let health = liveness.evaluate(isConnected: await getAdapter() != nil, at: Date())
         if case .degraded = health { return health }
-        if let reason = await otherDegradedReason?() { return .degraded(reason: reason) }
+        if let reason = await serverDegradedReason?() { return .degraded(reason: reason) }
+        return health
+    }
+
+    public func alertHealth() async -> HomeKitHealth {
+        let health = liveness.evaluate(isConnected: await getAdapter() != nil, at: Date())
+        if case .degraded = health { return health }
+        if let reason = await alertReason?() { return .degraded(reason: reason) }
+        if let reason = await serverDegradedReason?() { return .degraded(reason: reason) }
         return health
     }
 

@@ -21,7 +21,8 @@ struct ClockJob: ScheduledJob, Log {
     let homeEventSink: HomeEventSink
     private let warnedHomes = WarnedHomes()
 
-    func run(plannedAt date: Date) async throws {
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
+        let date = context.plannedAt
         // trigger stream event
         homeEventSink.yield(.time(date: date))
 
@@ -39,5 +40,6 @@ struct ClockJob: ScheduledJob, Log {
                 homeEventSink.yield(.sunset(home))
             }
         }
+        return .ok
     }
 }

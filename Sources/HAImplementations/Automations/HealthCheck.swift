@@ -54,7 +54,7 @@ public struct HealthCheck: Automatable {
         // would act as a request proxy into the container network (`http://db:3306/`,
         // `http://cloudflared:2000/metrics`, cloud metadata endpoints, ...).
         try await Self.validate(url, resolver: resolver)
-        let health = await homeManager.homeKitHealth()
+        let health = await homeManager.alertHealth()
         guard let request = Self.pingRequest(for: url, health: health) else {
             log.info("Skipping healthcheck ping", metadata: ["health": "\(health)"])
             return

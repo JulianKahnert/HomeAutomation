@@ -29,8 +29,9 @@ func registerHealthRoute(on routes: any RoutesBuilder) {
                 return try unhealthy("Adapter connection status: \(connectionStatus.rawValue)", configReport)
             }
 
-            // One source for the reason, the one the healthcheck ping uses too: HomeKit goes first, then a job that failed
-            // as often in a row as it tolerates (`HomeManager/setOtherDegradedReason(_:)`, set in `configure`).
+            // HomeKit goes first, then a job that says the server does not work (`JobOutcome.serverDegraded`, via
+            // `HomeManager/setServerDegradedReason(_:)`, set in `configure`). A merely degraded job does not show here: it
+            // only reaches the healthcheck ping (`HomeManager/alertHealth()`).
             if case .degraded(let reason) = await homeManager.homeKitHealth() {
                 return try unhealthy(reason, configReport)
             }

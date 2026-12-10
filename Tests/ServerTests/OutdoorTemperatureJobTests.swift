@@ -43,7 +43,7 @@ struct OutdoorTemperatureJobTests {
         let data = response
         job.fetch = { _ in data }
 
-        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800)) // 11:30Z
+        try await job.run(JobRunContext(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800), startedAt: Date(timeIntervalSince1970: 0))) // 11:30Z
 
         let all = await reports.all
         #expect(all.count == 1)
@@ -78,7 +78,7 @@ struct OutdoorTemperatureJobTests {
             return url.absoluteString.contains("latitude=-33.9") ? hof : home
         }
 
-        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800))
+        try await job.run(JobRunContext(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800), startedAt: Date(timeIntervalSince1970: 0)))
 
         let all = await reports.all
         #expect(all.count == 2)
@@ -105,7 +105,7 @@ struct OutdoorTemperatureJobTests {
             return data
         }
 
-        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800))
+        try await job.run(JobRunContext(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800), startedAt: Date(timeIntervalSince1970: 0)))
 
         #expect(await fetched.urls.count == 1)
         #expect(await reports.all.count == 2)
@@ -121,7 +121,7 @@ struct OutdoorTemperatureJobTests {
         let data = response
         job.fetch = { _ in data }
 
-        try await job.run(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800))
+        try await job.run(JobRunContext(plannedAt: Date(timeIntervalSince1970: 1_794_654_000 + 1800), startedAt: Date(timeIntervalSince1970: 0)))
 
         #expect(await reports.all.isEmpty)
     }

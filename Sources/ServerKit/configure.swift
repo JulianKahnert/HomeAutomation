@@ -350,8 +350,10 @@ public func configure(_ app: Application, plugins: [any ServerPlugin] = []) asyn
     scheduledJobs += await ServerPluginContext.scheduledJobs(of: plugins, context: pluginContext)
     let scheduler = Scheduler(jobs: scheduledJobs)
     app.scheduler = scheduler
-    // A degraded job degrades the server: `/health` and the `HealthCheck` automation report it (`homeKitHealth()`).
-    await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
+    // A `degraded` job alerts (the `HealthCheck` automation pings `/fail`, `alertHealth()`); only a `serverDegraded` job
+    // also makes `/health` answer 503 (`homeKitHealth()`).
+    await homeManager.setAlertReason { await scheduler.alertReason }
+    await homeManager.setServerDegradedReason { await scheduler.serverDegradedReason }
     // Both end with the application: a command that ends right after `configure` (`migrate`) shuts the application
     // down, and a task still reading `app.db` then runs into the cleared storage ("Core not configured").
     let schedulerTask = Task.detached {

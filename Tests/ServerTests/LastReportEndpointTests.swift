@@ -133,8 +133,8 @@ final class LastReportEndpointTests: XCTestCase {
     }
 
     /// A scheduler with one job that has failed `failures` times in a row and degrades after two.
-    private func schedulerWithFailingJob(failures: Int) async -> Scheduler {
-        let scheduler = Scheduler(jobs: [FailingJob()])
+    private func schedulerWithFailingJob(failures: Int, kind: FailingJob.Kind = .serverDegraded) async -> Scheduler {
+        let scheduler = Scheduler(jobs: [FailingJob(kind: kind)])
         for minute in 0..<failures {
             await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 600))
             for _ in 0..<500 {
@@ -145,24 +145,40 @@ final class LastReportEndpointTests: XCTestCase {
         return scheduler
     }
 
-    /// Like `configure`: the scheduler for `/status` and its degraded reason for the health the home manager reports.
+    /// Like `configure`: the scheduler for `/status` and its two reasons for the health the home manager reports.
     private func install(_ scheduler: Scheduler) async {
         app.scheduler = scheduler
-        await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
+        await homeManager.setAlertReason { await scheduler.alertReason }
+        await homeManager.setServerDegradedReason { await scheduler.serverDegradedReason }
     }
 
-    func testAFailingJobBelowItsThresholdLeavesTheServerHealthy() async throws {
+    func testAFailedJobLeavesTheServerHealthyAndRaisesNoAlert() async throws {
         try await adapterIsUp()
-        await install(await schedulerWithFailingJob(failures: 1))
+        await install(await schedulerWithFailingJob(failures: 3, kind: .failed))
 
         let (status, body) = try await get("/health")
 
         XCTAssertEqual(status, .ok, utf8Text(body))
+        let alert = await homeManager.alertHealth()
+        XCTAssertFalse(alert.isDegraded, "\(alert)")
     }
 
-    func testADegradedJobAnswers503WithItsNameAndLastError() async throws {
+    func testADegradedJobRaisesTheAlertButHealthStays200() async throws {
         try await adapterIsUp()
-        await install(await schedulerWithFailingJob(failures: 2))
+        await install(await schedulerWithFailingJob(failures: 1, kind: .degraded))
+
+        let (status, body) = try await get("/health")
+
+        XCTAssertEqual(status, .ok, utf8Text(body))
+        guard case .degraded(let reason) = await homeManager.alertHealth() else { return XCTFail("no alert") }
+        XCTAssertEqual(reason, "Gaszähler: meter offline")
+        let serverHealth = await homeManager.homeKitHealth()
+        XCTAssertFalse(serverHealth.isDegraded)
+    }
+
+    func testAServerDegradedJobAnswers503WithItsNameAndLastError() async throws {
+        try await adapterIsUp()
+        await install(await schedulerWithFailingJob(failures: 1))
 
         let (status, body) = try await get("/health")
 
@@ -172,7 +188,7 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertTrue(answer.reason.contains("meter offline"), answer.reason)
     }
 
-    func testASuccessAfterTheThresholdTurnsHealthBackTo200() async throws {
+    func testAnOkRunAfterAServerDegradedOneTurnsHealthBackTo200() async throws {
         try await adapterIsUp()
         let switchable = SwitchableJob()
         let scheduler = Scheduler(jobs: [switchable])
@@ -187,23 +203,21 @@ final class LastReportEndpointTests: XCTestCase {
             }
         }
         await runOnce(0, expectingRuns: 1)
-        await runOnce(1, expectingRuns: 2)
         let (down, body) = try await get("/health")
         XCTAssertEqual(down, .serviceUnavailable, utf8Text(body))
         XCTAssertTrue(try JSONDecoder().decode(UnhealthyAnswer.self, from: body).reason.hasPrefix("Gaszähler: "))
 
         await switchable.setFails(false)
-        await runOnce(2, expectingRuns: 3)
+        await runOnce(1, expectingRuns: 2)
 
         let (up, upBody) = try await get("/health")
         XCTAssertEqual(up, .ok, utf8Text(upBody))
     }
 
     func testTheHomeManagerReportsTheDegradedJobToTheHealthCheckAutomation() async throws {
-        let scheduler = await schedulerWithFailingJob(failures: 2)
-        await homeManager.setOtherDegradedReason { await scheduler.degradedReason }
+        await install(await schedulerWithFailingJob(failures: 1, kind: .degraded))
 
-        let health = await homeManager.homeKitHealth()
+        let health = await homeManager.alertHealth()
 
         guard case .degraded(let reason) = health else { return XCTFail("\(health)") }
         XCTAssertTrue(reason.hasPrefix("Gaszähler: "), reason)
@@ -211,7 +225,7 @@ final class LastReportEndpointTests: XCTestCase {
 
     func testStatusAnswersTheAdapterStateAndEveryJob() async throws {
         try await adapterIsUp()
-        await install(await schedulerWithFailingJob(failures: 2))
+        await install(await schedulerWithFailingJob(failures: 2, kind: .degraded))
 
         let (status, body) = try await get("/status")
 
@@ -223,7 +237,6 @@ final class LastReportEndpointTests: XCTestCase {
         XCTAssertEqual(answer.jobs.count, 1)
         XCTAssertEqual(answer.jobs[0].displayName, "Gaszähler")
         XCTAssertEqual(answer.jobs[0].state, .degraded)
-        XCTAssertEqual(answer.jobs[0].degradedAfterFailures, 2)
         XCTAssertEqual(answer.jobs[0].consecutiveFailures, 2)
         XCTAssertEqual(answer.jobs[0].cadenceMinutes, 10)
         XCTAssertEqual(answer.jobs[0].lastError?.contains("meter offline"), true)
@@ -335,20 +348,33 @@ private struct FailingJob: ScheduledJob {
     let name = "gas"
     let displayName = "Gaszähler"
     let cadence: Duration = .minutes(10)
-    let degradedAfterFailures: Int? = 2
-    func run(plannedAt: Date) async throws { throw Failure() }
+    enum Kind { case failed, degraded, serverDegraded }
+    let kind: Kind
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
+        switch kind {
+        case .failed: .failed(reason: "\(Failure())")
+        case .degraded: .degraded(reason: "\(Failure())")
+        case .serverDegraded: .serverDegraded(reason: "\(Failure())")
+        }
+    }
 }
 
 private actor SwitchableJob: ScheduledJob {
     nonisolated let name = "gas"
     nonisolated let displayName = "Gaszähler"
     nonisolated let cadence: Duration = .minutes(10)
-    nonisolated let degradedAfterFailures: Int? = 2
     private(set) var runs = 0
     private var fails = true
     func setFails(_ value: Bool) { fails = value }
-    func run(plannedAt: Date) async throws {
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
         runs += 1
-        if fails { throw FailingJob.Failure() }
+        return fails ? .serverDegraded(reason: "\(FailingJob.Failure())") : .ok
+    }
+}
+
+private extension HomeKitHealth {
+    var isDegraded: Bool {
+        if case .degraded = self { return true }
+        return false
     }
 }

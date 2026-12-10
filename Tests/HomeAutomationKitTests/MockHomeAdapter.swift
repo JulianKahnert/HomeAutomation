@@ -334,6 +334,10 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     func homeKitHealth() async -> HomeKitHealth {
         health
     }
+
+    func alertHealth() async -> HomeKitHealth {
+        health
+    }
 }
 
 /// One state of the fireplace entity, for tests.

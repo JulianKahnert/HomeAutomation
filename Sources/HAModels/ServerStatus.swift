@@ -10,10 +10,12 @@ public struct JobStatus: Codable, Sendable, Equatable {
     public enum State: String, Codable, Sendable {
         /// Green: the last run succeeded.
         case ok
-        /// Yellow: the last run failed, once or more in a row, but not often enough to degrade the job (or the job has no threshold).
+        /// Yellow: the last run failed, once or more in a row; the job has not (yet) called it a problem. Nothing else happens.
         case failing
-        /// Red: as many failed runs in a row as the job's ``degradedAfterFailures`` names. Degrades the server.
+        /// Red: the job reported a problem for a human (`JobOutcome.degraded`); the healthcheck ping fails, `/health` stays 200.
         case degraded
+        /// Red: like `degraded`, and `/health` answers 503 (`JobOutcome.serverDegraded`). The Controller treats it like `degraded`.
+        case serverDegraded
         /// No run has finished yet.
         case neverRun
     }
@@ -27,16 +29,13 @@ public struct JobStatus: Codable, Sendable, Equatable {
     public var lastRunAt: Date?
     public var lastSuccessAt: Date?
     public var consecutiveFailures: Int
-    /// The error of the last failed run; kept after a success until the next failure replaces it.
+    /// The reason of the last run that was not ok; kept after a success until the next failure replaces it.
     public var lastError: String?
     public var state: State
-    /// How many failed runs in a row degrade the job; `nil`: the job is never degraded.
-    public let degradedAfterFailures: Int?
 
     public init(name: String,
                 displayName: String,
                 cadenceMinutes: Int,
-                degradedAfterFailures: Int? = nil,
                 lastRunAt: Date? = nil,
                 lastSuccessAt: Date? = nil,
                 consecutiveFailures: Int = 0,
@@ -45,7 +44,6 @@ public struct JobStatus: Codable, Sendable, Equatable {
         self.name = name
         self.displayName = displayName
         self.cadenceMinutes = cadenceMinutes
-        self.degradedAfterFailures = degradedAfterFailures
         self.lastRunAt = lastRunAt
         self.lastSuccessAt = lastSuccessAt
         self.consecutiveFailures = consecutiveFailures

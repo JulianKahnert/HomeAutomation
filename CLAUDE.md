@@ -210,7 +210,7 @@ enum Entrypoint {
 }
 ```
 
-- `ScheduledJob` is the same protocol as the built-in jobs (`name`, `cadence`, `runsAtStart`, `run(plannedAt:)`); a job reports values with `context.homeManager.report(_, value:, origin: .job(name))`.
+- `ScheduledJob` is the same protocol as the built-in jobs (`name`, `cadence`, `runsAtStart`, `run(_ context: JobRunContext) async throws -> JobOutcome`); a job reports values with `context.homeManager.report(_, value:, origin: .job(name))`. The job decides what a run means: `.ok`, `.failed(reason:)` (logged, yellow on `/status`, nothing else), `.degraded(reason:)` (red; the `HealthCheck` automation pings healthchecks.io `/fail` with the reason; `/health` stays 200) or `.serverDegraded(reason:)` (like `.degraded`, and `/health` answers 503); a thrown error is `.failed`. `JobRunContext` carries `plannedAt`, `lastSuccessAt`, `consecutiveFailures` and `startedAt`, so a job can escalate itself ("failed three times in a row", "no success for 6 h").
 - `ServerKit` re-exports `HAModels` and `Logging`, the modules whose types the plugin API is made of.
 - `ServerPluginContext` offers the `any HomeManagable`, a `Logger` and `environment` lookup, nothing of Vapor. Every `ServerPlugin` requirement has a default (adds nothing), so a hook added later does not break a plugin.
 - Build the image with a copy of this repo's `Dockerfile` whose `--product Server` and the copied binary name are your executable's name.

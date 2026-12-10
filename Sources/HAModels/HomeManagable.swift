@@ -107,8 +107,11 @@ public protocol HomeManagable: Sendable {
     /// Hands a push or Live Activity update over to the notification adapter. Deliveries leave in the order
     /// they were handed over, also when one send is slow; a failed send is logged, not thrown.
     func deliver(_ delivery: Delivery) async
-    /// Whether the server works: HomeKit end to end, and no scheduled job degraded. Shared by `/health` and the `HealthCheck` automation.
+    /// Whether the process works: HomeKit end to end, and no scheduled job `serverDegraded`. The one source of `GET /health`.
     func homeKitHealth() async -> HomeKitHealth
+    /// Whether anything needs a human: everything ``homeKitHealth()`` says, plus every scheduled job that is `degraded`.
+    /// The one source of the `HealthCheck` automation's ping; it never changes the answer of `/health`.
+    func alertHealth() async -> HomeKitHealth
     /// Runs one step of the database upkeep (cleanup, rollup). A no-op where the host has no database upkeep.
     func performStorageUpkeep(_ step: StorageUpkeepStep, now: Date) async throws
 }

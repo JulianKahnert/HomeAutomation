@@ -18,10 +18,11 @@ struct LaneBacklogJob: ScheduledJob, Log {
     var displayName: String { "Warteschlange" }
     var cadence: Duration { .seconds(60) }
 
-    func run(plannedAt: Date) async throws {
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
         await automationService.reportBacklogs(olderThan: Self.limit)
         if let age = gauge.reportsBacklog(olderThan: Self.limit) {
             log.critical("Event loop is backed up", metadata: ["ageSeconds": "\(Int(age))"])
         }
+        return .ok
     }
 }

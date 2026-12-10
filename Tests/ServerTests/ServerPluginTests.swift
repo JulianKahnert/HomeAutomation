@@ -11,7 +11,10 @@ private struct PluginJob: ScheduledJob {
     let cadence: Duration = .minutes(1)
     let runsAtStart = true
     let onRun: @Sendable (Date) -> Void
-    func run(plannedAt: Date) async throws { onRun(plannedAt) }
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
+        onRun(context.plannedAt)
+        return .ok
+    }
 }
 
 private struct JobPlugin: ServerPlugin {

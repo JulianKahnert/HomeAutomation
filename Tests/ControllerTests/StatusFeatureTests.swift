@@ -107,7 +107,7 @@ struct StatusFeatureTests {
 
     @Test("degraded: red octagon, never succeeded when there was no success")
     func degradedState() {
-        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 1, degradedAfterFailures: 3, consecutiveFailures: 3, lastError: "e", state: .degraded)
+        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 1, consecutiveFailures: 3, lastError: "e", state: .degraded)
         #expect(job.symbolName == "xmark.octagon.fill")
         #expect(job.tint == .red)
         #expect(job.summary(now: now) == "3 failures in a row · never succeeded · every minute")

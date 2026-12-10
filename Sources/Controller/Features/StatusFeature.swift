@@ -76,7 +76,7 @@ extension JobStatus {
         switch state {
         case .ok: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
-        case .degraded: "xmark.octagon.fill"
+        case .degraded, .serverDegraded: "xmark.octagon.fill"
         case .neverRun: "circle.dashed"
         }
     }
@@ -85,7 +85,7 @@ extension JobStatus {
         switch state {
         case .ok: .green
         case .failing: .orange
-        case .degraded: .red
+        case .degraded, .serverDegraded: .red
         case .neverRun: .gray
         }
     }
@@ -103,7 +103,7 @@ extension JobStatus {
             parts = [String(localized: "Not run yet", bundle: .module), cadenceText]
         case .ok:
             parts = [success.map { String(localized: "Last success \($0)", bundle: .module) }, cadenceText]
-        case .failing, .degraded:
+        case .failing, .degraded, .serverDegraded:
             parts = [failuresText,
                      success.map { String(format: String(localized: "status.lastSuccess.format", defaultValue: "last success %@", bundle: .module), $0) } ?? String(localized: "never succeeded", bundle: .module),
                      cadenceText]
@@ -188,7 +188,7 @@ private struct JobRow: View {
                 Text(job.summary(now: now))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if job.state == .failing || job.state == .degraded, let error = job.lastError {
+                if job.state != .ok && job.state != .neverRun, let error = job.lastError {
                     Text(error)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -198,7 +198,7 @@ private struct JobRow: View {
             }
         }
         .padding(.vertical, 2)
-        .listRowBackground(job.state == .degraded ? Color.red.opacity(0.15) : nil)
+        .listRowBackground((job.state == .degraded || job.state == .serverDegraded) ? Color.red.opacity(0.15) : nil)
     }
 }
 
@@ -209,9 +209,9 @@ enum StatusPreviewData {
         JobStatus(name: "OutdoorTemperatureJob", displayName: "Wetter", cadenceMinutes: 60, lastRunAt: Date(),
                   lastSuccessAt: Date().addingTimeInterval(-3600), consecutiveFailures: 1, lastError: "timeout", state: .failing),
         JobStatus(name: "bdr", displayName: "WP-Daten", cadenceMinutes: 1, state: .neverRun),
-        JobStatus(name: "gas", displayName: "Gaszähler", cadenceMinutes: 10, degradedAfterFailures: 3, lastRunAt: Date(),
+        JobStatus(name: "gas", displayName: "Gaszähler", cadenceMinutes: 10, lastRunAt: Date(),
                   lastSuccessAt: Date().addingTimeInterval(-2400), consecutiveFailures: 3,
-                  lastError: "The meter device reports an error: Rate too high", state: .degraded)
+                  lastError: "No reading confirmed 2 times in the last 30 min", state: .degraded)
     ])
 }
 

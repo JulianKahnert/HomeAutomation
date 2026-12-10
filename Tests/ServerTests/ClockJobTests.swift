@@ -23,7 +23,7 @@ struct ClockJobTests {
     private func events(at date: Date, homes: [HomeName] = ["Zuhause", "Wohnung"]) async throws -> [HomeEvent] {
         let (stream, continuation) = AsyncStream<HomeInput>.makeStream()
         let job = ClockJob(location: service(), homes: { homes }, homeEventSink: HomeEventSink(continuation: continuation, gauge: EventLoopGauge()))
-        try await job.run(plannedAt: date)
+        try await job.run(JobRunContext(plannedAt: date, startedAt: Date(timeIntervalSince1970: 0)))
         continuation.finish()
         var events: [HomeEvent] = []
         for await input in stream {

@@ -70,7 +70,7 @@ struct LocationSourceTests {
         #expect(sunrise(at: oldLocation) != newRise)
 
         try await configService.save([], homes: [HomeLocation(home: "Zuhause", location: newLocation)])
-        try await job.run(plannedAt: newRise)
+        try await job.run(JobRunContext(plannedAt: newRise, startedAt: Date(timeIntervalSince1970: 0)))
         continuation.finish()
 
         var sawSunrise = false

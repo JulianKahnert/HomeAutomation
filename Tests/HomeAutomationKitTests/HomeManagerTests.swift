@@ -1107,27 +1107,38 @@ struct HomeManagerTests {
         #expect(await homeManager.homeKitHealth() == .healthy)
     }
 
-    @Test("A degraded job makes the server degraded, with the reason it gives; no reason leaves it healthy")
-    func otherDegradedReasonShowsInTheHealth() async {
+    @Test("A server-degraded job makes /health degraded, with the reason it gives; no reason leaves it healthy")
+    func serverDegradedReasonShowsInTheHealth() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .unreachable))
         let reason = ReasonBox()
-        await homeManager.setOtherDegradedReason { await reason.value }
+        await homeManager.setServerDegradedReason { await reason.value }
         #expect(await homeManager.homeKitHealth() == .healthy)
 
         await reason.set("Gaszähler: no reading")
         #expect(await homeManager.homeKitHealth() == .degraded(reason: "Gaszähler: no reading"))
+        #expect(await homeManager.alertHealth() == .degraded(reason: "Gaszähler: no reading"))
 
         await reason.set(nil)
         #expect(await homeManager.homeKitHealth() == .healthy)
     }
 
-    @Test("A degradation of HomeKit itself goes before the reason of a job")
+    @Test("An alert reason reaches the ping health but never /health")
+    func alertReasonShowsOnlyInTheAlertHealth() async {
+        let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .unreachable))
+        await homeManager.setAlertReason { "Gaszähler: no reading" }
+        #expect(await homeManager.homeKitHealth() == .healthy)
+        #expect(await homeManager.alertHealth() == .degraded(reason: "Gaszähler: no reading"))
+    }
+
+    @Test("A degradation of HomeKit itself goes before the reason of a job, in both healths")
     func homeKitDegradationGoesFirst() async {
         let homeManager = await makeHomeManager(probe: AdapterProbe(failure: .accessDenied()))
-        await homeManager.setOtherDegradedReason { "Gaszähler: no reading" }
+        await homeManager.setServerDegradedReason { "Gaszähler: no reading" }
+        await homeManager.setAlertReason { "Gaszähler: no reading" }
         await homeManager.addEntityHistory(EntityStorageItem(key: switchId, isDeviceOn: true))
         await homeManager.perform(.turnOff(switchId))
         #expect(await homeManager.homeKitHealth() == .degraded(reason: "HomeKit refuses access (HMErrorDomain Code=80)"))
+        #expect(await homeManager.alertHealth() == .degraded(reason: "HomeKit refuses access (HMErrorDomain Code=80)"))
     }
 }
 

@@ -27,8 +27,8 @@ struct StatusSnapshotTests {
     private let size = CGSize(width: 402, height: 760)
 
     private func job(_ name: String, _ display: String, every: Int, state: JobStatus.State = .ok, ago: Int? = 2,
-                     failures: Int = 0, error: String? = nil, threshold: Int? = nil) -> JobStatus {
-        JobStatus(name: name, displayName: display, cadenceMinutes: every, degradedAfterFailures: threshold,
+                     failures: Int = 0, error: String? = nil) -> JobStatus {
+        JobStatus(name: name, displayName: display, cadenceMinutes: every,
                   lastSuccessAt: state == .neverRun ? nil : ago.map { now.addingTimeInterval(-Double($0) * 60) },
                   consecutiveFailures: failures, lastError: error, state: state)
     }
@@ -70,7 +70,7 @@ struct StatusSnapshotTests {
             job("EnergyPriceJob", "Strompreis", every: 15, ago: 7),
             job("bdr", "Wärmepumpe", every: 1, state: .neverRun),
             job("gas", "Gaszähler", every: 10, state: .degraded, ago: 40, failures: 3,
-                error: "Rate too high - Read: 44313.529 - Pre: 44313.321 - Rate: 0.208", threshold: 3)
+                error: "Rate too high - Read: 44313.529 - Pre: 44313.321 - Rate: 0.208")
         ]
         await render(.init(status: ServerStatus(adapter: .init(state: "connected"), jobs: jobs)), test: "problem")
     }
@@ -83,7 +83,7 @@ struct StatusSnapshotTests {
             job("laneBacklog", "Warteschlange", every: 1, ago: 0),
             job("EnergyPriceJob", "Strompreis", every: 15, ago: 7),
             job("bdr", "Wärmepumpe", every: 1, ago: 0),
-            job("gas", "Gaszähler", every: 10, ago: 4, threshold: 3)
+            job("gas", "Gaszähler", every: 10, ago: 4)
         ]
         await render(.init(status: ServerStatus(adapter: .init(state: "connected"), jobs: jobs)), test: "allGreen")
     }
@@ -96,7 +96,7 @@ struct StatusSnapshotTests {
             job("laneBacklog", "Warteschlange", every: 1, state: .neverRun),
             job("EnergyPriceJob", "Strompreis", every: 15, state: .neverRun),
             job("bdr", "Wärmepumpe", every: 1, state: .neverRun),
-            job("gas", "Gaszähler", every: 10, state: .neverRun, threshold: 3)
+            job("gas", "Gaszähler", every: 10, state: .neverRun)
         ]
         await render(.init(status: ServerStatus(adapter: .init(state: "connecting"), jobs: jobs)), test: "restarted")
     }

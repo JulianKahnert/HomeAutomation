@@ -56,9 +56,27 @@ private struct TestJob: ScheduledJob {
     var displayName = "Job"
     var cadence: Duration = .minutes(1)
     var runsAtStart = false
-    var degradedAfterFailures: Int?
     var body: @Sendable (Date) async throws -> Void
-    func run(plannedAt: Date) async throws { try await body(plannedAt) }
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
+        try await body(context.plannedAt)
+        return .ok
+    }
+}
+
+/// A job that decides its outcome from the context, like a job that escalates by itself.
+private struct OutcomeJob: ScheduledJob {
+    var name = "job"
+    var displayName = "Job"
+    var cadence: Duration = .minutes(1)
+    var body: @Sendable (JobRunContext) async throws -> JobOutcome
+    func run(_ context: JobRunContext) async throws -> JobOutcome { try await body(context) }
+}
+
+private final class ContextRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [JobRunContext] = []
+    func add(_ context: JobRunContext) { lock.lock(); items.append(context); lock.unlock() }
+    var contexts: [JobRunContext] { lock.lock(); defer { lock.unlock() }; return items }
 }
 
 private struct Failure: Error {}
@@ -208,51 +226,92 @@ struct SchedulerTests {
         #expect(status.lastSuccessAt == Date(timeIntervalSince1970: 6065))
     }
 
-    @Test func aJobWithAThresholdIsFailingBelowItAndDegradedFromIt() async {
-        let flag = Switch()
-        let scheduler = Scheduler(clock: ManualClock(startDate),
-                                  jobs: [TestJob(name: "gas", displayName: "Gaszähler", degradedAfterFailures: 3) { _ in if await flag.fails { throw Failure() } }])
-        var states: [JobStatus.State] = []
-        for minute in 0..<4 {
-            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 60))
-            await eventually { await scheduler.jobStatuses[0].consecutiveFailures == minute + 1 }
-            states.append(await scheduler.jobStatuses[0].state)
+    @Test func theOutcomeMapsToTheStateAndTheReasonToTheLastError() async {
+        let outcomes: [(JobOutcome, JobStatus.State)] = [(.ok, .ok), (.failed(reason: "a"), .failing),
+                                                        (.degraded(reason: "b"), .degraded), (.serverDegraded(reason: "c"), .serverDegraded)]
+        for (outcome, state) in outcomes {
+            let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [OutcomeJob { _ in outcome }])
+            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
+            await eventually { await scheduler.jobStatuses[0].state != .neverRun }
+            let status = await scheduler.jobStatuses[0]
+            #expect(status.state == state)
+            #expect(status.consecutiveFailures == (state == .ok ? 0 : 1))
+            #expect((status.lastSuccessAt != nil) == (state == .ok))
         }
-        #expect(states == [.failing, .failing, .degraded, .degraded])
-        #expect(await scheduler.jobStatuses[0].degradedAfterFailures == 3)
-        #expect(await scheduler.degradedJobs.map(\.name) == ["gas"])
-
-        // One success ends the disturbance at once.
-        await flag.set(false)
-        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6300))
-        await eventually { await scheduler.jobStatuses[0].state == .ok }
-        #expect(await scheduler.degradedJobs.isEmpty)
-        #expect(await scheduler.degradedReason == nil)
     }
 
-    @Test func aJobWithoutAThresholdIsNeverDegraded() async {
+    @Test func aThrownErrorCountsAsFailedAndNeverEscalates() async {
         let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [TestJob(name: "plain") { _ in throw Failure() }])
         for minute in 0..<10 {
             await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 60))
             await eventually { await scheduler.jobStatuses[0].consecutiveFailures == minute + 1 }
         }
         #expect(await scheduler.jobStatuses[0].state == .failing)
-        #expect(await scheduler.jobStatuses[0].degradedAfterFailures == nil)
-        #expect(await scheduler.degradedReason == nil)
+        #expect(await scheduler.alertReason == nil)
+        #expect(await scheduler.serverDegradedReason == nil)
     }
 
-    @Test func theDegradedReasonNamesEachDegradedJobAndItsLastError() async {
-        struct Offline: Error, CustomStringConvertible { var description: String { "meter offline" } }
+    @Test func theContextCarriesTheHistoryOfTheJob() async {
+        let clock = ManualClock(startDate)
+        await clock.advance(to: startDate)
+        let flag = Switch()
+        let seen = ContextRecorder()
+        let scheduler = Scheduler(clock: clock, jobs: [OutcomeJob { context in
+            seen.add(context)
+            return await flag.fails ? .failed(reason: "x") : .ok
+        }])
+        for minute in 0..<3 {
+            await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 60))
+            await eventually { await scheduler.jobStatuses[0].consecutiveFailures == minute + 1 }
+        }
+        await flag.set(false)
+        await clock.advance(to: Date(timeIntervalSince1970: 6300))
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6240))
+        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6300))
+        await eventually { seen.contexts.count == 5 }
+
+        let contexts = seen.contexts
+        #expect(contexts.map(\.consecutiveFailures) == [0, 1, 2, 3, 0])
+        #expect(contexts.allSatisfy { $0.startedAt == startDate })
+        #expect(contexts[0].lastSuccessAt == nil)
+        #expect(contexts[4].lastSuccessAt == Date(timeIntervalSince1970: 6300))
+        #expect(contexts[2].plannedAt == Date(timeIntervalSince1970: 6120))
+    }
+
+    @Test func degradedAndServerDegradedJobsAlertButOnlyTheLatterDegradesTheServer() async {
         let scheduler = Scheduler(clock: ManualClock(startDate),
-                                  jobs: [TestJob(name: "ok", displayName: "Wetter") { _ in },
-                                         TestJob(name: "gas", displayName: "Gaszähler", degradedAfterFailures: 1) { _ in throw Offline() }])
+                                  jobs: [OutcomeJob(name: "ok", displayName: "Wetter") { _ in .ok },
+                                         OutcomeJob(name: "gas", displayName: "Gaszähler") { _ in .degraded(reason: "meter offline") }])
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
-        await eventually { await scheduler.degradedReason != nil }
-        #expect(await scheduler.degradedReason == "Gaszähler: meter offline")
+        await eventually { await scheduler.alertReason != nil }
+        #expect(await scheduler.alertReason == "Gaszähler: meter offline")
+        #expect(await scheduler.serverDegradedReason == nil)
+        #expect(await scheduler.degradedJobs.map(\.name) == ["gas"])
+
+        let both = Scheduler(clock: ManualClock(startDate),
+                             jobs: [OutcomeJob(name: "gas", displayName: "Gaszähler") { _ in .degraded(reason: "meter offline") },
+                                    OutcomeJob(name: "db", displayName: "Datenbank") { _ in .serverDegraded(reason: "no connection") }])
+        await both.tick(plannedAt: Date(timeIntervalSince1970: 6000))
+        await eventually { await both.serverDegradedReason != nil }
+        #expect(await both.alertReason == "Gaszähler: meter offline; Datenbank: no connection")
+        #expect(await both.serverDegradedReason == "Datenbank: no connection")
+    }
+
+    @Test func anOkRunClearsTheAlert() async {
+        let flag = Switch()
+        let scheduler = Scheduler(clock: ManualClock(startDate),
+                                  jobs: [OutcomeJob { _ in await flag.fails ? .degraded(reason: "down") : .ok }])
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
+        await eventually { await scheduler.alertReason != nil }
+        await flag.set(false)
+        await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6060))
+        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        #expect(await scheduler.alertReason == nil)
     }
 
     @Test func theStatusCarriesTheDisplayNameOfTheJob() async {
-        let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [TestJob(name: "gas", displayName: "Gaszähler")  { _ in }])
+        let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [TestJob(name: "gas", displayName: "Gaszähler") { _ in }])
         #expect(await scheduler.jobStatuses[0].displayName == "Gaszähler")
     }
 }

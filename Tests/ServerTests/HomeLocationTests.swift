@@ -66,14 +66,14 @@ struct HomeLocationTests {
                                         outdoorKey: { _ in nil },
                                         report: { _, _, _ in reports.withLock { $0 += 1 }; return true })
         job.fetch = { _ in Issue.record("nothing is fetched without a location"); return Data() }
-        try await job.run(plannedAt: Date())
+        try await job.run(JobRunContext(plannedAt: Date(), startedAt: Date(timeIntervalSince1970: 0)))
         #expect(reports.withLock { $0 } == 0)
 
         let (stream, continuation) = AsyncStream<HomeInput>.makeStream()
         let clock = ClockJob(location: HomeAutomationConfigService(persist: { _ in }),
                              homes: { ["Wohnung"] },
                              homeEventSink: HomeEventSink(continuation: continuation, gauge: EventLoopGauge()))
-        try await clock.run(plannedAt: Date(timeIntervalSince1970: 1_794_614_400))
+        try await clock.run(JobRunContext(plannedAt: Date(timeIntervalSince1970: 1_794_614_400), startedAt: Date(timeIntervalSince1970: 0)))
         continuation.finish()
         for await input in stream {
             if case .event(let event) = input, case .time = event { continue }

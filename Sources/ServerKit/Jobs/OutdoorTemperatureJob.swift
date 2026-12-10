@@ -168,7 +168,8 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
     let cadence: Duration = .hours(1)
     let runsAtStart = true
 
-    func run(plannedAt: Date) async throws {
-        try await recordOnce(now: plannedAt)
+    func run(_ context: JobRunContext) async throws -> JobOutcome {
+        try await recordOnce(now: context.plannedAt)
+        return .ok
     }
 }

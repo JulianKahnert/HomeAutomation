@@ -28,8 +28,11 @@ import Shared
 /// 1. Only purely numeric raw values count (an unread dial is `N`).
 /// 2. A candidate is at least the last stored value and at most that plus ``maxRatePerHour`` times the hours since it was
 ///    stored. Without a stored value (the very first run) every value is a candidate.
-/// 3. The confirmed value is the smallest candidate that occurs at least ``minOccurrences`` times. It is reported (an equal
-///    value changes nothing in the store) and the run is ``JobOutcome/ok``: a meter that stands still for months is healthy.
+/// 3. A candidate is confirmed in one of two ways. Standing meter: the smallest candidate that occurs at least
+///    ``minOccurrences`` times. Running meter, where no value repeats: the highest candidate from the log that starts a
+///    chain of ``minRisingReadings`` strictly rising readings, each step within ``maxRatePerHour``; misreads in between are
+///    skipped. The higher of the two is reported (an equal value changes nothing in the store) and the run is
+///    ``JobOutcome/ok``: a meter that stands still for months is healthy.
 /// 4. With no confirmed value nothing is stored. If for ``rebaseAfter`` every numeric reading of the device is outside the
 ///    bounds of rule 2, all below the stored value or all above the upper bound, that value was a misread (or a placeholder
 ///    the device logged at its start, or the meter was replaced): the smallest value occurring at least
@@ -51,6 +54,8 @@ public struct MeterReadingJob: ScheduledJob {
     public let window: Duration
     /// How often a value must occur in the window to be confirmed.
     public let minOccurrences: Int
+    /// How many strictly rising readings confirm the first of them while the meter is running.
+    public let minRisingReadings: Int
     /// How long without an ok run (or since the server start) until a failing job is degraded.
     public let alertAfter: Duration
     /// For how long every reading must be below the stored value to re-base it.
@@ -79,13 +84,14 @@ public struct MeterReadingJob: ScheduledJob {
                 maxRatePerHour: Double,
                 window: Duration = .hours(3),
                 minOccurrences: Int = 2,
+                minRisingReadings: Int = 5,
                 alertAfter: Duration,
                 rebaseAfter: Duration = .hours(2),
                 homeManager: any HomeManagable,
                 logger: Logger) {
         self.init(name: name, displayName: displayName, key: key, source: source, cadence: cadence,
                   maxRatePerHour: maxRatePerHour, window: window, minOccurrences: minOccurrences,
-                  alertAfter: alertAfter, rebaseAfter: rebaseAfter,
+                  minRisingReadings: minRisingReadings, alertAfter: alertAfter, rebaseAfter: rebaseAfter,
                   current: { try? await homeManager.getCurrentEntity(with: $0) },
                   report: { try await homeManager.report($0, value: $1, origin: $2) },
                   logger: logger)
@@ -99,6 +105,7 @@ public struct MeterReadingJob: ScheduledJob {
          maxRatePerHour: Double,
          window: Duration = .hours(3),
          minOccurrences: Int = 2,
+         minRisingReadings: Int = 5,
          alertAfter: Duration,
          rebaseAfter: Duration = .hours(2),
          current: @escaping @Sendable (PropertyKey) async -> EntityStorageItem?,
@@ -112,6 +119,7 @@ public struct MeterReadingJob: ScheduledJob {
         self.maxRatePerHour = maxRatePerHour
         self.window = window
         self.minOccurrences = minOccurrences
+        self.minRisingReadings = minRisingReadings
         self.alertAfter = alertAfter
         self.rebaseAfter = rebaseAfter
         self.current = current
@@ -153,7 +161,7 @@ public struct MeterReadingJob: ScheduledJob {
             let upper = stored.value + maxRatePerHour * max(0, now.timeIntervalSince(stored.at)) / 3600
             candidates = numeric.filter { Self.number($0.raw)! >= stored.value && Self.number($0.raw)! <= upper }
         }
-        if let confirmed = smallest(occurringIn: candidates) {
+        if let confirmed = [smallest(occurringIn: candidates), highestRising(in: candidates)].compactMap({ $0 }).max() {
             logger.debug("Meter reading confirmed", metadata: ["job": "\(name)", "value": "\(confirmed)"])
             _ = try await report(key, .number(confirmed), .job(name))
             return .ok
@@ -165,7 +173,7 @@ public struct MeterReadingJob: ScheduledJob {
             return .ok
         }
         let unread = inWindow.count - numeric.count
-        return unconfirmed("No reading confirmed \(minOccurrences) times in the last \(Int(window.timeInterval / 60)) min: "
+        return unconfirmed("No reading confirmed (\(minOccurrences) equal or \(minRisingReadings) rising) in the last \(Int(window.timeInterval / 60)) min: "
                            + "\(inWindow.count) readings, \(numeric.count) numeric, \(unread) unread, "
                            + "\(numeric.count - candidates.count) out of range", context)
     }
@@ -201,6 +209,25 @@ public struct MeterReadingJob: ScheduledJob {
             if sample.fromLog { fromLog[value, default: 0] += 1 } else { fallback[value, default: 0] += 1 }
         }
         return fromLog.filter { $0.value + (fallback[$0.key] ?? 0) >= minOccurrences }.keys.min()
+    }
+
+    /// The highest value from the log that starts a chain of at least ``minRisingReadings`` strictly rising readings, each
+    /// reachable from the one before within ``maxRatePerHour``. `samples` are ordered by time.
+    private func highestRising(in samples: [Sample]) -> Double? {
+        let readings = samples.filter(\.fromLog).compactMap { sample in
+            Self.number(sample.raw).map { (at: sample.timestamp, value: $0) }
+        }
+        var lengths = Array(repeating: 1, count: readings.count)
+        for start in readings.indices.reversed() {
+            for next in readings.indices.dropFirst(start + 1) {
+                let rise = readings[next].value - readings[start].value
+                let hours = readings[next].at.timeIntervalSince(readings[start].at) / 3600
+                if rise > 0, rise <= maxRatePerHour * hours {
+                    lengths[start] = max(lengths[start], lengths[next] + 1)
+                }
+            }
+        }
+        return readings.indices.filter { lengths[$0] >= minRisingReadings }.map { readings[$0].value }.max()
     }
 
     /// Nothing was confirmed: failed, or degraded once the last ok run (or the start) is more than ``alertAfter`` ago.

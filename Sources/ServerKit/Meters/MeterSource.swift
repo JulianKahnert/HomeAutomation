@@ -39,7 +39,7 @@ public protocol MeterSource: Sendable {
 /// - ``log(since:now:)``: `GET <url>/data`, the log of today (CSV, one line per round, about every 5 minutes, about 30 KB):
 ///   `timestamp,numberName,rawValue,value,preValue,rate,changeAbsolute,errorText,digit confidences…`, plus, only when `since`
 ///   lies before midnight of today in `timeZone`, yesterday's file `GET <url>/fileserver/log/data/data_YYYY-MM-DD.csv`
-///   (optional, a failure to get it is ignored). Both with a 30 s timeout.
+///   (optional, a failure to get it is ignored). Both with a 90 s timeout.
 /// - ``currentRaw()``: `GET <url>/json`, about 190 bytes: `{"main": {"value": "…", "raw": "44313.321", …}}`. Only `raw` is
 ///   used. The `timestamp` there is the time of the device's last *valid* value, not of the round, so it is ignored.
 ///
@@ -95,7 +95,7 @@ public struct AIOnTheEdgeSource: MeterSource {
 
     private func fetch(_ url: URL) async throws -> String {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 30
+        request.timeoutInterval = 90
         let (data, response) = try await URLSession.shared.data(for: request)
         if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
             throw ParseError(description: "The meter device answered HTTP \(status)")

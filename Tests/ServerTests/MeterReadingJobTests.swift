@@ -255,7 +255,7 @@ struct MeterReadingJobTests {
     @Test func aValueNeedsTwoOccurrencesInTheWindow() async throws {
         let (once, onceStore) = Self.job(["44313.429", "44313.500"], stored: 44313.429)
         // 44313.429 is twice... no: once each
-        #expect(try await once.run(Self.context()) == .failed(reason: "No reading confirmed 2 times in the last 180 min: 2 readings, 2 numeric, 0 unread, 0 out of range"))
+        #expect(try await once.run(Self.context()) == .failed(reason: "No reading confirmed (2 equal or 5 rising) in the last 180 min: 2 readings, 2 numeric, 0 unread, 0 out of range"))
         #expect(await onceStore.reports.isEmpty)
         let (twice, twiceStore) = Self.job(["44313.500", "44313.500"], stored: 44313.429)
         #expect(try await twice.run(Self.context()) == .ok)
@@ -327,11 +327,11 @@ struct MeterReadingJobTests {
         let (job, store) = Self.job(values, stored: 44313.429)
         // the unread readings and one lonely value: fails, 3 h after the start
         let failed = try await job.run(Self.context(lastSuccessAt: nil, failures: 5, startedAt: startedAt))
-        #expect(failed == .failed(reason: "No reading confirmed 2 times in the last 180 min: 4 readings, 1 numeric, 3 unread, 0 out of range"))
+        #expect(failed == .failed(reason: "No reading confirmed (2 equal or 5 rising) in the last 180 min: 4 readings, 1 numeric, 3 unread, 0 out of range"))
         // 6 h and a minute after the last ok run: degraded
         let degraded = try await Self.job(values, stored: 44313.429).0.run(Self.context(lastSuccessAt: Self.now.addingTimeInterval(-6 * 3600 - 60), failures: 40))
         guard case .degraded(let reason) = degraded else { Issue.record("\(degraded)"); return }
-        #expect(reason.hasPrefix("No reading confirmed 2 times"), Comment(rawValue: reason))
+        #expect(reason.hasPrefix("No reading confirmed (2 equal or 5 rising)"), Comment(rawValue: reason))
         // exactly 6 h is not yet more than the alert time
         #expect(try await Self.job(values, stored: 44313.429).0.run(Self.context(lastSuccessAt: Self.now.addingTimeInterval(-6 * 3600))) != .degraded(reason: ""))
         #expect(await store.reports.isEmpty)
@@ -516,6 +516,28 @@ struct MeterReadingJobTests {
         // the true value was 44315.369 since 11:26, the window holds the stored value back
         #expect(replay.store.stored.map { $0 >= 44315.105 && $0 <= 44315.369 } == true)
         #expect(replay.degradedCount() == 0)
+    }
+
+    @Test func aRunningMeterIsFollowedAlthoughNoValueRepeats() async throws {
+        let replay = Replay(readings: try fixture("gas-11"), startedAt: date("2026-12-11T14:00:00+0100"), stored: 44319.489, key: Self.key)
+        try await replay.run(from: date("2026-12-11T14:06:00+0100"), to: date("2026-12-11T16:56:00+0100"))
+        // the camera read 44323.985 at 16:49, the confirmation lags four readings behind
+        #expect(replay.store.stored.map { $0 >= 44323.5 && $0 <= 44323.985 } == true)
+        #expect(replay.store.series == replay.store.series.sorted())
+        // misreads of single dials, all within the rate bound or far above it
+        #expect(replay.store.series.allSatisfy { $0 < 44324 })
+    }
+
+    @Test func fourRisingReadingsDoNotConfirmAValue() async throws {
+        let (job, store) = Self.job(["10.1", "10.2", "10.3", "10.4"], stored: 10.0)
+        #expect(try await job.run(Self.context()) != .ok)
+        #expect(await store.reports.isEmpty)
+    }
+
+    @Test func fiveRisingReadingsConfirmTheFirstOfThemAndSkipMisreads() async throws {
+        let (job, store) = Self.job(["10.1", "10.2", "17.9", "10.3", "10.4", "10.5"], stored: 10.0)
+        #expect(try await job.run(Self.context()) == .ok)
+        #expect(await store.reports.map(\.1) == [.number(10.1)])
     }
 
     @Test func aMisreadStoredValueIsRebasedAfterTwoHoursOfLowerReadings() async throws {

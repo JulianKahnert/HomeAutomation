@@ -127,6 +127,21 @@ public struct MeterReadingJob: ScheduledJob {
         self.logger = logger
     }
 
+    /// A one-line cause for a failed device request: what happened and to which URL, without Foundation's nested `UserInfo` dump.
+    static func summary(of error: Error) -> String {
+        guard let urlError = error as? URLError else { return "\(error)" }
+        let what: String
+        switch urlError.code {
+        case .cannotConnectToHost: what = "connection refused"
+        case .timedOut: what = "timed out"
+        case .cannotFindHost, .dnsLookupFailed: what = "host not found"
+        case .notConnectedToInternet, .networkConnectionLost: what = "network unreachable"
+        default: what = "\(urlError.localizedDescription) (code \(urlError.code.rawValue))"
+        }
+        guard let url = urlError.failingURL else { return what }
+        return "\(url.host ?? "?")\(url.path): \(what)"
+    }
+
     public func run(_ context: JobRunContext) async throws -> JobOutcome {
         let now = context.plannedAt
         guard let key = await key() else {
@@ -146,7 +161,7 @@ public struct MeterReadingJob: ScheduledJob {
                 logger.debug("The meter log could not be read, using the current value", metadata: ["job": "\(name)", "error": "\(logError)"])
                 recent = rows.addFallback(MeterReading(timestamp: now, raw: raw), keeping: spanStart)
             } catch {
-                return unconfirmed("The meter device cannot be read: \(logError); \(error)", context)
+                return unconfirmed("The meter device cannot be read (\(Self.summary(of: logError)); \(Self.summary(of: error)))", context)
             }
         }
         let inWindow = recent.filter { $0.timestamp > windowStart }

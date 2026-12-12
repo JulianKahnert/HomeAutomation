@@ -603,3 +603,18 @@ private struct ListSource: MeterSource {
         return latest.raw
     }
 }
+
+@Suite("MeterReadingJob error summary")
+struct MeterReadingJobErrorSummaryTests {
+    @Test("a refused connection names host, path and cause in one line")
+    func refused() {
+        let url = URL(string: "http://192.168.5.7/data")!
+        let error = URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: url])
+        #expect(MeterReadingJob.summary(of: error) == "192.168.5.7/data: connection refused")
+    }
+
+    @Test("a timeout without URL gives only the cause")
+    func timeout() {
+        #expect(MeterReadingJob.summary(of: URLError(.timedOut)) == "timed out")
+    }
+}

@@ -88,6 +88,8 @@ public protocol HomeManagable: Sendable {
     ///   - key: A server-owned property: `key.isServerOwned` (a value of a room or a home, or the deadline of a function).
     ///   - value: Must fit the shape of the entity's value kind.
     ///   - origin: `server` (default), `app` or the name of a polling job (`Origin.job(_:)`).
+    ///   - timestamp: When the value was measured (`nil`: now, when the report is recorded); the time of the change in the state and the history. A report whose
+    ///     timestamp is not newer than the current state's is refused as a replay: it never overwrites a newer state.
     ///   - ifCurrent: A precondition on the entity's current state (`nil` while unknown). It is checked in the same
     ///     synchronous section that sets the state, so no other writer can change the entity between the check and
     ///     the write; read, decide and report in two calls and one can. When it returns `false` nothing is reported.
@@ -96,7 +98,7 @@ public protocol HomeManagable: Sendable {
     ///   reduces it to the `changed` flag.
     /// - Throws: ``ReportError`` for a report that is refused: an entity that is not server-owned, a value that does
     ///   not fit the kind. That is a programmer error of the caller, not an outcome.
-    func reportState(_ key: PropertyKey, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange?
+    func reportState(_ key: PropertyKey, value: Value, origin: Origin, at timestamp: Date?, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange?
     /// The current states of all entities of one characteristic type, in no particular order; from memory.
     func states(of type: CharacteristicsType) async -> [EntityStorageItem]
 
@@ -126,14 +128,14 @@ public extension HomeManagable {
     /// Like ``reportState(_:value:origin:ifCurrent:)``, reduced to whether the state changed (`false` for a replay or a
     /// refusal by `ifCurrent`).
     @discardableResult
-    func report(_ key: PropertyKey, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> Bool {
-        try await reportState(key, value: value, origin: origin, ifCurrent: ifCurrent)?.changed ?? false
+    func report(_ key: PropertyKey, value: Value, origin: Origin, at timestamp: Date? = nil, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> Bool {
+        try await reportState(key, value: value, origin: origin, at: timestamp, ifCurrent: ifCurrent)?.changed ?? false
     }
 
     /// Reports unconditionally, with origin `server` unless given.
     @discardableResult
-    func report(_ key: PropertyKey, value: Value, origin: Origin = .server) async throws -> Bool {
-        try await report(key, value: value, origin: origin, ifCurrent: { _ in true })
+    func report(_ key: PropertyKey, value: Value, origin: Origin = .server, at timestamp: Date? = nil) async throws -> Bool {
+        try await report(key, value: value, origin: origin, at: timestamp, ifCurrent: { _ in true })
     }
 }
 

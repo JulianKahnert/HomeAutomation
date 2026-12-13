@@ -211,6 +211,28 @@ struct HomeManagerTests {
         #expect(try await homeManager.getCurrentEntity(with: holidayId).isDeviceOn == false)
     }
 
+    @Test("A report carries its own timestamp and a value that is not newer never overwrites the state")
+    func reportWithTimestamp() async throws {
+        let homeManager = await makeHomeManager(probe: AdapterProbe())
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+
+        #expect(try await homeManager.report(priceId, value: .number(1), at: base))
+        #expect(try await homeManager.getCurrentEntity(with: priceId).timestamp == base)
+
+        // older and equal timestamps with another value: refused as replay
+        #expect(try await homeManager.report(priceId, value: .number(2), at: base.addingTimeInterval(-900)) == false)
+        #expect(try await homeManager.report(priceId, value: .number(3), at: base) == false)
+        #expect(try await homeManager.getCurrentEntity(with: priceId).value == .number(1))
+
+        // same value later: no-op, the time of the change stays
+        #expect(try await homeManager.report(priceId, value: .number(1), at: base.addingTimeInterval(900)) == false)
+        #expect(try await homeManager.getCurrentEntity(with: priceId).timestamp == base)
+
+        #expect(try await homeManager.report(priceId, value: .number(4), at: base.addingTimeInterval(900)))
+        let latest = try await homeManager.getCurrentEntity(with: priceId)
+        #expect(latest.value == .number(4) && latest.timestamp == base.addingTimeInterval(900))
+    }
+
     @Test("A conditional report sees the state it replaces and changes nothing when the condition fails")
     func conditionalReport() async throws {
         let homeManager = await makeHomeManager(probe: AdapterProbe())

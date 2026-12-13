@@ -106,7 +106,7 @@ struct HomeEventProcessingJob: Job, Log {
             case .setState(let key, let value):
                 // The report sets the state at once, yields the change into this stream (already checked) and answers
                 // the state it left. A refusal by a precondition cannot happen: there is none.
-                guard let change = try await homeManager.reportState(key, value: value, origin: .app, ifCurrent: { _ in true }) else {
+                guard let change = try await homeManager.reportState(key, value: value, origin: .app, at: nil, ifCurrent: { _ in true }) else {
                     throw CoreCommandError.stateUnreadable(key)
                 }
                 command.complete(.success(change))

@@ -269,15 +269,17 @@ final class MockHomeAdapter: @unchecked Sendable, HomeManagable {
     func lastReports() async -> [String: Date] { [:] }
 
     /// Server-owned states reported by an automation under test, with the origin they were reported with.
-    func reportState(_ key: PropertyKey, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
+    func reportState(_ key: PropertyKey, value: Value, origin: Origin, at timestamp: Date?, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
         // like `HomeManager`: a superseded (cancelled) run cannot report
         try Task.checkCancellation()
         guard key.isServerOwned else { throw ReportError.notServerOwned(key) }
-        guard let item = EntityStorageItem(key: key, value: value, origin: origin) else {
+        guard let item = EntityStorageItem(key: key, timestamp: timestamp ?? Date(), value: value, origin: origin) else {
             throw ReportError.valueDoesNotFit(key)
         }
         let current = storageItems.last { $0.key == key }
         guard ifCurrent(current) else { return nil }
+        // like `HomeManager`: a value that is not newer than the state is a replay
+        if let timestamp, let current, timestamp <= current.timestamp { return StateChange(item: current, changed: false) }
         // like `HomeManager`: a value-identical replay changes nothing
         guard current?.value != item.value else { return current.flatMap { StateChange(item: $0, changed: false) } }
         let changed = await addEntityHistory(item)

@@ -460,12 +460,12 @@ public final class HomeManager: HomeManagable {
         }
     }
 
-    public func reportState(_ key: PropertyKey, value: Value, origin: Origin, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
+    public func reportState(_ key: PropertyKey, value: Value, origin: Origin, at timestamp: Date?, ifCurrent: @Sendable (EntityStorageItem?) -> Bool) async throws -> StateChange? {
         // Like `perform`: a run that was superseded must not change state any more. Checked on this actor, so it is
         // atomic with the write: the lane cancels the old run before the new one starts.
         try Task.checkCancellation()
         guard key.isServerOwned else { throw ReportError.notServerOwned(key) }
-        guard let item = EntityStorageItem(key: key, value: value, origin: origin) else {
+        guard let item = EntityStorageItem(key: key, timestamp: timestamp ?? now(), value: value, origin: origin) else {
             throw ReportError.valueDoesNotFit(key)
         }
         // Where the property stands is read before the atomic section below, which has no suspension point.
@@ -473,6 +473,15 @@ public final class HomeManager: HomeManagable {
         try Task.checkCancellation()
         // The caller's precondition is part of that section: it sees the state this report replaces.
         guard ifCurrent(currentStates[key]) else { return nil }
+        // A value measured before (or at) the state's time is a late or repeated reading: it must not overwrite the
+        // newer state. It counts as a replay (state unchanged, report time noted).
+        if let timestamp, let current = currentStates[key], timestamp <= current.timestamp {
+            let reportedAt = now()
+            lastReportBySource[origin] = reportedAt
+            currentStates[key]?.lastReport = reportedAt
+            queueLastReportIfDue(of: key, at: reportedAt)
+            return StateChange(item: currentStates[key] ?? current, changed: false)
+        }
         // No suspension point between the check, the state, the persist, the emit and the read-back: the state holds
         // before the event reaches the stream, two reports of one entity cannot interleave, and the answer is the
         // state this report left, not one a later report changed.

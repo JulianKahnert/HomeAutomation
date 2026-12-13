@@ -42,7 +42,7 @@ struct AppFeatureTests {
             $0.liveActivity.hasActiveActivities = { false }
             $0.liveActivity.startActivity = { _ in }
             $0.liveActivity.pushToStartTokenUpdates = { _ in }
-            $0.liveActivity.pushTokenUpdates = { _ in }
+            $0.liveActivity.pushTokenUpdates = { _, _ in }
             $0.pushNotification.clearDeliveredNotifications = { }
             $0.pushNotification.isAuthorized = { true }
             $0.pushNotification.registerForRemoteNotifications = { }
@@ -161,7 +161,7 @@ struct AppFeatureTests {
             $0.liveActivity.hasActiveActivities = { false }
             $0.liveActivity.startActivity = { _ in }
             $0.liveActivity.pushToStartTokenUpdates = { _ in }
-            $0.liveActivity.pushTokenUpdates = { _ in }
+            $0.liveActivity.pushTokenUpdates = { _, _ in }
         }
         store.exhaustivity = .off
 

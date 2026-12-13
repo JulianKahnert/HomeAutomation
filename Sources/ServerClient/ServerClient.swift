@@ -191,6 +191,11 @@ public final class ServerClient: Sendable {
         _ = try response.ok
     }
 
+    /// The Live Activity of this update token ended on the device: the server stops sending to it.
+    public func deleteLiveActivityToken(_ tokenString: String) async throws {
+        _ = try await client.deleteLiveActivityUpdateToken(path: .init(tokenString: tokenString)).ok
+    }
+
     /// The offenen Fenster as the server's Live Activity content state, in server order.
     public func getWindowContentState() async throws -> WindowContentState {
         let response = try await client.getWindowStates()

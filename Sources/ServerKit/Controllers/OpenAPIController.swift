@@ -188,8 +188,29 @@ struct OpenAPIController: APIProtocol {
                 try await newPushDevice.save(on: request.db)
                 request.logger.info("Created new liveActivityUpdate token for \(token.deviceName) (activity: \(activityType))")
             }
+            // The activity may have started while the end of its type went out: end it now instead of keeping a dead token.
+            let stored = try await DeviceToken
+                .query(on: request.db)
+                .filter(\.$deviceName == token.deviceName)
+                .filter(\.$tokenType == token.tokenType.rawValue)
+                .filter(\.$activityType == activityType)
+                .all()
+                .first
+            if let stored {
+                await request.application.pushService?.liveActivityUpdateTokenRegistered(stored)
+            }
             return .ok
         }
+    }
+
+    func deleteLiveActivityUpdateToken(_ input: Operations.DeleteLiveActivityUpdateToken.Input) async throws -> Operations.DeleteLiveActivityUpdateToken.Output {
+        try await DeviceToken
+            .query(on: request.db)
+            .filter(\.$tokenType == "liveActivityUpdate")
+            .filter(\.$tokenString == input.path.tokenString)
+            .delete()
+        request.logger.info("Deleted a liveActivityUpdate token on the device's request")
+        return .ok(.init())
     }
 
     // MARK: - /windowopenstates

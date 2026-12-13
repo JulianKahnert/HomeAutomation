@@ -73,6 +73,7 @@ struct AppFeature: Sendable {
         // Live Activities & Push Notifications
         case startMonitoringLiveActivities
         case registerPushToken(PushToken)
+        case unregisterLiveActivityToken(String)
         case clearDeliveredNotifications
         /// A silent push of the server asks to remove the delivered notifications of this id.
         case retractNotification(id: String)
@@ -148,9 +149,11 @@ struct AppFeature: Sendable {
                         }
 
                         group.addTask {
-                            await liveActivity.pushTokenUpdates { token in
+                            await liveActivity.pushTokenUpdates({ token in
                                 await send(.registerPushToken(token))
-                            }
+                            }, { tokenString in
+                                await send(.unregisterLiveActivityToken(tokenString))
+                            })
                         }
                     }
                 }
@@ -166,6 +169,16 @@ struct AppFeature: Sendable {
                         Self.logger.info("Successfully registered push token: type=\(token.type)")
                     } catch {
                         Self.logger.error("Failed to register push token: type=\(token.type), error=\(error)")
+                    }
+                }
+
+            case let .unregisterLiveActivityToken(tokenString):
+                return .run { _ in
+                    do {
+                        try await serverClient.deleteLiveActivityToken(tokenString)
+                        Self.logger.info("Unregistered the update token of an ended Live Activity")
+                    } catch {
+                        Self.logger.error("Failed to unregister the update token of an ended Live Activity: \(error)")
                     }
                 }
 

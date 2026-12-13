@@ -184,6 +184,27 @@ paths:
         "500":
           description: Some internal server error.
 
+  /liveactivitytokens/{tokenString}:
+    delete:
+      summary: Delete a Live Activity update token
+      description: >-
+        The Live Activity of this update token ended or was dismissed on the device: the server stops sending
+        updates to it. Only tokens of type "liveActivityUpdate" are deleted; an unknown token is not an error.
+      operationId: deleteLiveActivityUpdateToken
+      parameters:
+        - name: tokenString
+          in: path
+          description: The push token string of the Live Activity.
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The token is gone (it was deleted or did not exist).
+
+        "500":
+          description: Some internal server error.
+
   /windowstates:
     get:
       summary: Get window states

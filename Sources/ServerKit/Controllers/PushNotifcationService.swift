@@ -24,6 +24,12 @@ actor PushNotifcationService: NotificationSender {
 
     static let defaultRequestTimeout: Duration = .seconds(10)
 
+    /// The final content state of every activity type whose activities were ended last (`endAllLiveActivities`) and have
+    /// not been started again since. An update token that registers for such a type belongs to an activity that
+    /// started after the end reached nobody: it is ended at once. A type that is not in here is running or unknown
+    /// (after a server restart nothing is known), and its tokens are left alone.
+    private var endedActivities: [String: any Encodable & Sendable] = [:]
+
     init(database: @escaping @Sendable () -> any Database,
          apnsClient: any APNSClientProtocol & Sendable,
          notificationTopic: String,
@@ -183,6 +189,7 @@ actor PushNotifcationService: NotificationSender {
                                                                        activityName: String,
                                                                        options: LiveActivityOptions) async {
         Self.logger.debug("Start or update live activity")
+        endedActivities[activityName] = nil
         let priority = APNSPriority(options.priority)
         let staleDate = options.staleDate.map { Int($0.timeIntervalSince1970) }
         let alert = options.alert.map(APNSAlertNotificationContent.init)
@@ -331,6 +338,7 @@ actor PushNotifcationService: NotificationSender {
 
     func endAllLiveActivities<ContentState: Encodable & Sendable>(ofActivityType activityType: String,
                                                                   finalContentState: ContentState) async {
+        endedActivities[activityType] = finalContentState
         do {
             // Only the update tokens: the push-to-start tokens carry the activity type as well and must stay.
             let deviceTokens = try await DeviceToken
@@ -339,25 +347,9 @@ actor PushNotifcationService: NotificationSender {
                 .filter(\.$activityType == activityType)
                 .all()
 
-            let notification = APNSLiveActivityNotification<ContentState>(
-                expiration: .immediately,
-                priority: .immediately,
-                appID: notificationTopic,
-                contentState: finalContentState,
-                event: .end,
-                timestamp: Int(Date().timeIntervalSince1970),
-                dismissalDate: .immediately)
-            Self.logger.info("Sending live activity notification \(notification)")
-
             for deviceToken in deviceTokens {
                 do {
-                    let response = try await withDeadline { client in
-                        try await client.sendLiveActivityNotification(notification, deviceToken: deviceToken.tokenString)
-                    }
-                    Self.logger.debug("Received send live activity response: \(response)")
-
-                    // Apple accepted the end: the update token has done its job.
-                    await deleteToken(deviceToken.tokenString, context: "endAllLiveActivities", deviceName: deviceToken.deviceName)
+                    try await sendEnd(finalContentState, to: deviceToken, context: "endAllLiveActivities")
                 } catch {
                     // A cancelled end says nothing about the tokens and ends the loop.
                     if isCancellation(error) {
@@ -375,6 +367,55 @@ actor PushNotifcationService: NotificationSender {
             }
         } catch {
             Self.logger.critical("Failed to fetch push devices: \(error)")
+        }
+    }
+
+    /// Sends the `end` of a Live Activity to one update token; Apple accepted it: the token has done its job and is deleted.
+    private func sendEnd<ContentState: Encodable & Sendable>(_ finalContentState: ContentState,
+                                                             to deviceToken: DeviceToken,
+                                                             context: String) async throws {
+        let notification = APNSLiveActivityNotification<ContentState>(
+            expiration: .immediately,
+            priority: .immediately,
+            appID: notificationTopic,
+            contentState: finalContentState,
+            event: .end,
+            timestamp: Int(Date().timeIntervalSince1970),
+            dismissalDate: .immediately)
+        Self.logger.info("Sending live activity notification \(notification)")
+        let response = try await withDeadline { client in
+            try await client.sendLiveActivityNotification(notification, deviceToken: deviceToken.tokenString)
+        }
+        Self.logger.debug("Received send live activity response: \(response)")
+        await deleteToken(deviceToken.tokenString, context: context, deviceName: deviceToken.deviceName)
+    }
+
+    /// An update token of a Live Activity that registered at the server. When the activities of its type were ended
+    /// since the last start, the activity started while the end went out (a window that flapped open and closed) and
+    /// the end missed it: end it now and drop the token, else the app is never told and later starts become updates
+    /// of a dead activity. Does nothing while the type is running or unknown (server restart).
+    func liveActivityUpdateTokenRegistered(_ deviceToken: DeviceToken) async {
+        guard deviceToken.tokenType == "liveActivityUpdate",
+              let activityType = deviceToken.activityType,
+              let finalContentState = endedActivities[activityType] else { return }
+        Self.logger.info("Ending the late live activity of \(deviceToken.deviceName) (\(activityType))")
+        do {
+            try await sendEnd(finalContentState, to: deviceToken, context: "liveActivityUpdateTokenRegistered")
+        } catch {
+            if isCancellation(error) { return }
+            await handleSendFailure(error, of: deviceToken, context: "liveActivityUpdateTokenRegistered")
+        }
+    }
+
+    /// Removes the update token of a Live Activity that ended on the device (the app calls this, the server needs no end push).
+    func deleteLiveActivityUpdateToken(tokenString: String) async {
+        do {
+            try await DeviceToken.query(on: database())
+                .filter(\.$tokenType == "liveActivityUpdate")
+                .filter(\.$tokenString == tokenString)
+                .delete()
+        } catch {
+            Self.logger.error("Failed to delete the update token", metadata: ["error": "\(error)"])
         }
     }
 }

@@ -279,6 +279,7 @@ public func configure(_ app: Application, plugins: [any ServerPlugin] = []) asyn
     let notificationSender = PushNotifcationService(database: { app.db },
                                                     apnsClient: apnsClient,
                                                     notificationTopic: notificationTopic)
+    app.pushService = notificationSender
 
     // Wire up push notifications for CRITICAL log events
     await CriticalLogNotifier.shared.configure(notificationSender: notificationSender)

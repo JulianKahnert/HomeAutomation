@@ -49,6 +49,9 @@ struct ServerClientDependency: Sendable {
     /// Register device for push notifications
     var registerDevice: @Sendable (_ token: PushToken) async throws -> Void
 
+    /// Tell the server that the Live Activity of this update token ended, so it stops sending to it
+    var deleteLiveActivityToken: @Sendable (_ tokenString: String) async throws -> Void
+
     /// Get entity history with optional time range and pagination
     var getEntityHistory: @Sendable (
         _ key: PropertyKey,
@@ -136,6 +139,7 @@ extension ServerClientDependency: TestDependencyKey {
             ])
         },
         registerDevice: { _ in },
+        deleteLiveActivityToken: { _ in },
         getEntityHistory: { key, _, _, _, _, _ in
             // Generate realistic data based on entity type
             let items: [EntityHistoryItem]
@@ -286,6 +290,9 @@ extension ServerClientDependency: DependencyKey {
         },
         registerDevice: { token in
             try await client.register(token: token)
+        },
+        deleteLiveActivityToken: { tokenString in
+            try await client.deleteLiveActivityToken(tokenString)
         },
         getEntityHistory: { key, start, end, cursor, limit, includePrevious in
             try await client.getHistory(key: key, start: start, end: end, cursor: cursor, limit: limit, includePrevious: includePrevious)

@@ -106,6 +106,16 @@ private let homeEvents = AsyncStream.makeStream(of: HomeInput.self)
          }
      }
 
+     private struct PushServiceKey: StorageKey {
+         typealias Value = PushNotifcationService
+     }
+
+     /// The push service, set at start; `nil` in a test application without one.
+     var pushService: PushNotifcationService? {
+         get { self.storage[PushServiceKey.self] }
+         set { self.storage[PushServiceKey.self] = newValue }
+     }
+
      private struct StorageReaderKey: StorageKey {
          typealias Value = any StorageRepository
      }

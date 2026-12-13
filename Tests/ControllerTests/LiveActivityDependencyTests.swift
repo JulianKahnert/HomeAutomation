@@ -23,9 +23,9 @@ struct LiveActivityDependencyTests {
             @Dependency(\.liveActivity) var liveActivity
 
             let tokens = LockIsolated<[PushToken]>([])
-            await liveActivity.pushTokenUpdates { token in
+            await liveActivity.pushTokenUpdates({ token in
                 tokens.withValue { $0.append(token) }
-            }
+            }, { _ in })
             #expect(tokens.value.count == 1)
             #expect(tokens.value.first?.deviceName == "preview")
             #expect(tokens.value.first?.tokenString == "1234")

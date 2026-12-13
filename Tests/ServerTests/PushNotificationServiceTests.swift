@@ -270,4 +270,63 @@ final class PushNotificationServiceTests: XCTestCase {
         await end(service)
         XCTAssertTrue(deleted("u"))
     }
+
+    // MARK: late update tokens
+
+    private func registered(_ service: PushNotifcationService, token: String, activity: String = "window") async {
+        await service.liveActivityUpdateTokenRegistered(DeviceToken(deviceName: "A", tokenString: token, tokenType: "liveActivityUpdate", activityType: activity))
+    }
+
+    func testUpdateTokenRegisteringAfterTheEndIsEndedAndDeleted() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "u", type: "liveActivityUpdate", activity: "window")], client: client)
+        await end(service)
+        XCTAssertEqual(client.sentTokens, ["u"])
+
+        await registered(service, token: "late")
+
+        XCTAssertEqual(client.sentTokens, ["u", "late"])
+        XCTAssertEqual(client.requests.last?.headers["apns-push-type"], "liveactivity")
+        let aps = try XCTUnwrap(client.requests.last?.body["aps"] as? [String: Any])
+        XCTAssertEqual(aps["event"] as? String, "end")
+        XCTAssertTrue(deleted("late"))
+    }
+
+    func testLateUpdateTokenOfAnotherActivityTypeIsKept() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [], client: client)
+        await end(service)
+        await registered(service, token: "late", activity: "fireplace")
+        XCTAssertTrue(client.sentTokens.isEmpty)
+        XCTAssertTrue(tables.deletions.isEmpty)
+    }
+
+    func testUpdateTokenAfterAServerRestartIsKept() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [], client: client)
+        await registered(service, token: "late")
+        XCTAssertTrue(client.sentTokens.isEmpty)
+        XCTAssertTrue(tables.deletions.isEmpty)
+    }
+
+    func testUpdateTokenWhileTheActivityRunsIsKept() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "u", type: "liveActivityUpdate", activity: "window")], client: client)
+        await end(service)
+        await service.startOrUpdateLiveActivity(contentState: LiveState(value: 1), activityName: "window", options: LiveActivityOptions(priority: .high))
+        let sentBefore = client.sentTokens.count
+
+        await registered(service, token: "late")
+
+        XCTAssertEqual(client.sentTokens.count, sentBefore)
+        XCTAssertFalse(deleted("late"))
+    }
+
+    func testLateUpdateTokenIsKeptWhenTheEndFailsTemporarily() async throws {
+        let client = FakeAPNSClient(["late": .fail(apnsError(503, "ServiceUnavailable"))])
+        let service = try await makeService(rows: [], client: client)
+        await end(service)
+        await registered(service, token: "late")
+        XCTAssertFalse(deleted("late"))
+    }
 }

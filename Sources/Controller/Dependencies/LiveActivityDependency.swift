@@ -31,9 +31,11 @@ struct LiveActivityDependency: Sendable {
     /// Stop the current Live Activity
     var stopActivity: @Sendable () async -> Void
 
-    /// Observe push token updates for all activities.
+    /// Observe push token updates for all activities; `onEnded` gets the update token of an activity that ended or was
+    /// dismissed (by the app, by the server's push or by the user), so the server can stop updating it.
     /// Runs in the caller's structured concurrency context — cancellation propagates automatically.
-    var pushTokenUpdates: @Sendable (_ onToken: @escaping @Sendable (PushToken) async -> Void) async -> Void
+    var pushTokenUpdates: @Sendable (_ onToken: @escaping @Sendable (PushToken) async -> Void,
+                                     _ onEnded: @escaping @Sendable (_ tokenString: String) async -> Void) async -> Void
 
     /// Observe push-to-start token updates.
     /// Runs in the caller's structured concurrency context — cancellation propagates automatically.
@@ -56,7 +58,7 @@ extension LiveActivityDependency: TestDependencyKey {
         startActivity: { _ in },
         updateActivity: { _ in },
         stopActivity: { },
-        pushTokenUpdates: { onToken in
+        pushTokenUpdates: { onToken, _ in
             let mockToken = PushToken(deviceName: "preview", tokenString: "1234", type: .pushNotification)
             await onToken(mockToken)
         },
@@ -113,12 +115,12 @@ extension LiveActivityDependency: DependencyKey {
                     await activity.end(nil, dismissalPolicy: .immediate)
                 }
             },
-            pushTokenUpdates: { onToken in
+            pushTokenUpdates: { onToken, onEnded in
                 // Runs directly in the caller's structured concurrency context.
                 // cancelInFlight: true on the TCA effect cancels this entire tree.
                 await withDiscardingTaskGroup { group in
-                    group.addTask { await observeUpdateTokens(of: WindowAttributes.self, activityName: WindowContentState.activityTypeName, onToken: onToken) }
-                    group.addTask { await observeUpdateTokens(of: FireplaceAttributes.self, activityName: FireplaceContentState.activityTypeName, onToken: onToken) }
+                    group.addTask { await observeUpdateTokens(of: WindowAttributes.self, activityName: WindowContentState.activityTypeName, onToken: onToken, onEnded: onEnded) }
+                    group.addTask { await observeUpdateTokens(of: FireplaceAttributes.self, activityName: FireplaceContentState.activityTypeName, onToken: onToken, onEnded: onEnded) }
                 }
             },
             pushToStartTokenUpdates: { onToken in
@@ -155,7 +157,8 @@ extension LiveActivityDependency: DependencyKey {
 /// A newer activity ends the older ones of the same type, so one per type stays.
 private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attributes.Type,
                                                                  activityName: String,
-                                                                 onToken: @escaping @Sendable (PushToken) async -> Void) async {
+                                                                 onToken: @escaping @Sendable (PushToken) async -> Void,
+                                                                 onEnded: @escaping @Sendable (String) async -> Void) async {
     await withDiscardingTaskGroup { group in
         for await activity in Activity<Attributes>.activityUpdates {
             let totalActive = Activity<Attributes>.activities.count
@@ -169,13 +172,30 @@ private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attrib
             }
 
             group.addTask {
-                for await tokenData in activity.pushTokenUpdates {
-                    let tokenString = tokenData.hexadecimalString
-                    logger.info("pushTokenUpdates emitted for activity \(activity.id): token=\(String(tokenString.prefix(8)))...")
-                    let token = await PushToken(deviceName: PushToken.currentDeviceName,
-                                                tokenString: tokenString,
-                                                type: .liveActivityUpdate(activityName: activityName))
-                    await onToken(token)
+                // The token can change during the life of an activity: every one of them goes when it ends.
+                let knownTokens = LockIsolated<[String]>([])
+                await withDiscardingTaskGroup { activityGroup in
+                    activityGroup.addTask {
+                        for await tokenData in activity.pushTokenUpdates {
+                            let tokenString = tokenData.hexadecimalString
+                            logger.info("pushTokenUpdates emitted for activity \(activity.id): token=\(String(tokenString.prefix(8)))...")
+                            knownTokens.withValue { $0.append(tokenString) }
+                            let token = await PushToken(deviceName: PushToken.currentDeviceName,
+                                                        tokenString: tokenString,
+                                                        type: .liveActivityUpdate(activityName: activityName))
+                            await onToken(token)
+                        }
+                    }
+                    for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                        let tokens = knownTokens.value
+                        logger.info("Live Activity \(activity.id) is \(String(describing: state)), unregistering \(tokens.count) update token(s)")
+                        for tokenString in tokens {
+                            await onEnded(tokenString)
+                        }
+                        break
+                    }
+                    // Stops the token observation of this activity.
+                    activityGroup.cancelAll()
                 }
             }
         }
@@ -194,7 +214,7 @@ extension LiveActivityDependency: DependencyKey {
         startActivity: { _ in },
         updateActivity: { _ in },
         stopActivity: { },
-        pushTokenUpdates: { _ in },
+        pushTokenUpdates: { _, _ in },
         pushToStartTokenUpdates: { _ in },
         hasActiveActivities: { false },
         endFireplaceQuestion: { }

@@ -14,6 +14,13 @@ public struct WindowOpen: Automatable {
     public let name: String
     public let windowContact: ContactSensorDevice
     public let notificationWait: Duration
+
+    /// How long a change of the contact must stand before the window reacts. A contact that flaps (open and closed
+    /// within a second) or a window moved from tilted to fully open (closed for a moment) would otherwise start and end
+    /// the window Live Activity and restart the Lüftungslimit. A constant, not a stored property: the config repository
+    /// posts this automation as JSON and must keep decoding.
+    static let debounce: Duration = .seconds(5)
+
     public init(_ name: String, windowContact: ContactSensorDevice, notificationWait: Duration = .minutes(15)) {
         self.name = name
         self.windowContact = windowContact
@@ -45,11 +52,21 @@ public struct WindowOpen: Automatable {
     /// Reports the open window's deadline and its überschritten state at the Fensterschließzeit, then repeats the
     /// alert once per Lüftungslimit while the window stays open.
     ///
-    /// - On a report (`event`) the window opened `now`. On a server start it has been open since the timestamp
+    /// - A report (`event`) waits `debounce` first and then reads the contact, so the lane's next event of this window
+    ///   (the lane supersedes) cancels a run whose change did not stand: a window that opens and closes within the
+    ///   debounce reports nothing, and one that closes and opens again keeps its stored deadline, because the close
+    ///   run is cancelled before it reports `none`. A server start does not wait.
+    /// - On a report (`event`) the window opened `now`, the time of the event (captured before the debounce). On a server start it has been open since the timestamp
     ///   of its contact's current state, so the Live Activity keeps its real opening time and the run waits
     ///   only for the rest of the Lüftungslimit.
     func execute(using homeManager: HomeManagable, on event: HomeEvent?, now: Date, sleep: @Sendable (Duration) async throws -> Void) async throws {
         log.debug("Executing 'WindowOpen' automation")
+        // `now` stays the time of the event: the Lüftungslimit counts from the real opening, not from the end of the debounce.
+        var current = now
+        if case .change = event {
+            try await sleep(Self.debounce)
+            current = now.addingTimeInterval(Self.debounce.timeInterval)
+        }
         let isWindowOpen = try await windowContact.isContactOpen(with: homeManager)
 
         // Clear window state when window closes early
@@ -72,7 +89,7 @@ public struct WindowOpen: Automatable {
 
         try await reportDeadline(.running(until: closeBy), using: homeManager)
 
-        let remaining = closeBy.timeIntervalSince(now)
+        let remaining = closeBy.timeIntervalSince(current)
         if remaining > 0 {
             log.debug("Start sleeping until the Fensterschließzeit", metadata: ["remaining": "\(remaining)"])
             try await sleep(.seconds(remaining))
@@ -83,7 +100,7 @@ public struct WindowOpen: Automatable {
         try await reportDeadline(.overdue(since: closeBy), using: homeManager)
 
         // After the wait it is the Fensterschließzeit, unless it had passed before the run began.
-        try await remindWhileOpen(closeBy: closeBy, now: max(now, closeBy), using: homeManager, sleep: sleep)
+        try await remindWhileOpen(closeBy: closeBy, now: max(current, closeBy), using: homeManager, sleep: sleep)
     }
 
     /// Repeats the alert "Fenster schließen" once per Lüftungslimit after the Fensterschließzeit, as long as the window

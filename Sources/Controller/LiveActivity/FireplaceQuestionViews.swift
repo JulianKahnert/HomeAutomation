@@ -112,9 +112,10 @@ public struct FireplaceQuestionButtons: View {
 }
 
 private extension FireplaceContentState {
-    /// Counts down to `endsAt` and stops at zero (`style: .timer` would count up again).
+    /// Counts down to `endsAt` and stops at zero (`style: .timer` would count up again). A `pauseTime` would freeze
+    /// the text at the range's length at that date, so it is left out: a timer interval ends at zero by itself.
     var countdown: Text {
-        Text(timerInterval: min(since, endsAt)...endsAt, pauseTime: endsAt, countsDown: true, showsHours: false)
+        Text(timerInterval: countdownInterval(), countsDown: true, showsHours: false)
     }
 }
 

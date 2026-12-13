@@ -69,6 +69,12 @@ struct EntityHistoryDetailFeature: Sendable {
             historyItems.contains { $0.stateValue != nil }
         }
 
+        /// The measuring point the history belongs to, shown as the source of the values.
+        var sourceName: String? {
+            guard case .entity(let entity) = subject else { return nil }
+            return MeasuringPointSource.name(for: entity.key)
+        }
+
         var dateRange: (start: Date, end: Date) {
             let now = rangeEnd ?? Date()
             let start: Date
@@ -213,6 +219,9 @@ struct EntityHistoryDetailView: View {
     var body: some View {
         List {
             Section {
+                if let sourceName = store.sourceName {
+                    LabeledContent(String(localized: "Source", bundle: .module), value: sourceName)
+                }
                 Picker(String(localized: "Time Range", bundle: .module), selection: $store.timeRange) {
                     ForEach(EntityHistoryDetailFeature.TimeRange.allCases, id: \.self) { range in
                         Text(range.displayName).tag(range)
@@ -329,7 +338,15 @@ struct EntityHistoryDetailView: View {
                         .frame(width: 24, height: 24)
                         .overlay(Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 1))
                 }
-                Text(item.localizedValueDescription())
+                VStack(alignment: .leading) {
+                    Text(item.localizedValueDescription())
+                    // HomeKit is the default origin of most rows; only a deviating origin is worth a line.
+                    if let origin = item.origin, origin != Origin.homekit.rawValue {
+                        Text(MeasuringPointSource.label(forOrigin: origin))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }

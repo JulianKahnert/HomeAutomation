@@ -1102,6 +1102,17 @@
         }
       }
     },
+    "Source": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quelle"
+          }
+        }
+      }
+    },
     "Last Hour": {
       "extractionState": "manual",
       "localizations": {

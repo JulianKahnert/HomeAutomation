@@ -110,6 +110,9 @@ extension EntityHistoryItem {
         if let hotWaterTemperatureInC {
             return "\(decimal(hotWaterTemperatureInC))°C"
         }
+        if let stateText {
+            return stateText
+        }
         if let waterPressureInBar {
             return "\(decimal(waterPressureInBar, fractionDigits: 2)) bar"
         }

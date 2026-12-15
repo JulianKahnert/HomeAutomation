@@ -64,7 +64,8 @@ enum RawValueMapping {
             return raw?.number.map { .number(Double(Int($0))) }
         case .temperatureCalibration, .energyPrice, .deadline, .fireplaceState, .fireplaceQuestion,
              .heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading,
-             .electricityImportReading, .electricityExportReading, .genericTemperature:
+             .electricityImportReading, .electricityExportReading, .genericTemperature,
+             .energyDelivered, .genericState:
             return nil
         }
     }

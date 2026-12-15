@@ -41,10 +41,10 @@ struct GenericValueTests {
             .init(key: id(.deadline), timestamp: date, deadline: .overdue(since: date)),
             .init(key: id(.fireplaceState), timestamp: date, isFireplaceOn: true),
             .init(key: id(.fireplaceQuestion), timestamp: date, deadline: .running(until: date))
-        ] + [CharacteristicsType.heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading, .genericTemperature].compactMap {
+        ] + [CharacteristicsType.heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading, .genericTemperature, .energyDelivered].compactMap {
             // No typed initializer: these kinds are only reported by plugins and read through the generic value.
             EntityStorageItem(key: id($0), timestamp: date, value: .number(20.5))
-        }
+        } + [EntityStorageItem(key: id(.genericState), timestamp: date, value: .text("Scheduling"))].compactMap { $0 }
     }
 
     @Test func itemsRoundTripThroughTheGenericForm() throws {
@@ -89,6 +89,32 @@ struct GenericValueTests {
             #expect(descriptor.storage.validRange?.contains(-0.1) == false)
             #expect(descriptor.accepts(.number(12345.678)))
         }
+    }
+
+    @Test func energyDeliveredIsAServerOwnedHomeNumberInKilowattHours() {
+        let type = CharacteristicsType.energyDelivered
+        #expect(type.serverOwnedLevel == .home)
+        #expect(!type.isReported)
+        let descriptor = ValueDescriptor.descriptor(for: type)
+        #expect(descriptor.shape == .number)
+        #expect(descriptor.unit == UnitEnergy.kilowattHours)
+        #expect(descriptor.accepts(.number(1.25)))
+        #expect(!descriptor.accepts(.text("1.25")))
+    }
+
+    @Test func genericStateIsAServerOwnedHomeTextWithoutUnit() throws {
+        let type = CharacteristicsType.genericState
+        #expect(type.serverOwnedLevel == .home)
+        #expect(!type.isReported)
+        let descriptor = ValueDescriptor.descriptor(for: type)
+        #expect(descriptor.shape == .text)
+        #expect(descriptor.unit == nil)
+        #expect(descriptor.accepts(.text("TemporaryOverride")))
+        #expect(!descriptor.accepts(.number(1)))
+        let stored = try #require(EntityStorageItem(key: PropertyKey(home: HomeID(UUID()), type: type, name: "Zone mode"), timestamp: Date(), value: .text("Scheduling")))
+        let item = EntityHistoryItem(stored)
+        #expect(item.stateText == "Scheduling")
+        #expect(item.valueDescription == "Scheduling")
     }
 
     @Test func externalHeatingApplianceKindsAreServerOwnedNumbersThatNeverReachTheAdapter() {

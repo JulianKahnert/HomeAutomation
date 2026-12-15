@@ -93,6 +93,12 @@ extension EntityHistoryItem {
     public var hotWaterTemperatureInC: Double? { number(.hotWaterTemperature) }
     public var waterPressureInBar: Double? { number(.waterPressure) }
 
+    /// The text of a generic state value (an operating mode or status); `nil` for every other value.
+    public var stateText: String? {
+        guard valueKind == CharacteristicsType.genericState.rawValue, case .text(let text)? = value else { return nil }
+        return text
+    }
+
     /// The value as a measurement in the unit of its kind (m³ for a gas meter reading); `nil` when the item is not a
     /// number of `type` or the kind has no unit.
     public func measurement(of type: CharacteristicsType) -> Measurement<Dimension>? {
@@ -126,6 +132,9 @@ extension EntityHistoryItem {
         }
         if valueKind == CharacteristicsType.deadline.rawValue, case .text(let text) = value, let deadline = Deadline(text: text) {
             return deadline.displayText
+        }
+        if let stateText {
+            return stateText
         }
         if let temperatureInC {
             return "\(String(format: "%.1f", temperatureInC))°C"

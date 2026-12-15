@@ -74,6 +74,10 @@ extension CharacteristicsType {
             return String(localized: "Electricity export reading", bundle: .module)
         case .genericTemperature:
             return String(localized: "Temperature", bundle: .module)
+        case .energyDelivered:
+            return String(localized: "Energy delivered", bundle: .module)
+        case .genericState:
+            return String(localized: "State", bundle: .module)
         }
     }
 

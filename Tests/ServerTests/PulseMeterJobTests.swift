@@ -27,14 +27,22 @@ private actor PulseReports {
 private final class PulseLogCollector: LogHandler, @unchecked Sendable {
     private let lock = NSLock()
     private var levels: [Logger.Level] = []
+    private var metadataOfWarnings: [Logger.Metadata] = []
     var warnings: Int { lock.withLock { levels.filter { $0 == .warning }.count } }
+    /// The metadata of the warnings, oldest first.
+    var warningMetadata: [Logger.Metadata] { lock.withLock { metadataOfWarnings } }
     var metadata: Logger.Metadata = [:]
     var logLevel: Logger.Level = .trace
     subscript(metadataKey key: String) -> Logger.Metadata.Value? {
         get { metadata[key] }
         set { metadata[key] = newValue }
     }
-    func log(event: LogEvent) { lock.withLock { levels.append(event.level) } }
+    func log(event: LogEvent) {
+        lock.withLock {
+            levels.append(event.level)
+            if event.level == .warning { metadataOfWarnings.append(event.metadata ?? [:]) }
+        }
+    }
 }
 
 /// The device: answers what the test says, or is unreachable.
@@ -66,6 +74,7 @@ private final class PulseRig: @unchecked Sendable {
     var now = PulseRig.start
     private var lastSuccessAt: Date?
     private var failures = 0
+    private var startedAt = PulseRig.start
 
     init(stored: Double? = 44_000) {
         let reports = PulseReports(stored: stored)
@@ -87,7 +96,8 @@ private final class PulseRig: @unchecked Sendable {
                       logger: logger)
     }
 
-    func restart() {
+    func restart(startedAt: Date = PulseRig.start) {
+        self.startedAt = startedAt
         job = PulseRig.makeJob(source: source, reports: reports, storage: storage, logger: Logger(label: "test", factory: { [logs] _ in logs }))
     }
 
@@ -101,9 +111,16 @@ private final class PulseRig: @unchecked Sendable {
 
     @discardableResult
     func run() async throws -> JobOutcome {
-        let outcome = try await job.run(JobRunContext(plannedAt: now, lastSuccessAt: lastSuccessAt, consecutiveFailures: failures, startedAt: PulseRig.start))
+        let outcome = try await job.run(JobRunContext(plannedAt: now, lastSuccessAt: lastSuccessAt, consecutiveFailures: failures, startedAt: startedAt))
         if outcome == .ok { lastSuccessAt = now; failures = 0 } else { failures += 1 }
         return outcome
+    }
+
+    /// Half an hour of normal counting, then a reboot half an hour later (uptime 30 s, one pulse since).
+    @discardableResult
+    func reboot() async throws -> JobOutcome {
+        try await run(pulses: 0, uptime: 3600, after: 1800)
+        return try await run(pulses: 0, uptime: 30, after: 1800)
     }
 
     var stored: Double? { get async { await reports.stored } }
@@ -214,6 +231,97 @@ struct PulseMeterJobTests {
         try await JobState(jobName: "gas", storage: rig.storage).save(["old": "shape"])
         #expect(try await rig.run(pulses: 500, uptime: 1000) == .ok)
         #expect(await rig.reports.items.isEmpty)
+    }
+}
+
+@Suite("Pulse meter job alert")
+struct PulseMeterJobAlertTests {
+    @Test("Unreachable for less than an hour is failed, for more than an hour degraded with the reason")
+    func unreachableForAnHour() async throws {
+        let rig = PulseRig()
+        try await rig.run(pulses: 500, uptime: 1000)
+        rig.source.setUnreachable()
+        rig.now = rig.now.addingTimeInterval(59 * 60)
+        guard case .failed = try await rig.run() else { Issue.record("expected failed after 59 min"); return }
+        rig.now = rig.now.addingTimeInterval(60)
+        guard case .failed = try await rig.run() else { Issue.record("expected failed after exactly 1 h"); return }
+        rig.now = rig.now.addingTimeInterval(60)
+        guard case .degraded(let reason) = try await rig.run() else { Issue.record("expected degraded after 1 h 1 min"); return }
+        #expect(reason.contains("cannot be read"))
+        // The device is back: green again.
+        #expect(try await rig.run(pulses: 502, uptime: 4000, after: 60) == .ok)
+    }
+
+    @Test("A server restart gives an unreachable device a new hour")
+    func unreachableAfterAServerStart() async throws {
+        let rig = PulseRig()
+        try await rig.run(pulses: 500, uptime: 1000)
+        rig.source.setUnreachable()
+        rig.now = rig.now.addingTimeInterval(3 * 3600)
+        rig.restart(startedAt: rig.now)
+        guard case .failed = try await rig.run() else { Issue.record("expected failed right after the start"); return }
+        rig.now = rig.now.addingTimeInterval(61 * 60)
+        guard case .degraded = try await rig.run() else { Issue.record("expected degraded an hour after the start"); return }
+    }
+
+    @Test("The fourth reboot within 24 hours makes the job degraded, older reboots do not count")
+    func rebootLimit() async throws {
+        let rig = PulseRig()
+        try await rig.run(pulses: 0, uptime: 1000)
+        // Three reboots, an hour apart.
+        for index in 1...3 {
+            #expect(try await rig.reboot() == .ok, "reboot \(index)")
+        }
+        guard case .degraded(let reason) = try await rig.reboot() else {
+            Issue.record("expected degraded at the fourth reboot")
+            return
+        }
+        #expect(reason.contains("4"))
+        // No more reboots: 24 h after the first one (21 h after the fourth) the job is green again.
+        #expect(try await rig.run(pulses: 0, uptime: 3630, after: 3600) != .ok)
+        #expect(try await rig.run(pulses: 0, uptime: 3630 + 19 * 3600, after: 19 * 3600) != .ok)
+        #expect(try await rig.run(pulses: 0, uptime: 3630 + 20 * 3600, after: 3600) == .ok)
+    }
+
+    @Test("The reboot history survives a server restart")
+    func rebootHistoryAfterARestart() async throws {
+        let rig = PulseRig()
+        try await rig.run(pulses: 0, uptime: 1000)
+        for _ in 1...3 { try await rig.reboot() }
+        rig.restart(startedAt: rig.now)
+        guard case .degraded = try await rig.reboot() else {
+            Issue.record("expected degraded: the history was forgotten")
+            return
+        }
+    }
+
+    @Test("Days without a pulse are ok")
+    func daysWithoutPulses() async throws {
+        let rig = PulseRig()
+        try await rig.run(pulses: 500, uptime: 1000)
+        var uptime = 1000.0
+        for _ in 1...5 {
+            uptime += 86_400
+            #expect(try await rig.run(pulses: 500, uptime: uptime, after: 86_400) == .ok)
+        }
+        #expect(await rig.stored == 44_000)
+    }
+
+    @Test("The log of a failure carries the uptime and the WiFi signal of the device")
+    func logOfAFailure() async throws {
+        let rig = PulseRig()
+        rig.source.set(pulses: 0, uptime: 1000, wifi: -71)
+        try await rig.run()
+        rig.source.setUnreachable()
+        rig.now = rig.now.addingTimeInterval(60)
+        try await rig.run()
+        let unreachable = try #require(rig.logs.warningMetadata.last)
+        #expect(unreachable["uptime"] == "1000.0")
+        #expect(unreachable["wifiSignal"] == "-71.0")
+        for _ in 1...4 { try await rig.reboot() }
+        let reboots = try #require(rig.logs.warningMetadata.last)
+        #expect(reboots["uptime"] == "30.0")
+        #expect(reboots["wifiSignal"] == "-60.0")
     }
 }
 

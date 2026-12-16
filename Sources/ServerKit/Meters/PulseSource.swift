@@ -32,7 +32,7 @@ public protocol PulseSource: Sendable {
 
 /// Reads an ESPHome pulse counter (ESP8266, Wemos D1 mini) over ESPHome's read-only REST web server.
 ///
-/// One `GET <url>/sensor/<entity>` per entity, each answered with `{"id":"sensor-gas_pulses","value":4218,"state":"4218 pulses"}`;
+/// One `GET <url>/sensor/<entity>` per entity, each answered with `{"id":"sensor/gas_pulses","value":4218,"state":"4218 pulses"}`;
 /// only `value` is used. The entities are `gas_pulses` (pulses since boot), `uptime` (seconds) and `wifi_signal` (dBm,
 /// optional: its failure does not fail the sample).
 public struct ESPHomePulseSource: PulseSource {

@@ -74,7 +74,7 @@ extension JobStatus {
 
     var symbolName: String {
         switch state {
-        case .healthy: "checkmark.circle.fill"
+        case .ok: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
         case .degraded, .serverDegraded: "xmark.octagon.fill"
         case .neverRun: "circle.dashed"
@@ -83,7 +83,7 @@ extension JobStatus {
 
     var tint: Color {
         switch state {
-        case .healthy: .green
+        case .ok: .green
         case .failing: .orange
         case .degraded, .serverDegraded: .red
         case .neverRun: .gray
@@ -101,7 +101,7 @@ extension JobStatus {
         switch state {
         case .neverRun:
             parts = [String(localized: "Not run yet", bundle: .module), cadenceText]
-        case .healthy:
+        case .ok:
             parts = [success.map { String(localized: "Last success \($0)", bundle: .module) }, cadenceText]
         case .failing, .degraded, .serverDegraded:
             parts = [failuresText,
@@ -188,7 +188,7 @@ private struct JobRow: View {
                 Text(job.summary(now: now))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if job.state != .healthy && job.state != .neverRun, let error = job.lastError {
+                if job.state != .ok && job.state != .neverRun, let error = job.lastError {
                     Text(error)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -205,7 +205,7 @@ private struct JobRow: View {
 /// Preview and test data.
 enum StatusPreviewData {
     static let status = ServerStatus(adapter: .init(state: "connected"), jobs: [
-        JobStatus(name: "ClockJob", displayName: "Uhrzeit-Takt", cadenceMinutes: 1, lastRunAt: Date(), lastSuccessAt: Date(), state: .healthy),
+        JobStatus(name: "ClockJob", displayName: "Uhrzeit-Takt", cadenceMinutes: 1, lastRunAt: Date(), lastSuccessAt: Date(), state: .ok),
         JobStatus(name: "OutdoorTemperatureJob",
                   displayName: "Wetter",
                   cadenceMinutes: 60,

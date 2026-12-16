@@ -30,7 +30,7 @@ public struct JobRunContext: Sendable, Equatable {
 /// What one run of a ``ScheduledJob`` means. The job decides; the ``Scheduler`` only records and acts on it.
 public enum JobOutcome: Sendable, Equatable {
     /// The run did its work (or found nothing to do); the job is green.
-    case succeeded
+    case ok
     /// The run did not get what it wanted. Logged once per disturbance, the job shows yellow on `/status`; nothing else.
     case failed(reason: String)
     /// A problem that needs a human: the job shows red on `/status` and the `HealthCheck` automation pings
@@ -189,7 +189,7 @@ actor Scheduler: Log {
         }
         record(outcome, of: job)
         switch outcome {
-        case .succeeded:
+        case .ok:
             if await disturbances.recovered(job.name) {
                 log.info("Job works again", metadata: ["job": "\(job.name)"])
             }
@@ -209,11 +209,11 @@ actor Scheduler: Log {
         var status = statuses[job.name] ?? Self.initialStatus(of: job)
         status.lastRunAt = now
         switch outcome {
-        case .succeeded:
+        case .ok:
             successes[job.name] = now
             status.lastSuccessAt = now
             status.consecutiveFailures = 0
-            status.state = .healthy
+            status.state = .ok
         case .failed(let reason):
             status.consecutiveFailures += 1
             status.lastError = reason

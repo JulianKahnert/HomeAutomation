@@ -89,7 +89,7 @@ struct StatusFeatureTests {
 
     @Test("ok: green check, last success and cadence")
     func okState() {
-        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 10, lastSuccessAt: now.addingTimeInterval(-240), state: .healthy)
+        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 10, lastSuccessAt: now.addingTimeInterval(-240), state: .ok)
         #expect(job.symbolName == "checkmark.circle.fill")
         #expect(job.tint == .green)
         #expect(job.summary(now: now, locale: Locale(identifier: "en_US")) == "Last success 4m ago · every 10 min.")

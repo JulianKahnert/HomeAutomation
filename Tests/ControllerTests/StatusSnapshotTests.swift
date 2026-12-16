@@ -29,7 +29,7 @@ struct StatusSnapshotTests {
     private func job(_ name: String,
                      _ display: String,
                      every: Int,
-                     state: JobStatus.State = .healthy,
+                     state: JobStatus.State = .ok,
                      ago: Int? = 2,
                      failures: Int = 0,
                      error: String? = nil) -> JobStatus {

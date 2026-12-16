@@ -190,13 +190,13 @@ public struct MeterReadingJob: ScheduledJob {
         if let confirmed = [smallest(occurringIn: candidates), highestRising(in: candidates)].compactMap({ $0 }).max() {
             logger.debug("Meter reading confirmed", metadata: ["job": "\(name)", "value": "\(confirmed)"])
             _ = try await report(key, .number(confirmed), .job(name))
-            return .succeeded
+            return .ok
         }
         if let stored, let (base, direction) = rebase(from: stored, recent: recent, now: now) {
             logger.warning("Every reading of the device is outside the bounds of the stored meter reading: re-basing it",
                            metadata: ["job": "\(name)", "old": "\(stored.value)", "new": "\(base)", "direction": "\(direction)"])
             _ = try await report(key, .number(base), .job(name))
-            return .succeeded
+            return .ok
         }
         let unread = inWindow.count - numeric.count
         return unconfirmed("No reading confirmed (\(minOccurrences) equal or \(minRisingReadings) rising) in the last \(Int(window.timeInterval / 60)) min: "

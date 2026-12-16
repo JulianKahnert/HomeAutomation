@@ -23,6 +23,6 @@ struct LaneBacklogJob: ScheduledJob, Log {
         if let age = gauge.reportsBacklog(olderThan: Self.limit) {
             log.critical("Event loop is backed up", metadata: ["ageSeconds": "\(Int(age))"])
         }
-        return .succeeded
+        return .ok
     }
 }

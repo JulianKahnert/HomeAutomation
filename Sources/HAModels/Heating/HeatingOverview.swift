@@ -8,7 +8,6 @@ import Foundation
 /// Where a room's Δ lies relative to the comfort band (glossary: Δ).
 public enum HeatingComfort: Sendable, Codable, Equatable {
     // `ok` is a Codable case name of the Heizung wire format and used by the Controller; renaming it would change the JSON.
-    // swiftlint:disable:next identifier_name
     case tooCold, ok, tooWarm
 
     /// Comfort band of ±0.5 K; the edges belong to the band.

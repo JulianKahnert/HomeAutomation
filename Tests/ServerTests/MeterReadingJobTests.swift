@@ -145,7 +145,7 @@ private final class Replay: @unchecked Sendable {
         store.now = now
         let outcome = try await job.run(JobRunContext(plannedAt: now, lastSuccessAt: lastSuccessAt, consecutiveFailures: failures, startedAt: startedAt))
         outcomes.append((now, outcome))
-        if outcome == .succeeded { lastSuccessAt = now; failures = 0 } else { failures += 1 }
+        if outcome == .ok { lastSuccessAt = now; failures = 0 } else { failures += 1 }
         return outcome
     }
 
@@ -274,7 +274,7 @@ struct MeterReadingJobTests {
                                   current: { _ in nil },
                                   report: { await store.add($0, $1, $2); return true },
                                   logger: Logger(label: "test"))
-        #expect(try await job.run(Self.context(now: end)) == .succeeded)
+        #expect(try await job.run(Self.context(now: end)) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44315.056)])
         #expect(await store.reports.first?.2 == .job("gas"))
     }
@@ -285,26 +285,26 @@ struct MeterReadingJobTests {
         #expect(try await once.run(Self.context()) == .failed(reason: "No reading confirmed (2 equal or 5 rising) in the last 180 min: 2 readings, 2 numeric, 0 unread, 0 out of range"))
         #expect(await onceStore.reports.isEmpty)
         let (twice, twiceStore) = Self.job(["44313.500", "44313.500"], stored: 44313.429)
-        #expect(try await twice.run(Self.context()) == .succeeded)
+        #expect(try await twice.run(Self.context()) == .ok)
         #expect(await twiceStore.reports.map(\.1) == [.number(44313.5)])
     }
 
     @Test func theSmallestConfirmedCandidateWinsEvenWhenAWrongOneIsTheMajority() async throws {
         let (job, store) = Self.job(["44315.656", "44315.056", "44315.656", "44315.N56", "44315.656", "44315.056"], stored: 44314.985)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44315.056)])
     }
 
     @Test func valuesBelowTheStoredOneAreNoCandidates() async throws {
         let (job, store) = Self.job(["44313.000", "44313.000", "44313.429", "44313.429"], stored: 44313.429)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.429)])
     }
 
     @Test func valuesAboveTheRateBoundAreNoCandidates() async throws {
         // stored 10 min ago: at most 1 m³ more at 6 m³/h
         let (job, store) = Self.job(["44314.500", "44314.500", "44313.429", "44313.429"], stored: 44313.429, storedAt: Self.now.addingTimeInterval(-600))
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.429)])
         let (tooFar, tooFarStore) = Self.job(["44314.500", "44314.500"], stored: 44313.429, storedAt: Self.now.addingTimeInterval(-600))
         guard case .failed(let reason) = try await tooFar.run(Self.context()) else { Issue.record("not failed"); return }
@@ -312,19 +312,19 @@ struct MeterReadingJobTests {
         #expect(await tooFarStore.reports.isEmpty)
         // the same value is fine once enough time has passed
         let (later, laterStore) = Self.job(["44314.500", "44314.500"], stored: 44313.429, storedAt: Self.now.addingTimeInterval(-3600))
-        #expect(try await later.run(Self.context()) == .succeeded)
+        #expect(try await later.run(Self.context()) == .ok)
         #expect(await laterStore.reports.count == 1)
     }
 
     @Test func withoutAStoredValueTheFirstRunTakesTheSmallestConfirmedValue() async throws {
         let (job, store) = Self.job(["99999.9", "99999.9", "12.5", "12.5", "7.0"], stored: nil)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(12.5)])
     }
 
     @Test func aValueEqualToTheStoredOneIsOkAndReportedAgain() async throws {
         let (job, store) = Self.job(["44313.429", "44313.429", "44313.N29"], stored: 44313.429)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.429)])
     }
 
@@ -332,7 +332,7 @@ struct MeterReadingJobTests {
         // 30 min window: the two old 44313.500 are older than that
         let (job, store) = Self.job(["44313.500", "44313.500", "44313.429", "44313.600", "44313.429", "44313.600", "44313.600", "44313.429", "44313.429"], stored: 44313.429)
         // newest nine readings span 40 min; the oldest two are 35 and 40 min old
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.429)])
     }
 
@@ -427,7 +427,7 @@ struct MeterReadingJobTests {
         // the same device round twice in the log are two rows only because the device logged it twice: one run, two rows
         let store = Store()
         let (job, _, _) = scripted([(Self.readings(["44313.500", "44313.500"]), nil)], store: store)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.5)])
     }
 
@@ -437,7 +437,7 @@ struct MeterReadingJobTests {
         // fallback sample counts with it
         let (job, _, _) = scripted([(Self.readings(["44313.500"]), nil), (nil, "44313.500")], store: store)
         guard case .failed = try await job.run(Self.context()) else { Issue.record("one row is not confirmed"); return }
-        #expect(try await job.run(Self.context(now: at(10))) == .succeeded)
+        #expect(try await job.run(Self.context(now: at(10))) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44313.5)])
     }
 
@@ -455,7 +455,7 @@ struct MeterReadingJobTests {
         // run 2 confirms with log + fallback; run 3 has a log with one row only: the fallback sample is gone
         let (job, _, _) = scripted([(Self.readings(["44313.500"]), nil), (nil, "44313.500"), (Self.readings(["44313.700"], endingAt: at(20)), nil)], store: store)
         _ = try await job.run(Self.context())
-        #expect(try await job.run(Self.context(now: at(10))) == .succeeded)
+        #expect(try await job.run(Self.context(now: at(10))) == .ok)
         guard case .failed = try await job.run(Self.context(now: at(20))) else { Issue.record("the old rows and samples should be gone"); return }
         #expect(await store.reports.count == 1)
     }
@@ -514,7 +514,7 @@ struct MeterReadingJobTests {
         var values = Array(repeating: "44315.N05", count: 20) + ["44315.105", "44315.106", "44315.105", "44315.105", "44315.105", "44315.105"]
         values.insert("44315.105", at: 0)
         let (job, store) = Self.job(values, stored: 44315.687, logger: logger)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44315.105)])
         let warning = collector.entries.first { $0.level == .warning }
         #expect(warning?.metadata["old"] == "44315.687")
@@ -530,7 +530,7 @@ struct MeterReadingJobTests {
         let long = Array(repeating: "44315.105", count: 30) + ["44315.687", "44315.105"]
         let (above, aboveStore) = Self.job(long, stored: 44315.687)
         // the 44315.687 of the last 30 min is no candidate alone; and it blocks the rebase
-        #expect(try await above.run(Self.context()) != .succeeded)
+        #expect(try await above.run(Self.context()) != .ok)
         #expect(await aboveStore.reports.isEmpty)
     }
 
@@ -586,13 +586,13 @@ struct MeterReadingJobTests {
 
     @Test func fourRisingReadingsDoNotConfirmAValue() async throws {
         let (job, store) = Self.job(["10.1", "10.2", "10.3", "10.4"], stored: 10.0)
-        #expect(try await job.run(Self.context()) != .succeeded)
+        #expect(try await job.run(Self.context()) != .ok)
         #expect(await store.reports.isEmpty)
     }
 
     @Test func fiveRisingReadingsConfirmTheFirstOfThemAndSkipMisreads() async throws {
         let (job, store) = Self.job(["10.1", "10.2", "17.9", "10.3", "10.4", "10.5"], stored: 10.0)
-        #expect(try await job.run(Self.context()) == .succeeded)
+        #expect(try await job.run(Self.context()) == .ok)
         #expect(await store.reports.map(\.1) == [.number(10.1)])
     }
 
@@ -617,7 +617,7 @@ struct MeterReadingJobTests {
         let replay = Replay(readings: readings, startedAt: start, stored: 44313.429, key: Self.key)
         try await replay.run(from: start.addingTimeInterval(3600), to: start.addingTimeInterval(7 * 86_400 - 600))
         // the first run after the start has one sample only and fails, from the second on every run is ok
-        #expect(replay.outcomes.dropFirst().allSatisfy { $0.1 == .succeeded })
+        #expect(replay.outcomes.dropFirst().allSatisfy { $0.1 == .ok })
         #expect(replay.store.series == [44313.429])
         #expect(replay.outcomes.count > 900)
     }

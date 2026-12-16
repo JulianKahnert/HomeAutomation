@@ -9,7 +9,7 @@ import Foundation
 public struct JobStatus: Codable, Sendable, Equatable {
     public enum State: String, Codable, Sendable {
         /// Green: the last run succeeded.
-        case healthy = "ok"
+        case ok
         /// Yellow: the last run failed, once or more in a row; the job has not (yet) called it a problem. Nothing else happens.
         case failing
         /// Red: the job reported a problem for a human (`JobOutcome.degraded`); the healthcheck ping fails, `/health` stays 200.

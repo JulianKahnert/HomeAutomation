@@ -13,7 +13,7 @@ private struct PluginJob: ScheduledJob {
     let onRun: @Sendable (Date) -> Void
     func run(_ context: JobRunContext) async throws -> JobOutcome {
         onRun(context.plannedAt)
-        return .succeeded
+        return .ok
     }
 }
 

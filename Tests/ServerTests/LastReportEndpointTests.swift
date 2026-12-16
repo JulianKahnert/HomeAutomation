@@ -368,7 +368,7 @@ private actor SwitchableJob: ScheduledJob {
     func setFails(_ value: Bool) { fails = value }
     func run(_ context: JobRunContext) async throws -> JobOutcome {
         runs += 1
-        return fails ? .serverDegraded(reason: "\(FailingJob.Failure())") : .succeeded
+        return fails ? .serverDegraded(reason: "\(FailingJob.Failure())") : .ok
     }
 }
 

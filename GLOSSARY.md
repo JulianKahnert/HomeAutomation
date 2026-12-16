@@ -179,6 +179,10 @@ A boiler or heat pump that regulates itself and that a plugin reads from outside
 The cumulative reading of a meter that a plugin job reads from outside HomeKit, as a server-owned number on the home with the job's name as origin: `gasMeterReading` (m³), `electricityImportReading` (kWh drawn from the grid, Bezug) and `electricityExportReading` (kWh fed into the grid, Einspeisung). The export reading is not the PV yield: what the house uses of its own PV power never passes the meter. Only the reading is stored, never a rate or a consumption. The server judges plausibility itself, not the device (its verdict is ignored): from the device's recent raw readings it stores only a value that is at least the stored one, at most the stored one plus the meter's maximum rate times the elapsed time, and seen at least twice within a window, the smallest such value (a camera misreads the same dial the same wrong way again and again, and a misread upwards would lock in). A standing meter is healthy. When for two hours every reading is outside those bounds (all below the stored value, or all above its rate bound), the stored value was a misread or a placeholder and the smallest value seen twice in that span replaces it; no stored row is deleted. The timestamp is the server's, never the device's. When the meter is replaced, the reading starts again low; a consumption across that point is meaningless.
 _Avoid_: counter value, meter value
 
+**Job state** (Job-Zustand)
+The one `Codable` value a scheduled job keeps under its job name between runs, stored as JSON with its update time in the table `jobStates`, so a server restart loses nothing. A job reaches only its own through the plugin context (`jobState(for:)`). A stored value that no longer decodes counts as no state. It is not a property: nothing of it appears in the history or the API.
+_Avoid_: job storage, checkpoint
+
 **Consumption** (Verbrauch)
 The difference of two meter readings over a period, in the meter's unit or converted. Always derived when read, never stored.
 

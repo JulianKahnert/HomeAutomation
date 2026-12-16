@@ -40,6 +40,13 @@ jobs:
           scripts/generate-homekit-types.sh
           git diff --exit-code -- Sources/HAHomeKitModels/Generated
 
+      # `--strict` makes warnings fail the step. Whether the xcode-27 image ships SwiftLint is not
+      # documented in this repo, so it is installed only when missing.
+      - name: SwiftLint
+        run: |
+          command -v swiftlint || brew install swiftlint
+          swiftlint lint --strict
+
       - name: Build Swift Package
         run: swift build
 
@@ -154,6 +161,10 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          # Docker Hub refused the anonymous pull of moby/buildkit ("authentication required");
+          # Google's pull-through mirror of Docker Hub serves the same image.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Build Docker image
         uses: docker/build-push-action@v7

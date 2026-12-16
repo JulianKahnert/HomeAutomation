@@ -28,13 +28,22 @@ public struct ServerPluginContext: Sendable {
     public let logger: Logger
     /// The value of an environment variable (Docker Compose, `.env`); `nil` when it is not set.
     public let environment: @Sendable (String) -> String?
+    /// Where the job states are kept; a job reaches its own through ``jobState(for:)``.
+    public let jobStateStorage: any JobStateStorage
 
     public init(homeManager: any HomeManagable,
                 logger: Logger,
-                environment: @escaping @Sendable (String) -> String? = { Environment.get($0) }) {
+                environment: @escaping @Sendable (String) -> String? = { Environment.get($0) },
+                jobStateStorage: any JobStateStorage = InMemoryJobStateStorage()) {
         self.homeManager = homeManager
         self.logger = logger
         self.environment = environment
+        self.jobStateStorage = jobStateStorage
+    }
+
+    /// The state of the job `jobName`: one `Codable` value that survives a server restart. A job sees only its own.
+    public func jobState(for jobName: String) -> JobState {
+        JobState(jobName: jobName, storage: jobStateStorage)
     }
 
     /// The jobs of all `plugins`, in the order of the plugins.

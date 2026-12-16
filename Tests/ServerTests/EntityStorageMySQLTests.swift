@@ -78,7 +78,7 @@ final class EntityStorageMySQLTests: XCTestCase {
         PropertyKey(function: try await function(name), type: type)
     }
 
-    /// The history route answers from the database for history older than the 3 hours the HomeManager keeps in memory.
+    /// `POST /history/query` answers from the database for history older than the 3 hours the HomeManager keeps in memory.
     func testHistoryRouteReadsTheWholeHistoryFromTheDatabase() async throws {
         app.environment.arguments = ["serve"]
         app.authToken = "history-test-token"
@@ -103,12 +103,20 @@ final class EntityStorageMySQLTests: XCTestCase {
         }
         await homeManager.loadCurrentStates(timeout: .seconds(5))
 
-        let path = "/entities/history?level=function&id=\(id.owner.rawID.uuidString)&characteristicType=\(CharacteristicsType.temperatureSensor.rawValue)"
-        let authorize: (inout XCTHTTPRequest) -> Void = { $0.headers.add(name: .authorization, value: "Bearer history-test-token") }
-        try await app.test(.GET, path, beforeRequest: authorize, afterResponse: { res async throws in
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let json: [String: Any] = ["keys": [["level": id.owner.level.rawValue, "id": id.owner.rawID.uuidString, "characteristicType": CharacteristicsType.temperatureSensor.rawValue]],
+                                   "start": now.addingTimeInterval(-40 * 3600).formatted(format)]
+        try await app.test(.POST,
+                           "/history/query",
+                           beforeRequest: { req in
+            req.headers.add(name: .authorization, value: "Bearer history-test-token")
+            req.headers.contentType = .json
+            req.body = ByteBuffer(data: try JSONSerialization.data(withJSONObject: json))
+        }, afterResponse: { res async throws in
             XCTAssertEqual(res.status, .ok)
-            let body = try XCTUnwrap(String(data: Data(res.body.readableBytesView), encoding: .utf8))
-            XCTAssertEqual(body.components(separatedBy: "\"timestamp\"").count - 1, 3)
+            let answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(res.body.readableBytesView)) as? [String: Any])
+            let result = try XCTUnwrap((answer["results"] as? [[String: Any]])?.first)
+            XCTAssertEqual((result["entries"] as? [[String: Any]])?.count, 3)
         })
     }
 
@@ -825,6 +833,32 @@ final class EntityStorageMySQLTests: XCTestCase {
         let runs = try await plan("SELECT * FROM journal FORCE INDEX (idx_journal_kind_title_timestamp) WHERE kind = 'run' AND title = 'x' ORDER BY timestamp DESC LIMIT 1")
         XCTAssertTrue(runs.contains("idx_journal_kind_title_timestamp"), runs)
         XCTAssertFalse(runs.contains("\"Sort"), runs)
+    }
+
+    // MARK: - job state
+
+    func testJobStateSurvivesANewStorageObjectAndIsKeptPerJob() async throws {
+        let app = try XCTUnwrap(app)
+        struct Snapshot: Codable, Equatable { var pulses: Int; var boot: Date }
+        let boot = Date(timeIntervalSince1970: 1_800_000_000)
+        let gas = JobState(jobName: "gas", storage: DbJobStateStorage(database: { app.db }))
+        let water = JobState(jobName: "water", storage: DbJobStateStorage(database: { app.db }))
+        let none = await gas.load(Snapshot.self)
+        XCTAssertNil(none)
+        try await gas.save(Snapshot(pulses: 1, boot: boot))
+        try await gas.save(Snapshot(pulses: 2, boot: boot))
+        // A fresh storage object, as after a server restart.
+        let restarted = JobState(jobName: "gas", storage: DbJobStateStorage(database: { app.db }))
+        let loaded = await restarted.load(Snapshot.self)
+        XCTAssertEqual(loaded, Snapshot(pulses: 2, boot: boot))
+        let other = await water.load(Snapshot.self)
+        XCTAssertNil(other)
+        try await water.save(["text": "old shape"])
+        let undecodable = await water.load(Snapshot.self)
+        XCTAssertNil(undecodable)
+        let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+        let rows = try await sql.raw("SELECT jobName FROM jobStates").all()
+        XCTAssertEqual(rows.count, 2)
     }
 
     // MARK: - weather

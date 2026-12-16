@@ -10,7 +10,7 @@ public final class UnitEnergyPrice: Dimension, @unchecked Sendable {
     public static let eurosPerKilowattHour = UnitEnergyPrice(symbol: "€/kWh", converter: UnitConverterLinear(coefficient: 1))
     public static let centsPerKilowattHour = UnitEnergyPrice(symbol: "ct/kWh", converter: UnitConverterLinear(coefficient: 0.01))
 
-    public override class func baseUnit() -> Self {
+    override public static func baseUnit() -> Self {
         // `Self` is always `UnitEnergyPrice`: the class is final.
         // swiftlint:disable:next force_cast
         eurosPerKilowattHour as! Self
@@ -21,7 +21,7 @@ public final class UnitEnergyPrice: Dimension, @unchecked Sendable {
 public final class UnitPercentage: Dimension, @unchecked Sendable {
     public static let percent = UnitPercentage(symbol: "%", converter: UnitConverterLinear(coefficient: 1))
 
-    public override class func baseUnit() -> Self {
+    override public static func baseUnit() -> Self {
         // swiftlint:disable:next force_cast
         percent as! Self
     }
@@ -31,7 +31,7 @@ public final class UnitPercentage: Dimension, @unchecked Sendable {
 public final class UnitAirParticleDensity: Dimension, @unchecked Sendable {
     public static let microgramsPerCubicMeter = UnitAirParticleDensity(symbol: "µg/m³", converter: UnitConverterLinear(coefficient: 1))
 
-    public override class func baseUnit() -> Self {
+    override public static func baseUnit() -> Self {
         // swiftlint:disable:next force_cast
         microgramsPerCubicMeter as! Self
     }

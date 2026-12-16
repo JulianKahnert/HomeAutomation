@@ -27,7 +27,7 @@ struct InitialSchema: AsyncMigration {
 
     /// The tables with text columns; they are converted to a binary collation.
     private static let textTables = [
-        DeviceToken.schema, WeatherHour.schema, EntityDbItem.schema, EntityChangeDbItem.schema, JournalDbItem.schema,
+        DeviceToken.schema, JobStateDbItem.schema, WeatherHour.schema, EntityDbItem.schema, EntityChangeDbItem.schema, JournalDbItem.schema,
         HomekitInventoryDbItem.schema, HomekitInventoryZoneDbItem.schema,
         HomeDbItem.schema, RoomDbItem.schema, ZoneDbItem.schema, DeviceDbItem.schema, DeviceFunctionDbItem.schema,
         DirectoryFeatureDbItem.schema, DirectoryAddressDbItem.schema
@@ -37,7 +37,7 @@ struct InitialSchema: AsyncMigration {
         EntityHourlyAggregate.schema, EntityChangeDbItem.schema, EntityDbItem.schema,
         PlacementDbItem.schema, DirectoryAddressDbItem.schema, DirectoryFeatureDbItem.schema, DeviceFunctionDbItem.schema,
         DeviceDbItem.schema, ZoneRoomDbItem.schema, ZoneDbItem.schema, RoomDbItem.schema, HomeDbItem.schema,
-        DeviceToken.schema, ConfigItem.schema, WeatherHour.schema, JournalDbItem.schema, HomekitInventoryDbItem.schema, HomekitInventoryZoneDbItem.schema
+        DeviceToken.schema, ConfigItem.schema, JobStateDbItem.schema, WeatherHour.schema, JournalDbItem.schema, HomekitInventoryDbItem.schema, HomekitInventoryZoneDbItem.schema
     ]
 
     func prepare(on database: Database) async throws {
@@ -60,6 +60,13 @@ struct InitialSchema: AsyncMigration {
             // `.data` maps to MySQL BLOB, capped at 64 KB; configs may be larger.
             .field("json", .custom("LONGBLOB"), .required)
             .field("updatedAt", .datetime)
+            .create()
+
+        try await database.schema(JobStateDbItem.schema)
+            .field("jobName", .custom("VARCHAR(\(JobStateDbItem.nameWidth))"), .required)
+            .field("json", .custom("LONGBLOB"), .required)
+            .field("updatedAt", .datetime, .required)
+            .compositeIdentifier(over: "jobName")
             .create()
 
         try await database.schema(WeatherHour.schema)

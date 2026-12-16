@@ -100,6 +100,8 @@ public struct AIOnTheEdgeSource: MeterSource {
         if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
             throw ParseError(description: "The meter device answered HTTP \(status)")
         }
+        // Follow-up: String(bytes:encoding:) returns nil for invalid UTF-8; String(decoding:) substitutes U+FFFD. Keep until a caller decides how to handle that.
+        // swiftlint:disable:next optional_data_string_conversion
         return String(decoding: data, as: UTF8.self)
     }
 

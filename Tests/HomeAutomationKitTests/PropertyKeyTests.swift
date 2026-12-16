@@ -148,10 +148,11 @@ struct QueryMatchesReadingTests {
         }
         #expect(hits == readings.count)
         // Measured: 8 to 9 ms optimized (one run in twelve 17 ms), about 60 ms unoptimized (swift test). The budgets leave margin.
+        // Shared CI runners are slower (about 260 ms unoptimized seen), so there the budget only guards against a complexity blow-up.
         // `swift test -c release` crashes the compiler on the ServerTests target (SIL linker, witness table of BridgedAdapter);
         // run it with a Package.swift without that target and `-Xswiftc -enable-testing --filter PropertyKeyTests`.
         #if DEBUG
-        let budget = Duration.milliseconds(100)
+        let budget = ProcessInfo.processInfo.environment["CI"] == nil ? Duration.milliseconds(100) : Duration.seconds(2)
         #else
         let budget = Duration.milliseconds(50)
         #endif

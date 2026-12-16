@@ -185,6 +185,10 @@ The energy a source delivered within one period, as a server-owned number on the
 **Generic state** (generischer Zustand)
 One state of an appliance or system as a text (`genericState`, for example an operating mode or status), as a server-owned value on the home. Several are told apart by the measuring point.
 
+**Job state** (Job-Zustand)
+The one `Codable` value a scheduled job keeps under its job name between runs, stored as JSON with its update time in the table `jobStates`, so a server restart loses nothing. A job reaches only its own through the plugin context (`jobState(for:)`). A stored value that no longer decodes counts as no state. It is not a property: nothing of it appears in the history or the API.
+_Avoid_: job storage, checkpoint
+
 **Consumption** (Verbrauch)
 The difference of two meter readings over a period, in the meter's unit or converted. Always derived when read, never stored.
 

@@ -210,8 +210,8 @@ final class LastReportEndpointTests: XCTestCase {
         await switchable.setFails(false)
         await runOnce(1, expectingRuns: 2)
 
-        let (up, upBody) = try await get("/health")
-        XCTAssertEqual(up, .ok, utf8Text(upBody))
+        let (upStatus, upBody) = try await get("/health")
+        XCTAssertEqual(upStatus, .ok, utf8Text(upBody))
     }
 
     func testTheHomeManagerReportsTheDegradedJobToTheHealthCheckAutomation() async throws {

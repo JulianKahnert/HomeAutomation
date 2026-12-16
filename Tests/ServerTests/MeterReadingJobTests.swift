@@ -5,8 +5,8 @@
 
 import Foundation
 @testable import HAModels
-@testable import ServerKit
 import Logging
+@testable import ServerKit
 import Testing
 
 private actor Store {
@@ -124,8 +124,16 @@ private final class Replay: @unchecked Sendable {
         store = MeterStore(start: stored, at: startedAt, key: key)
         self.startedAt = startedAt
         let store = store
-        job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { key }, source: source, cadence: .minutes(10),
-                              maxRatePerHour: 6, window: window, minOccurrences: 2, alertAfter: .hours(6), rebaseAfter: .hours(2),
+        job = MeterReadingJob(name: "gas",
+                              displayName: "Gaszähler",
+                              key: { key },
+                              source: source,
+                              cadence: .minutes(10),
+                              maxRatePerHour: 6,
+                              window: window,
+                              minOccurrences: 2,
+                              alertAfter: .hours(6),
+                              rebaseAfter: .hours(2),
                               current: { store.current($0) },
                               report: { store.report($0, $1, $2) },
                               logger: logger)
@@ -159,7 +167,10 @@ private func fixture(_ name: String) throws -> [MeterReading] {
 }
 
 /// `2026-12-09T18:30:00+0100`.
-private func date(_ text: String) -> Date { AIOnTheEdgeSource.date(of: Substring(text))! }
+private func date(_ text: String) -> Date {
+    guard let parsed = AIOnTheEdgeSource.date(of: Substring(text)) else { fatalError("Unparsable date fixture: \(text)") }
+    return parsed
+}
 
 struct MeterReadingJobTests {
     private static let key = PropertyKey(home: HomeID(UUID()), type: .gasMeterReading)
@@ -174,11 +185,20 @@ struct MeterReadingJobTests {
         values.enumerated().map { MeterReading(timestamp: end.addingTimeInterval(-Double(values.count - 1 - $0.offset) * 300), raw: $0.element) }
     }
 
-    private static func job(_ values: [String], stored: Double? = nil, storedAt: Date? = nil, store: Store = Store(),
-                            alertAfter: Duration = .hours(6), logger: Logger = Logger(label: "test")) -> (MeterReadingJob, Store) {
+    private static func job(_ values: [String],
+                            stored: Double? = nil,
+                            storedAt: Date? = nil,
+                            store: Store = Store(),
+                            alertAfter: Duration = .hours(6),
+                            logger: Logger = Logger(label: "test")) -> (MeterReadingJob, Store) {
         let item = stored.map { EntityStorageItem(key: key, timestamp: storedAt ?? now.addingTimeInterval(-600), uncheckedValue: .number($0), origin: .job("gas"), lastReport: storedAt ?? now.addingTimeInterval(-600)) }
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { key }, source: ListSource(readings: readings(values)),
-                                  cadence: .minutes(10), maxRatePerHour: 6, alertAfter: alertAfter,
+        let job = MeterReadingJob(name: "gas",
+                                  displayName: "Gaszähler",
+                                  key: { key },
+                                  source: ListSource(readings: readings(values)),
+                                  cadence: .minutes(10),
+                                  maxRatePerHour: 6,
+                                  alertAfter: alertAfter,
                                   current: { _ in item },
                                   report: { await store.add($0, $1, $2); return true },
                                   logger: logger)
@@ -223,8 +243,8 @@ struct MeterReadingJobTests {
         #expect(AIOnTheEdgeSource.date(of: Substring(text)) == nil)
     }
 
-    @Test func yesterdaysLogFileIsNamedByTheCalendarOfTheTimeZone() {
-        let berlin = TimeZone(identifier: "Europe/Berlin")!
+    @Test func yesterdaysLogFileIsNamedByTheCalendarOfTheTimeZone() throws {
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
         #expect(AIOnTheEdgeSource.yesterday(from: date("2026-12-10T00:00:30+0100"), in: berlin) == "2026-12-09")
         #expect(AIOnTheEdgeSource.yesterday(from: date("2026-12-09T23:59:30+0000"), in: berlin) == "2026-12-09")
         #expect(AIOnTheEdgeSource.yesterday(from: date("2026-03-01T12:00:00+0100"), in: berlin) == "2026-02-28")
@@ -244,9 +264,16 @@ struct MeterReadingJobTests {
         #expect(readings.count == 2)
         let store = Store()
         let end = date("2026-12-09T18:36:57+0100")
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: ListSource(readings: readings), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil },
-                                  report: { await store.add($0, $1, $2); return true }, logger: Logger(label: "test"))
+        let job = MeterReadingJob(name: "gas",
+                                  displayName: "Gaszähler",
+                                  key: { Self.key },
+                                  source: ListSource(readings: readings),
+                                  cadence: .minutes(10),
+                                  maxRatePerHour: 6,
+                                  alertAfter: .hours(6),
+                                  current: { _ in nil },
+                                  report: { await store.add($0, $1, $2); return true },
+                                  logger: Logger(label: "test"))
         #expect(try await job.run(Self.context(now: end)) == .ok)
         #expect(await store.reports.map(\.1) == [.number(44315.056)])
         #expect(await store.reports.first?.2 == .job("gas"))
@@ -313,8 +340,15 @@ struct MeterReadingJobTests {
         let bad = [MeterReading(timestamp: Date(timeIntervalSince1970: 34), raw: "44313.500"), MeterReading(timestamp: Date(timeIntervalSince1970: 34), raw: "44313.500"),
                    MeterReading(timestamp: Self.now.addingTimeInterval(3600), raw: "44313.500"), MeterReading(timestamp: Self.now.addingTimeInterval(3600), raw: "44313.500")]
         let store = Store()
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: ListSource(readings: bad), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { await store.add($0, $1, $2); return true },
+        let job = MeterReadingJob(name: "gas",
+                                  displayName: "Gaszähler",
+                                  key: { Self.key },
+                                  source: ListSource(readings: bad),
+                                  cadence: .minutes(10),
+                                  maxRatePerHour: 6,
+                                  alertAfter: .hours(6),
+                                  current: { _ in nil },
+                                  report: { await store.add($0, $1, $2); return true },
                                   logger: Logger(label: "test"))
         guard case .failed = try await job.run(Self.context()) else { Issue.record("not failed"); return }
         #expect(await store.reports.isEmpty)
@@ -360,9 +394,16 @@ struct MeterReadingJobTests {
 
     private func scripted(_ runs: [(log: [MeterReading]?, raw: String?)], store: Store = Store(), logger: Logger = Logger(label: "test")) -> (MeterReadingJob, Script, Store) {
         let script = Script(runs)
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: script, cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil },
-                                  report: { await store.add($0, $1, $2); return true }, logger: logger)
+        let job = MeterReadingJob(name: "gas",
+                                  displayName: "Gaszähler",
+                                  key: { Self.key },
+                                  source: script,
+                                  cadence: .minutes(10),
+                                  maxRatePerHour: 6,
+                                  alertAfter: .hours(6),
+                                  current: { _ in nil },
+                                  report: { await store.add($0, $1, $2); return true },
+                                  logger: logger)
         return (job, script, store)
     }
 
@@ -374,8 +415,8 @@ struct MeterReadingJobTests {
         #expect(await script.sinces == [Self.now.addingTimeInterval(-3 * 3600)]) // the window of three hours is longer than the re-base span
     }
 
-    @Test func yesterdaysFileIsFetchedOnlyWhenTheSpanReachesBeforeMidnight() {
-        let berlin = TimeZone(identifier: "Europe/Berlin")!
+    @Test func yesterdaysFileIsFetchedOnlyWhenTheSpanReachesBeforeMidnight() throws {
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
         let now = date("2026-12-10T02:00:00+0100")
         #expect(AIOnTheEdgeSource.needsYesterday(since: date("2026-12-09T23:00:00+0100"), now: now, in: berlin))
         #expect(!AIOnTheEdgeSource.needsYesterday(since: date("2026-12-10T00:00:00+0100"), now: now, in: berlin))
@@ -434,8 +475,16 @@ struct MeterReadingJobTests {
             func currentRaw() async throws -> String { throw Offline() }
             func log(since: Date, now: Date) async throws -> [MeterReading] { throw Offline() }
         }
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { Self.key }, source: Dead(), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { _, _, _ in true }, logger: Logger(label: "test"))
+        let job = MeterReadingJob(name: "gas",
+                                  displayName: "Gaszähler",
+                                  key: { Self.key },
+                                  source: Dead(),
+                                  cadence: .minutes(10),
+                                  maxRatePerHour: 6,
+                                  alertAfter: .hours(6),
+                                  current: { _ in nil },
+                                  report: { _, _, _ in true },
+                                  logger: Logger(label: "test"))
         guard case .failed(let reason) = try await job.run(Self.context()) else { Issue.record("not failed"); return }
         #expect(reason.hasPrefix("The meter device cannot be read"))
         guard case .degraded = try await job.run(Self.context(lastSuccessAt: Self.now.addingTimeInterval(-7 * 3600))) else { Issue.record("not degraded"); return }
@@ -443,8 +492,15 @@ struct MeterReadingJobTests {
 
     @Test func anUnknownHomeFailsAndNothingIsReported() async throws {
         let store = Store()
-        let job = MeterReadingJob(name: "gas", displayName: "Gaszähler", key: { nil }, source: ListSource(readings: Self.readings(["1.0", "1.0"])), cadence: .minutes(10),
-                                  maxRatePerHour: 6, alertAfter: .hours(6), current: { _ in nil }, report: { await store.add($0, $1, $2); return true },
+        let job = MeterReadingJob(name: "gas",
+                                  displayName: "Gaszähler",
+                                  key: { nil },
+                                  source: ListSource(readings: Self.readings(["1.0", "1.0"])),
+                                  cadence: .minutes(10),
+                                  maxRatePerHour: 6,
+                                  alertAfter: .hours(6),
+                                  current: { _ in nil },
+                                  report: { await store.add($0, $1, $2); return true },
                                   logger: Logger(label: "test"))
         guard case .failed(let reason) = try await job.run(Self.context()) else { Issue.record("not failed"); return }
         #expect(reason.contains("does not know the home"))

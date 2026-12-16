@@ -206,12 +206,23 @@ private struct JobRow: View {
 enum StatusPreviewData {
     static let status = ServerStatus(adapter: .init(state: "connected"), jobs: [
         JobStatus(name: "ClockJob", displayName: "Uhrzeit-Takt", cadenceMinutes: 1, lastRunAt: Date(), lastSuccessAt: Date(), state: .ok),
-        JobStatus(name: "OutdoorTemperatureJob", displayName: "Wetter", cadenceMinutes: 60, lastRunAt: Date(),
-                  lastSuccessAt: Date().addingTimeInterval(-3600), consecutiveFailures: 1, lastError: "timeout", state: .failing),
+        JobStatus(name: "OutdoorTemperatureJob",
+                  displayName: "Wetter",
+                  cadenceMinutes: 60,
+                  lastRunAt: Date(),
+                  lastSuccessAt: Date().addingTimeInterval(-3600),
+                  consecutiveFailures: 1,
+                  lastError: "timeout",
+                  state: .failing),
         JobStatus(name: "bdr", displayName: "WP-Daten", cadenceMinutes: 1, state: .neverRun),
-        JobStatus(name: "gas", displayName: "Gaszähler", cadenceMinutes: 10, lastRunAt: Date(),
-                  lastSuccessAt: Date().addingTimeInterval(-2400), consecutiveFailures: 3,
-                  lastError: "No reading confirmed 2 times in the last 30 min", state: .degraded)
+        JobStatus(name: "gas",
+                  displayName: "Gaszähler",
+                  cadenceMinutes: 10,
+                  lastRunAt: Date(),
+                  lastSuccessAt: Date().addingTimeInterval(-2400),
+                  consecutiveFailures: 3,
+                  lastError: "No reading confirmed 2 times in the last 30 min",
+                  state: .degraded)
     ])
 }
 

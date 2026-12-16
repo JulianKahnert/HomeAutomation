@@ -45,6 +45,16 @@ struct ServerPluginTests {
                                    environment: { $0 == "PLUGIN_TEST" ? "yes" : nil })
     }
 
+    @Test func theContextHandsOutTheJobStateScopedToAName() async throws {
+        let storage = InMemoryJobStateStorage()
+        let context = ServerPluginContext(homeManager: await makeContext().homeManager,
+                                          logger: Logger(label: "test"),
+                                          jobStateStorage: storage)
+        try await context.jobState(for: "gas").save(["pulses": 7])
+        #expect(await JobState(jobName: "gas", storage: storage).load([String: Int].self) == ["pulses": 7])
+        #expect(await context.jobState(for: "water").load([String: Int].self) == nil)
+    }
+
     @Test func collectsTheJobsOfAllPluginsInOrder() async {
         let context = await makeContext()
         let jobs = await ServerPluginContext.scheduledJobs(of: [EmptyPlugin(), JobPlugin { _ in }, EmptyPlugin()], context: context)

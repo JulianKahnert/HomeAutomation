@@ -97,8 +97,13 @@ struct StatusFeatureTests {
 
     @Test("failing: orange triangle, failures, last success, cadence")
     func failingState() {
-        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 60, lastSuccessAt: now.addingTimeInterval(-3_900),
-                            consecutiveFailures: 1, lastError: "timeout", state: .failing)
+        let job = JobStatus(name: "x",
+                            displayName: "X",
+                            cadenceMinutes: 60,
+                            lastSuccessAt: now.addingTimeInterval(-3_900),
+                            consecutiveFailures: 1,
+                            lastError: "timeout",
+                            state: .failing)
         #expect(job.symbolName == "exclamationmark.triangle.fill")
         #expect(job.tint == .orange)
         #expect(job.summary(now: now, locale: Locale(identifier: "en_US")).hasPrefix("1 failure in a row · last success "))

@@ -89,9 +89,17 @@ public struct MeterReadingJob: ScheduledJob {
                 rebaseAfter: Duration = .hours(2),
                 homeManager: any HomeManagable,
                 logger: Logger) {
-        self.init(name: name, displayName: displayName, key: key, source: source, cadence: cadence,
-                  maxRatePerHour: maxRatePerHour, window: window, minOccurrences: minOccurrences,
-                  minRisingReadings: minRisingReadings, alertAfter: alertAfter, rebaseAfter: rebaseAfter,
+        self.init(name: name,
+                  displayName: displayName,
+                  key: key,
+                  source: source,
+                  cadence: cadence,
+                  maxRatePerHour: maxRatePerHour,
+                  window: window,
+                  minOccurrences: minOccurrences,
+                  minRisingReadings: minRisingReadings,
+                  alertAfter: alertAfter,
+                  rebaseAfter: rebaseAfter,
                   current: { try? await homeManager.getCurrentEntity(with: $0) },
                   report: { try await homeManager.report($0, value: $1, origin: $2) },
                   logger: logger)
@@ -174,7 +182,10 @@ public struct MeterReadingJob: ScheduledJob {
         var candidates = numeric
         if let stored {
             let upper = stored.value + maxRatePerHour * max(0, now.timeIntervalSince(stored.at)) / 3600
-            candidates = numeric.filter { Self.number($0.raw)! >= stored.value && Self.number($0.raw)! <= upper }
+            candidates = numeric.filter { sample in
+                guard let value = Self.number(sample.raw) else { return false }
+                return value >= stored.value && value <= upper
+            }
         }
         if let confirmed = [smallest(occurringIn: candidates), highestRising(in: candidates)].compactMap({ $0 }).max() {
             logger.debug("Meter reading confirmed", metadata: ["job": "\(name)", "value": "\(confirmed)"])

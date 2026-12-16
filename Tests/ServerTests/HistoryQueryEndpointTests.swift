@@ -218,8 +218,8 @@ final class HistoryQueryEndpointTests: XCTestCase {
         let (status, problem) = try await query(["keys": [ref(battery)], "start": date(0), "end": date(366 * 86_400 + 1)])
         XCTAssertEqual(status, .badRequest)
         XCTAssertEqual(problem["type"] as? String, "rangeTooLong")
-        let (ok, _) = try await query(["keys": [ref(battery)], "start": date(-300 * 86_400), "end": date(60 * 86_400)])
-        XCTAssertEqual(ok, .ok, "a range of 360 days is allowed")
+        let (rangeStatus, _) = try await query(["keys": [ref(battery)], "start": date(-300 * 86_400), "end": date(60 * 86_400)])
+        XCTAssertEqual(rangeStatus, .ok, "a range of 360 days is allowed")
     }
 
     /// Two keys with the entries 1...7 (value = entry number, newest = 7); budget 5, limitPerKey 100.
@@ -258,7 +258,9 @@ final class HistoryQueryEndpointTests: XCTestCase {
                 XCTAssertEqual(result["key"] as? [String: String], ref(key) as? [String: String], "order preserved")
                 let entries = values(result["entries"])
                 total += entries.count
-                collected[label]! += entries
+                var soFar = try XCTUnwrap(collected[label])
+                soFar += entries
+                collected[label] = soFar
                 if result["status"] as? String == "truncated" {
                     cursors[label] = try XCTUnwrap(result["nextCursor"] as? String, "a truncated key always has a cursor")
                     next.append((label, key))

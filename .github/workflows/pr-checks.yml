@@ -40,6 +40,13 @@ jobs:
           scripts/generate-homekit-types.sh
           git diff --exit-code -- Sources/HAHomeKitModels/Generated
 
+      # `--strict` makes warnings fail the step. Whether the xcode-27 image ships SwiftLint is not
+      # documented in this repo, so it is installed only when missing.
+      - name: SwiftLint
+        run: |
+          command -v swiftlint || brew install swiftlint
+          swiftlint lint --strict
+
       - name: Build Swift Package
         run: swift build
 

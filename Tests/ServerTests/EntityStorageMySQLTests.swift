@@ -835,6 +835,32 @@ final class EntityStorageMySQLTests: XCTestCase {
         XCTAssertFalse(runs.contains("\"Sort"), runs)
     }
 
+    // MARK: - job state
+
+    func testJobStateSurvivesANewStorageObjectAndIsKeptPerJob() async throws {
+        let app = try XCTUnwrap(app)
+        struct Snapshot: Codable, Equatable { var pulses: Int; var boot: Date }
+        let boot = Date(timeIntervalSince1970: 1_800_000_000)
+        let gas = JobState(jobName: "gas", storage: DbJobStateStorage(database: { app.db }))
+        let water = JobState(jobName: "water", storage: DbJobStateStorage(database: { app.db }))
+        let none = await gas.load(Snapshot.self)
+        XCTAssertNil(none)
+        try await gas.save(Snapshot(pulses: 1, boot: boot))
+        try await gas.save(Snapshot(pulses: 2, boot: boot))
+        // A fresh storage object, as after a server restart.
+        let restarted = JobState(jobName: "gas", storage: DbJobStateStorage(database: { app.db }))
+        let loaded = await restarted.load(Snapshot.self)
+        XCTAssertEqual(loaded, Snapshot(pulses: 2, boot: boot))
+        let other = await water.load(Snapshot.self)
+        XCTAssertNil(other)
+        try await water.save(["text": "old shape"])
+        let undecodable = await water.load(Snapshot.self)
+        XCTAssertNil(undecodable)
+        let sql = try XCTUnwrap(app.db as? any SQLDatabase)
+        let rows = try await sql.raw("SELECT jobName FROM jobStates").all()
+        XCTAssertEqual(rows.count, 2)
+    }
+
     // MARK: - weather
 
     func testWeatherUpsertOverwritesAnHourWithTheNewerFetch() async throws {

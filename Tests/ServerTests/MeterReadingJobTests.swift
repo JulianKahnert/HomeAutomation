@@ -166,10 +166,11 @@ private func fixture(_ name: String) throws -> [MeterReading] {
     return AIOnTheEdgeSource.parse(csv: try String(contentsOf: url, encoding: .utf8))
 }
 
-// Follow-up: make `date(_:)` throw (XCTUnwrap-style) -- the force unwrap traps on an unparsable fixture, and a lint fix must not change that.
-// `2026-12-09T18:30:00+0100`.
-// swiftlint:disable:next force_unwrapping
-private func date(_ text: String) -> Date { AIOnTheEdgeSource.date(of: Substring(text))! }
+/// `2026-12-09T18:30:00+0100`.
+private func date(_ text: String) -> Date {
+    guard let parsed = AIOnTheEdgeSource.date(of: Substring(text)) else { fatalError("Unparsable date fixture: \(text)") }
+    return parsed
+}
 
 struct MeterReadingJobTests {
     private static let key = PropertyKey(home: HomeID(UUID()), type: .gasMeterReading)
@@ -242,10 +243,8 @@ struct MeterReadingJobTests {
         #expect(AIOnTheEdgeSource.date(of: Substring(text)) == nil)
     }
 
-    @Test func yesterdaysLogFileIsNamedByTheCalendarOfTheTimeZone() {
-        // Follow-up: unwrap with `try #require(...)` -- a lint fix must not change the trap-on-nil behavior of this fixture.
-        // swiftlint:disable:next force_unwrapping
-        let berlin = TimeZone(identifier: "Europe/Berlin")!
+    @Test func yesterdaysLogFileIsNamedByTheCalendarOfTheTimeZone() throws {
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
         #expect(AIOnTheEdgeSource.yesterday(from: date("2026-12-10T00:00:30+0100"), in: berlin) == "2026-12-09")
         #expect(AIOnTheEdgeSource.yesterday(from: date("2026-12-09T23:59:30+0000"), in: berlin) == "2026-12-09")
         #expect(AIOnTheEdgeSource.yesterday(from: date("2026-03-01T12:00:00+0100"), in: berlin) == "2026-02-28")
@@ -416,10 +415,8 @@ struct MeterReadingJobTests {
         #expect(await script.sinces == [Self.now.addingTimeInterval(-3 * 3600)]) // the window of three hours is longer than the re-base span
     }
 
-    @Test func yesterdaysFileIsFetchedOnlyWhenTheSpanReachesBeforeMidnight() {
-        // Follow-up: unwrap with `try #require(...)` -- a lint fix must not change the trap-on-nil behavior of this fixture.
-        // swiftlint:disable:next force_unwrapping
-        let berlin = TimeZone(identifier: "Europe/Berlin")!
+    @Test func yesterdaysFileIsFetchedOnlyWhenTheSpanReachesBeforeMidnight() throws {
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
         let now = date("2026-12-10T02:00:00+0100")
         #expect(AIOnTheEdgeSource.needsYesterday(since: date("2026-12-09T23:00:00+0100"), now: now, in: berlin))
         #expect(!AIOnTheEdgeSource.needsYesterday(since: date("2026-12-10T00:00:00+0100"), now: now, in: berlin))

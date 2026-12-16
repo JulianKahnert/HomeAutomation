@@ -182,10 +182,10 @@ public struct MeterReadingJob: ScheduledJob {
         var candidates = numeric
         if let stored {
             let upper = stored.value + maxRatePerHour * max(0, now.timeIntervalSince(stored.at)) / 3600
-            // Follow-up: replace the force unwraps by a compactMap that carries the parsed number -- `numeric` only holds
-            // readings with a number, and a lint fix must not change the code path.
-            // swiftlint:disable:next force_unwrapping
-            candidates = numeric.filter { Self.number($0.raw)! >= stored.value && Self.number($0.raw)! <= upper }
+            candidates = numeric.filter { sample in
+                guard let value = Self.number(sample.raw) else { return false }
+                return value >= stored.value && value <= upper
+            }
         }
         if let confirmed = [smallest(occurringIn: candidates), highestRising(in: candidates)].compactMap({ $0 }).max() {
             logger.debug("Meter reading confirmed", metadata: ["job": "\(name)", "value": "\(confirmed)"])

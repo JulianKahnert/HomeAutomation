@@ -258,9 +258,9 @@ final class HistoryQueryEndpointTests: XCTestCase {
                 XCTAssertEqual(result["key"] as? [String: String], ref(key) as? [String: String], "order preserved")
                 let entries = values(result["entries"])
                 total += entries.count
-                // Follow-up: unwrap with XCTUnwrap -- the force unwrap crashes the test when the label is unknown; a lint fix must not change that.
-                // swiftlint:disable:next force_unwrapping
-                collected[label]! += entries
+                var soFar = try XCTUnwrap(collected[label])
+                soFar += entries
+                collected[label] = soFar
                 if result["status"] as? String == "truncated" {
                     cursors[label] = try XCTUnwrap(result["nextCursor"] as? String, "a truncated key always has a cursor")
                     next.append((label, key))

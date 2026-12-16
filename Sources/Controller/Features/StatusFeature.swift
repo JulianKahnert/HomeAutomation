@@ -74,7 +74,7 @@ extension JobStatus {
 
     var symbolName: String {
         switch state {
-        case .ok: "checkmark.circle.fill"
+        case .healthy: "checkmark.circle.fill"
         case .failing: "exclamationmark.triangle.fill"
         case .degraded, .serverDegraded: "xmark.octagon.fill"
         case .neverRun: "circle.dashed"
@@ -83,7 +83,7 @@ extension JobStatus {
 
     var tint: Color {
         switch state {
-        case .ok: .green
+        case .healthy: .green
         case .failing: .orange
         case .degraded, .serverDegraded: .red
         case .neverRun: .gray
@@ -101,7 +101,7 @@ extension JobStatus {
         switch state {
         case .neverRun:
             parts = [String(localized: "Not run yet", bundle: .module), cadenceText]
-        case .ok:
+        case .healthy:
             parts = [success.map { String(localized: "Last success \($0)", bundle: .module) }, cadenceText]
         case .failing, .degraded, .serverDegraded:
             parts = [failuresText,
@@ -188,7 +188,7 @@ private struct JobRow: View {
                 Text(job.summary(now: now))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if job.state != .ok && job.state != .neverRun, let error = job.lastError {
+                if job.state != .healthy && job.state != .neverRun, let error = job.lastError {
                     Text(error)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
@@ -205,13 +205,24 @@ private struct JobRow: View {
 /// Preview and test data.
 enum StatusPreviewData {
     static let status = ServerStatus(adapter: .init(state: "connected"), jobs: [
-        JobStatus(name: "ClockJob", displayName: "Uhrzeit-Takt", cadenceMinutes: 1, lastRunAt: Date(), lastSuccessAt: Date(), state: .ok),
-        JobStatus(name: "OutdoorTemperatureJob", displayName: "Wetter", cadenceMinutes: 60, lastRunAt: Date(),
-                  lastSuccessAt: Date().addingTimeInterval(-3600), consecutiveFailures: 1, lastError: "timeout", state: .failing),
+        JobStatus(name: "ClockJob", displayName: "Uhrzeit-Takt", cadenceMinutes: 1, lastRunAt: Date(), lastSuccessAt: Date(), state: .healthy),
+        JobStatus(name: "OutdoorTemperatureJob",
+                  displayName: "Wetter",
+                  cadenceMinutes: 60,
+                  lastRunAt: Date(),
+                  lastSuccessAt: Date().addingTimeInterval(-3600),
+                  consecutiveFailures: 1,
+                  lastError: "timeout",
+                  state: .failing),
         JobStatus(name: "bdr", displayName: "WP-Daten", cadenceMinutes: 1, state: .neverRun),
-        JobStatus(name: "gas", displayName: "Gaszähler", cadenceMinutes: 10, lastRunAt: Date(),
-                  lastSuccessAt: Date().addingTimeInterval(-2400), consecutiveFailures: 3,
-                  lastError: "No reading confirmed 2 times in the last 30 min", state: .degraded)
+        JobStatus(name: "gas",
+                  displayName: "Gaszähler",
+                  cadenceMinutes: 10,
+                  lastRunAt: Date(),
+                  lastSuccessAt: Date().addingTimeInterval(-2400),
+                  consecutiveFailures: 3,
+                  lastError: "No reading confirmed 2 times in the last 30 min",
+                  state: .degraded)
     ])
 }
 

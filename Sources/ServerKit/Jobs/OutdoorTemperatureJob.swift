@@ -170,6 +170,6 @@ struct OutdoorTemperatureJob: ScheduledJob, Log {
 
     func run(_ context: JobRunContext) async throws -> JobOutcome {
         try await recordOnce(now: context.plannedAt)
-        return .ok
+        return .succeeded
     }
 }

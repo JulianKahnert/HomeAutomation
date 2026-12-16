@@ -40,6 +40,6 @@ struct ClockJob: ScheduledJob, Log {
                 homeEventSink.yield(.sunset(home))
             }
         }
-        return .ok
+        return .succeeded
     }
 }

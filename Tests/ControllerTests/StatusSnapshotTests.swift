@@ -26,11 +26,20 @@ struct StatusSnapshotTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let size = CGSize(width: 402, height: 760)
 
-    private func job(_ name: String, _ display: String, every: Int, state: JobStatus.State = .ok, ago: Int? = 2,
-                     failures: Int = 0, error: String? = nil) -> JobStatus {
-        JobStatus(name: name, displayName: display, cadenceMinutes: every,
+    private func job(_ name: String,
+                     _ display: String,
+                     every: Int,
+                     state: JobStatus.State = .healthy,
+                     ago: Int? = 2,
+                     failures: Int = 0,
+                     error: String? = nil) -> JobStatus {
+        JobStatus(name: name,
+                  displayName: display,
+                  cadenceMinutes: every,
                   lastSuccessAt: state == .neverRun ? nil : ago.map { now.addingTimeInterval(-Double($0) * 60) },
-                  consecutiveFailures: failures, lastError: error, state: state)
+                  consecutiveFailures: failures,
+                  lastError: error,
+                  state: state)
     }
 
     private func render(_ state: StatusFeature.State, test: String) async {
@@ -69,7 +78,12 @@ struct StatusSnapshotTests {
             job("laneBacklog", "Warteschlange", every: 1, ago: 0),
             job("EnergyPriceJob", "Strompreis", every: 15, ago: 7),
             job("bdr", "Wärmepumpe", every: 1, state: .neverRun),
-            job("gas", "Gaszähler", every: 10, state: .degraded, ago: 40, failures: 3,
+            job("gas",
+                "Gaszähler",
+                every: 10,
+                state: .degraded,
+                ago: 40,
+                failures: 3,
                 error: "Rate too high - Read: 44313.529 - Pre: 44313.321 - Rate: 0.208")
         ]
         await render(.init(status: ServerStatus(adapter: .init(state: "connected"), jobs: jobs)), test: "problem")

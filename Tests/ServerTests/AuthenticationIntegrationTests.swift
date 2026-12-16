@@ -55,7 +55,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
     }
 
     func testStatusWithValidToken() async throws {
-        try await app.test(.GET, "/status", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/status",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .ok)
@@ -65,7 +67,9 @@ final class AuthenticationIntegrationTests: XCTestCase {
     }
 
     func testTheOldJobsStatusRouteIsGone() async throws {
-        try await app.test(.GET, "/jobs/status", beforeRequest: { req in
+        try await app.test(.GET,
+                           "/jobs/status",
+                           beforeRequest: { req in
             req.headers.add(name: .authorization, value: "Bearer test-integration-token-123")
         }, afterResponse: { res async in
             XCTAssertEqual(res.status, .notFound)

@@ -89,7 +89,7 @@ struct StatusFeatureTests {
 
     @Test("ok: green check, last success and cadence")
     func okState() {
-        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 10, lastSuccessAt: now.addingTimeInterval(-240), state: .ok)
+        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 10, lastSuccessAt: now.addingTimeInterval(-240), state: .healthy)
         #expect(job.symbolName == "checkmark.circle.fill")
         #expect(job.tint == .green)
         #expect(job.summary(now: now, locale: Locale(identifier: "en_US")) == "Last success 4m ago · every 10 min.")
@@ -97,8 +97,13 @@ struct StatusFeatureTests {
 
     @Test("failing: orange triangle, failures, last success, cadence")
     func failingState() {
-        let job = JobStatus(name: "x", displayName: "X", cadenceMinutes: 60, lastSuccessAt: now.addingTimeInterval(-3_900),
-                            consecutiveFailures: 1, lastError: "timeout", state: .failing)
+        let job = JobStatus(name: "x",
+                            displayName: "X",
+                            cadenceMinutes: 60,
+                            lastSuccessAt: now.addingTimeInterval(-3_900),
+                            consecutiveFailures: 1,
+                            lastError: "timeout",
+                            state: .failing)
         #expect(job.symbolName == "exclamationmark.triangle.fill")
         #expect(job.tint == .orange)
         #expect(job.summary(now: now, locale: Locale(identifier: "en_US")).hasPrefix("1 failure in a row · last success "))

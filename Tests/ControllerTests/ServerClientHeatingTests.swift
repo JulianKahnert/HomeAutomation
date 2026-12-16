@@ -393,17 +393,17 @@ struct ServerClientHeatingTests {
     @Test("keys the server's entry budget cuts or does not reach are continued until every entry is in")
     func budgetTruncatedKeysAreContinued() async throws {
         let rooms = [room("Bad")]
-        let a = key(.batterySensor)
-        let b = PropertyKey(function: FunctionID(UUID()), type: .batterySensor)
-        let itemsA = (0..<7).compactMap { EntityStorageItem(key: a, timestamp: now.addingTimeInterval(-Double($0) * 60 - 60), value: .number(Double($0)), origin: .homekit) }
-        let itemsB = (0..<7).compactMap { EntityStorageItem(key: b, timestamp: now.addingTimeInterval(-Double($0) * 60 - 60), value: .number(Double(10 + $0)), origin: .homekit) }
+        let keyA = key(.batterySensor)
+        let keyB = PropertyKey(function: FunctionID(UUID()), type: .batterySensor)
+        let itemsA = (0..<7).compactMap { EntityStorageItem(key: keyA, timestamp: now.addingTimeInterval(-Double($0) * 60 - 60), value: .number(Double($0)), origin: .homekit) }
+        let itemsB = (0..<7).compactMap { EntityStorageItem(key: keyB, timestamp: now.addingTimeInterval(-Double($0) * 60 - 60), value: .number(Double(10 + $0)), origin: .homekit) }
         let server = FakeServer(items: itemsA + itemsB, rooms: rooms, budget: 5)
         let reader = ServerHistoryReader(client: client(server))
 
-        let series = try await reader.history(of: [a, b], start: now.addingTimeInterval(-3_600), end: now)
+        let series = try await reader.history(of: [keyA, keyB], start: now.addingTimeInterval(-3_600), end: now)
 
-        #expect(series[a]?.entries.map(\.timestamp) == itemsA.map(\.timestamp).sorted())
-        #expect(series[b]?.entries.map(\.timestamp) == itemsB.map(\.timestamp).sorted())
+        #expect(series[keyA]?.entries.map(\.timestamp) == itemsA.map(\.timestamp).sorted())
+        #expect(series[keyB]?.entries.map(\.timestamp) == itemsB.map(\.timestamp).sorted())
         #expect(server.count("queryHistory") == 3)
     }
 

@@ -59,7 +59,7 @@ private struct TestJob: ScheduledJob {
     var body: @Sendable (Date) async throws -> Void
     func run(_ context: JobRunContext) async throws -> JobOutcome {
         try await body(context.plannedAt)
-        return .ok
+        return .succeeded
     }
 }
 
@@ -220,14 +220,14 @@ struct SchedulerTests {
 
         await flag.set(false)
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6600))
-        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        await eventually { await scheduler.jobStatuses[0].state == .healthy }
         status = await scheduler.jobStatuses[0]
         #expect(status.consecutiveFailures == 0)
         #expect(status.lastSuccessAt == Date(timeIntervalSince1970: 6065))
     }
 
     @Test func theOutcomeMapsToTheStateAndTheReasonToTheLastError() async {
-        let outcomes: [(JobOutcome, JobStatus.State)] = [(.ok, .ok), (.failed(reason: "a"), .failing),
+        let outcomes: [(JobOutcome, JobStatus.State)] = [(.succeeded, .healthy), (.failed(reason: "a"), .failing),
                                                         (.degraded(reason: "b"), .degraded), (.serverDegraded(reason: "c"), .serverDegraded)]
         for (outcome, state) in outcomes {
             let scheduler = Scheduler(clock: ManualClock(startDate), jobs: [OutcomeJob { _ in outcome }])
@@ -235,8 +235,8 @@ struct SchedulerTests {
             await eventually { await scheduler.jobStatuses[0].state != .neverRun }
             let status = await scheduler.jobStatuses[0]
             #expect(status.state == state)
-            #expect(status.consecutiveFailures == (state == .ok ? 0 : 1))
-            #expect((status.lastSuccessAt != nil) == (state == .ok))
+            #expect(status.consecutiveFailures == (state == .healthy ? 0 : 1))
+            #expect((status.lastSuccessAt != nil) == (state == .healthy))
         }
     }
 
@@ -258,7 +258,7 @@ struct SchedulerTests {
         let seen = ContextRecorder()
         let scheduler = Scheduler(clock: clock, jobs: [OutcomeJob { context in
             seen.add(context)
-            return await flag.fails ? .failed(reason: "x") : .ok
+            return await flag.fails ? .failed(reason: "x") : .succeeded
         }])
         for minute in 0..<3 {
             await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000 + Double(minute) * 60))
@@ -267,7 +267,7 @@ struct SchedulerTests {
         await flag.set(false)
         await clock.advance(to: Date(timeIntervalSince1970: 6300))
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6240))
-        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        await eventually { await scheduler.jobStatuses[0].state == .healthy }
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6300))
         await eventually { seen.contexts.count == 5 }
 
@@ -281,7 +281,7 @@ struct SchedulerTests {
 
     @Test func degradedAndServerDegradedJobsAlertButOnlyTheLatterDegradesTheServer() async {
         let scheduler = Scheduler(clock: ManualClock(startDate),
-                                  jobs: [OutcomeJob(name: "ok", displayName: "Wetter") { _ in .ok },
+                                  jobs: [OutcomeJob(name: "ok", displayName: "Wetter") { _ in .succeeded },
                                          OutcomeJob(name: "gas", displayName: "Gaszähler") { _ in .degraded(reason: "meter offline") }])
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
         await eventually { await scheduler.alertReason != nil }
@@ -301,12 +301,12 @@ struct SchedulerTests {
     @Test func anOkRunClearsTheAlert() async {
         let flag = Switch()
         let scheduler = Scheduler(clock: ManualClock(startDate),
-                                  jobs: [OutcomeJob { _ in await flag.fails ? .degraded(reason: "down") : .ok }])
+                                  jobs: [OutcomeJob { _ in await flag.fails ? .degraded(reason: "down") : .succeeded }])
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6000))
         await eventually { await scheduler.alertReason != nil }
         await flag.set(false)
         await scheduler.tick(plannedAt: Date(timeIntervalSince1970: 6060))
-        await eventually { await scheduler.jobStatuses[0].state == .ok }
+        await eventually { await scheduler.jobStatuses[0].state == .healthy }
         #expect(await scheduler.alertReason == nil)
     }
 

@@ -89,9 +89,17 @@ public struct MeterReadingJob: ScheduledJob {
                 rebaseAfter: Duration = .hours(2),
                 homeManager: any HomeManagable,
                 logger: Logger) {
-        self.init(name: name, displayName: displayName, key: key, source: source, cadence: cadence,
-                  maxRatePerHour: maxRatePerHour, window: window, minOccurrences: minOccurrences,
-                  minRisingReadings: minRisingReadings, alertAfter: alertAfter, rebaseAfter: rebaseAfter,
+        self.init(name: name,
+                  displayName: displayName,
+                  key: key,
+                  source: source,
+                  cadence: cadence,
+                  maxRatePerHour: maxRatePerHour,
+                  window: window,
+                  minOccurrences: minOccurrences,
+                  minRisingReadings: minRisingReadings,
+                  alertAfter: alertAfter,
+                  rebaseAfter: rebaseAfter,
                   current: { try? await homeManager.getCurrentEntity(with: $0) },
                   report: { try await homeManager.report($0, value: $1, origin: $2) },
                   logger: logger)
@@ -174,18 +182,21 @@ public struct MeterReadingJob: ScheduledJob {
         var candidates = numeric
         if let stored {
             let upper = stored.value + maxRatePerHour * max(0, now.timeIntervalSince(stored.at)) / 3600
+            // Follow-up: replace the force unwraps by a compactMap that carries the parsed number -- `numeric` only holds
+            // readings with a number, and a lint fix must not change the code path.
+            // swiftlint:disable:next force_unwrapping
             candidates = numeric.filter { Self.number($0.raw)! >= stored.value && Self.number($0.raw)! <= upper }
         }
         if let confirmed = [smallest(occurringIn: candidates), highestRising(in: candidates)].compactMap({ $0 }).max() {
             logger.debug("Meter reading confirmed", metadata: ["job": "\(name)", "value": "\(confirmed)"])
             _ = try await report(key, .number(confirmed), .job(name))
-            return .ok
+            return .succeeded
         }
         if let stored, let (base, direction) = rebase(from: stored, recent: recent, now: now) {
             logger.warning("Every reading of the device is outside the bounds of the stored meter reading: re-basing it",
                            metadata: ["job": "\(name)", "old": "\(stored.value)", "new": "\(base)", "direction": "\(direction)"])
             _ = try await report(key, .number(base), .job(name))
-            return .ok
+            return .succeeded
         }
         let unread = inWindow.count - numeric.count
         return unconfirmed("No reading confirmed (\(minOccurrences) equal or \(minRisingReadings) rising) in the last \(Int(window.timeInterval / 60)) min: "

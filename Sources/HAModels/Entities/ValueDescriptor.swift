@@ -221,6 +221,10 @@ public struct ValueDescriptor: Sendable, Equatable {
             return number(unit: UnitVolume.cubicMeters, storage: meterReadingStorage)
         case .electricityImportReading, .electricityExportReading:
             return number(unit: UnitEnergy.kilowattHours, storage: meterReadingStorage)
+        case .energyDelivered:
+            return number(unit: UnitEnergy.kilowattHours)
+        case .genericState:
+            return ValueDescriptor(shape: .text, storage: .keepRaw, constraint: .none, isSettableFromApp: false, unit: nil)
         case .deadline, .fireplaceQuestion:
             return structured(shape: .textWithNumber, constraint: .deadlineText)
         case .fireplaceState:

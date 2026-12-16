@@ -50,6 +50,13 @@ public enum CharacteristicsType: String, Sendable, Codable, CaseIterable {
     /// One temperature of a measuring point in Celsius (glossary: Messstelle): a server-owned value of a room or a home,
     /// reported by a plugin job. Several of them on one level are told apart by the name in the ``PropertyKey``.
     case genericTemperature
+    /// Energy a source delivered within one period (for example one hour) in kilowatt hours: a server-owned value of the
+    /// home, reported by a plugin job with the timestamp of the period. Not a meter reading: it does not accumulate and
+    /// may go down. Several of them on one level (heating, hot water) are told apart by the name in the ``PropertyKey``.
+    case energyDelivered
+    /// One state of an appliance or a system as a text (an operating mode, an operating status): a server-owned value of
+    /// the home, reported by a plugin job. Several of them on one level are told apart by the name in the ``PropertyKey``.
+    case genericState
 }
 
 public extension CharacteristicsType {
@@ -69,7 +76,8 @@ public extension CharacteristicsType {
         case .energyPrice:
             return false
         case .batterySensor, .valve, .lock, .pmDensitySensor, .airQualitySensor, .deadline, .fireplaceState, .fireplaceQuestion,
-             .heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading, .genericTemperature:
+             .heatingSetPoint, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading, .genericTemperature,
+             .energyDelivered, .genericState:
             return false
         }
     }
@@ -93,7 +101,8 @@ public extension CharacteristicsType {
     var serverOwnedLevel: PropertyOwner.Level? {
         switch self {
         case .fireplaceState, .fireplaceQuestion, .heatingSetPoint, .genericTemperature: return .room
-        case .energyPrice, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading: return .home
+        case .energyPrice, .hotWaterTemperature, .waterPressure, .gasMeterReading, .electricityImportReading, .electricityExportReading,
+             .energyDelivered, .genericState: return .home
         default: return nil
         }
     }

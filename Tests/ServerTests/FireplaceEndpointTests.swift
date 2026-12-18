@@ -112,6 +112,12 @@ final class FireplaceEndpointTests: XCTestCase {
         XCTAssertEqual(status, .badRequest)
     }
 
+    func testSyncRequiresAuthentication() async throws {
+        let body = #"{"deviceName":"phone","activityType":"WindowAttributes","tokenStrings":[]}"#
+        let (status, _) = try await request(.POST, "/liveactivitytokens/sync", token: nil, body: body)
+        XCTAssertEqual(status, .unauthorized)
+    }
+
     // MARK: - the HTTP seam of the fireplaces of the rooms
 
     private func put(_ body: String) async throws -> HTTPStatus {

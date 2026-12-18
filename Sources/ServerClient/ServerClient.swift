@@ -196,6 +196,14 @@ public final class ServerClient: Sendable {
         _ = try await client.deleteLiveActivityUpdateToken(path: .init(tokenString: tokenString)).ok
     }
 
+    /// The update tokens of the running activities of one type on this device: the server deletes the others of the
+    /// device and type. An empty list deletes all of them. Returns the number of deleted tokens.
+    @discardableResult
+    public func syncLiveActivityTokens(deviceName: String, activityType: String, tokenStrings: [String]) async throws -> Int {
+        let body = Components.Schemas.LiveActivityTokenSync(deviceName: deviceName, activityType: activityType, tokenStrings: tokenStrings)
+        return try await client.syncLiveActivityUpdateTokens(.init(body: .json(body))).ok.body.json.deletedCount
+    }
+
     /// The offenen Fenster as the server's Live Activity content state, in server order.
     public func getWindowContentState() async throws -> WindowContentState {
         let response = try await client.getWindowStates()

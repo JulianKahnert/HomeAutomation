@@ -78,6 +78,8 @@ struct AppFeature: Sendable {
         /// A silent push of the server asks to remove the delivered notifications of this id.
         case retractNotification(id: String)
         case registerForPushesIfAuthorized
+        /// Reports the update tokens of the running Live Activities, so the server drops those of activities that ended unseen.
+        case syncLiveActivityTokens
 
         // Scene phase changes
         case scenePhaseChanged(old: ScenePhase, new: ScenePhase)
@@ -189,6 +191,19 @@ struct AppFeature: Sendable {
                     await pushNotification.registerForRemoteNotifications()
                 }
 
+            case .syncLiveActivityTokens:
+                guard state.settings.liveActivitiesEnabled else { return .none }
+                return .run { _ in
+                    let running = await liveActivity.runningUpdateTokens()
+                    for (activityType, tokens) in running.tokensByType {
+                        do {
+                            try await serverClient.syncLiveActivityTokens(running.deviceName, activityType, tokens)
+                        } catch {
+                            Self.logger.error("Failed to sync the Live Activity tokens: type=\(activityType), error=\(error)")
+                        }
+                    }
+                }
+
             case let .retractNotification(id):
                 return .run { _ in
                     await pushNotification.removeDeliveredNotifications(id)
@@ -223,7 +238,8 @@ struct AppFeature: Sendable {
                     .send(.settings(.refreshWindowStates)),
                     .send(.startMonitoringLiveActivities),
                     .send(.clearDeliveredNotifications),
-                    .send(.registerForPushesIfAuthorized)
+                    .send(.registerForPushesIfAuthorized),
+                    .send(.syncLiveActivityTokens)
                 )
 
             case .binding:

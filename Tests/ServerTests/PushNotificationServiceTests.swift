@@ -271,6 +271,66 @@ final class PushNotificationServiceTests: XCTestCase {
         XCTAssertTrue(deleted("u"))
     }
 
+    // MARK: sync of the update tokens
+
+    /// The in-memory database records a delete by the ids it filters, so a sync test finds a token by its row id.
+    private var syncIDs: [String: UUID] = [:]
+
+    private func deletedByID(_ token: String) -> Bool {
+        guard let id = syncIDs[token] else { return false }
+        return tables.deletions.contains { $0.contains(id.uuidString) }
+    }
+
+    private func timedRow(_ name: String, token: String, type: String = "liveActivityUpdate", activity: String? = "window", age: TimeInterval) -> [String: any Sendable] {
+        var result = row(name, token: token, type: type, activity: activity)
+        let id = UUID()
+        syncIDs[token] = id
+        result["id"] = id
+        result["createdAt"] = Date().addingTimeInterval(-age)
+        result["updatedAt"] = Date().addingTimeInterval(-age)
+        return result
+    }
+
+    private func sync(_ service: PushNotifcationService, reported: [String], device: String = "A", activity: String = "window") async throws -> Int {
+        try await PushNotifcationService.syncLiveActivityUpdateTokens(on: service.database(), deviceName: device, activityType: activity, reportedTokens: reported)
+    }
+
+    func testSyncDeletesStaleUpdateTokensAndKeepsReportedOnes() async throws {
+        let service = try await makeService(rows: [timedRow("A", token: "stale", age: 3600),
+                                                   timedRow("A", token: "alive", age: 3600)], client: FakeAPNSClient())
+        let count = try await sync(service, reported: ["alive"])
+        XCTAssertEqual(count, 1)
+        XCTAssertTrue(deletedByID("stale"))
+        XCTAssertFalse(deletedByID("alive"))
+    }
+
+    func testSyncWithAnEmptyListDeletesAllUpdateTokensOfTheDeviceAndType() async throws {
+        let service = try await makeService(rows: [timedRow("A", token: "u1", age: 3600),
+                                                   timedRow("A", token: "u2", activity: "fireplace", age: 3600)], client: FakeAPNSClient())
+        let count = try await sync(service, reported: [])
+        XCTAssertEqual(count, 1)
+        XCTAssertTrue(deletedByID("u1"))
+        XCTAssertFalse(deletedByID("u2"))
+    }
+
+    func testSyncKeepsRecentlyRegisteredTokens() async throws {
+        let service = try await makeService(rows: [timedRow("A", token: "fresh", age: 30),
+                                                   timedRow("A", token: "old", age: 600)], client: FakeAPNSClient())
+        let count = try await sync(service, reported: [])
+        XCTAssertEqual(count, 1)
+        XCTAssertFalse(deletedByID("fresh"))
+        XCTAssertTrue(deletedByID("old"))
+    }
+
+    func testSyncKeepsOtherDevicesAndOtherTokenTypes() async throws {
+        let service = try await makeService(rows: [timedRow("B", token: "otherDevice", age: 3600),
+                                                   timedRow("A", token: "start", type: "liveActivityStart", age: 3600),
+                                                   timedRow("A", token: "push", type: "pushNotification", activity: nil, age: 3600)], client: FakeAPNSClient())
+        let count = try await sync(service, reported: [])
+        XCTAssertEqual(count, 0)
+        XCTAssertTrue(tables.deletions.isEmpty)
+    }
+
     // MARK: late update tokens
 
     private func registered(_ service: PushNotifcationService, token: String, activity: String = "window") async {

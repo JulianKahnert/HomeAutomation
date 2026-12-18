@@ -44,6 +44,7 @@ struct AppFeatureTests {
             $0.liveActivity.startActivity = { _ in }
             $0.liveActivity.pushToStartTokenUpdates = { _ in }
             $0.liveActivity.pushTokenUpdates = { _, _ in }
+            $0.liveActivity.runningUpdateTokens = { RunningUpdateTokens(deviceName: "phone", tokensByType: [:]) }
             $0.pushNotification.clearDeliveredNotifications = { }
             $0.pushNotification.isAuthorized = { true }
             $0.pushNotification.registerForRemoteNotifications = { }
@@ -164,6 +165,7 @@ struct AppFeatureTests {
             $0.liveActivity.startActivity = { _ in }
             $0.liveActivity.pushToStartTokenUpdates = { _ in }
             $0.liveActivity.pushTokenUpdates = { _, _ in }
+            $0.liveActivity.runningUpdateTokens = { RunningUpdateTokens(deviceName: "phone", tokensByType: [:]) }
         }
         store.exhaustivity = .off
 
@@ -171,5 +173,37 @@ struct AppFeatureTests {
         await store.finish()
 
         #expect(registered.value == 1)
+    }
+
+    @Test("returning to the foreground syncs the update tokens of the running activities per type")
+    @MainActor
+    func foregroundSyncsTokens() async {
+        let synced = LockIsolated<[String]>([])
+        let store = TestStore(initialState: AppFeature.State()) {
+            AppFeature()
+        } withDependencies: {
+            $0.liveActivity.runningUpdateTokens = { RunningUpdateTokens(deviceName: "phone", tokensByType: ["WindowAttributes": ["abc"], "FireplaceAttributes": []]) }
+            $0.serverClient.syncLiveActivityTokens = { device, type, tokens in
+                synced.withValue { $0.append("\(device)/\(type):\(tokens.joined(separator: ","))") }
+            }
+        }
+
+        await store.send(.syncLiveActivityTokens)
+        await store.finish()
+
+        #expect(Set(synced.value) == ["phone/WindowAttributes:abc", "phone/FireplaceAttributes:"])
+    }
+
+    @Test("the token sync is skipped when Live Activities are disabled")
+    @MainActor
+    func syncSkippedWhenDisabled() async {
+        var state = AppFeature.State()
+        state.settings.$liveActivitiesEnabled.withLock { $0 = false }
+        let store = TestStore(initialState: state) {
+            AppFeature()
+        }
+        // Any call of `runningUpdateTokens` or `syncLiveActivityTokens` would report an unimplemented dependency.
+        await store.send(.syncLiveActivityTokens)
+        await store.finish()
     }
 }

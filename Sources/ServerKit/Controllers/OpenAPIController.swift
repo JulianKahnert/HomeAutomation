@@ -213,6 +213,15 @@ struct OpenAPIController: APIProtocol {
         return .ok(.init())
     }
 
+    func syncLiveActivityUpdateTokens(_ input: Operations.SyncLiveActivityUpdateTokens.Input) async throws -> Operations.SyncLiveActivityUpdateTokens.Output {
+        guard case let .json(body) = input.body else { throw Abort(.badRequest) }
+        let deleted = try await PushNotifcationService.syncLiveActivityUpdateTokens(on: request.db,
+                                                                                    deviceName: body.deviceName,
+                                                                                    activityType: body.activityType,
+                                                                                    reportedTokens: body.tokenStrings)
+        return .ok(.init(body: .json(.init(deletedCount: deleted))))
+    }
+
     // MARK: - /windowopenstates
     /// Deliberate exception to the generic-read direction (`CLAUDE.md`, "API direction"):
     /// same content as the window Live Activity pushes, so the server computes it.

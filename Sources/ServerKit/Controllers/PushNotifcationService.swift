@@ -407,6 +407,50 @@ actor PushNotifcationService: NotificationSender {
         }
     }
 
+    /// Tokens registered or changed within this window are never deleted by a sync, see `syncLiveActivityUpdateTokens`.
+    static let syncGracePeriod: Duration = .seconds(120)
+
+    /// Deletes the `liveActivityUpdate` tokens of `deviceName` and `activityType` that are not in `reportedTokens`: the
+    /// activity ended while the app was suspended or killed and could not unregister the token. Without this the server
+    /// keeps updating the dead activity (Apple still answers 200) and never sends a push-to-start.
+    ///
+    /// A token younger than `syncGracePeriod` stays: the app enumerates its activities at one moment and the server
+    /// registers tokens at another, so an activity that was just started by push may already have its token on the
+    /// server but not yet in the app's report (or the report was taken before the token arrived). Such a token is
+    /// judged by the next sync. Start tokens, push notification tokens, other devices and other activity types are never touched.
+    /// - Returns: The number of deleted tokens.
+    @discardableResult
+    static func syncLiveActivityUpdateTokens(on database: any Database,
+                                             deviceName: String,
+                                             activityType: String,
+                                             reportedTokens: [String],
+                                             now: Date = Date()) async throws -> Int {
+        let reported = Set(reportedTokens)
+        let cutoff = now.addingTimeInterval(-syncGracePeriod.timeInterval)
+        let stored = try await DeviceToken.query(on: database)
+            .filter(\.$tokenType == "liveActivityUpdate")
+            .filter(\.$deviceName == deviceName)
+            .filter(\.$activityType == activityType)
+            .all()
+        let stale = stored.filter { token in
+            // The query already narrowed these down; checked again because a delete must never reach another device or type.
+            guard token.tokenType == "liveActivityUpdate", token.deviceName == deviceName, token.activityType == activityType else { return false }
+            guard !reported.contains(token.tokenString) else { return false }
+            guard let changed = token.updatedAt ?? token.createdAt else { return true }
+            return changed < cutoff
+        }
+        let ids = stale.compactMap(\.id)
+        guard !ids.isEmpty else { return 0 }
+        try await DeviceToken.query(on: database)
+            .filter(\.$tokenType == "liveActivityUpdate")
+            .filter(\.$id ~~ ids)
+            .delete()
+        logger.info("Deleted \(ids.count) stale liveActivityUpdate token(s)",
+                    metadata: ["device": "\(deviceName)", "activityType": "\(activityType)",
+                               "tokens": "\(stale.map { String($0.tokenString.prefix(8)) })"])
+        return ids.count
+    }
+
     /// Removes the update token of a Live Activity that ended on the device (the app calls this, the server needs no end push).
     func deleteLiveActivityUpdateToken(tokenString: String) async {
         do {

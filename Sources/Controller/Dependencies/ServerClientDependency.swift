@@ -52,6 +52,9 @@ struct ServerClientDependency: Sendable {
     /// Tell the server that the Live Activity of this update token ended, so it stops sending to it
     var deleteLiveActivityToken: @Sendable (_ tokenString: String) async throws -> Void
 
+    /// Report the update tokens of the running Live Activities of one type, so the server deletes the stale ones of this device
+    var syncLiveActivityTokens: @Sendable (_ deviceName: String, _ activityType: String, _ tokenStrings: [String]) async throws -> Void
+
     /// Get entity history with optional time range and pagination
     var getEntityHistory: @Sendable (
         _ key: PropertyKey,
@@ -140,6 +143,7 @@ extension ServerClientDependency: TestDependencyKey {
         },
         registerDevice: { _ in },
         deleteLiveActivityToken: { _ in },
+        syncLiveActivityTokens: { _, _, _ in },
         getEntityHistory: { key, _, _, _, _, _ in
             // Generate realistic data based on entity type
             let items: [EntityHistoryItem]
@@ -293,6 +297,9 @@ extension ServerClientDependency: DependencyKey {
         },
         deleteLiveActivityToken: { tokenString in
             try await client.deleteLiveActivityToken(tokenString)
+        },
+        syncLiveActivityTokens: { deviceName, activityType, tokenStrings in
+            try await client.syncLiveActivityTokens(deviceName: deviceName, activityType: activityType, tokenStrings: tokenStrings)
         },
         getEntityHistory: { key, start, end, cursor, limit, includePrevious in
             try await client.getHistory(key: key, start: start, end: end, cursor: cursor, limit: limit, includePrevious: includePrevious)

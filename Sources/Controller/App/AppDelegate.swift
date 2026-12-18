@@ -39,6 +39,7 @@ extension AppDelegate: UIApplicationDelegate {
         // regardless of how the app was launched.
         Self.store.send(.startMonitoringLiveActivities)
         Self.store.send(.registerForPushesIfAuthorized)
+        Self.store.send(.syncLiveActivityTokens)
 
         return true
     }

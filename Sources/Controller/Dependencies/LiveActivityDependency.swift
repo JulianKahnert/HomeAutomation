@@ -14,6 +14,13 @@ import Shared
 
 // MARK: - LiveActivity Dependency
 
+/// The update tokens of the running Live Activities of one device, per activity type.
+struct RunningUpdateTokens: Sendable, Equatable {
+    /// The name the device registers its push tokens under (`PushToken.currentDeviceName`).
+    var deviceName: String
+    var tokensByType: [String: [String]]
+}
+
 @DependencyClient
 struct LiveActivityDependency: Sendable {
     /// Start a new Live Activity with the initial content state.
@@ -41,6 +48,11 @@ struct LiveActivityDependency: Sendable {
     /// Runs in the caller's structured concurrency context — cancellation propagates automatically.
     var pushToStartTokenUpdates: @Sendable (_ onToken: @escaping @Sendable (PushToken) async -> Void) async -> Void
 
+    /// The update tokens of the running activities of this device, per activity type. A type appears only when the app could enumerate
+    /// all of its running activities: when one of them has no push token yet, the type is left out, so the server keeps
+    /// its tokens. A type without running activities maps to an empty list.
+    var runningUpdateTokens: @Sendable () async -> RunningUpdateTokens = { RunningUpdateTokens(deviceName: "", tokensByType: [:]) }
+
     /// Check if Live Activities are currently running
     var hasActiveActivities: @Sendable () async -> Bool = { false }
 
@@ -63,6 +75,7 @@ extension LiveActivityDependency: TestDependencyKey {
             await onToken(mockToken)
         },
         pushToStartTokenUpdates: { _ in },
+        runningUpdateTokens: { RunningUpdateTokens(deviceName: "", tokensByType: [:]) },
         hasActiveActivities: { true },
         endFireplaceQuestion: { }
     )
@@ -138,6 +151,12 @@ extension LiveActivityDependency: DependencyKey {
                     }
                 }
             },
+            runningUpdateTokens: {
+                var result: [String: [String]] = [:]
+                if let tokens = runningTokens(of: WindowAttributes.self) { result[WindowContentState.activityTypeName] = tokens }
+                if let tokens = runningTokens(of: FireplaceAttributes.self) { result[FireplaceContentState.activityTypeName] = tokens }
+                return RunningUpdateTokens(deviceName: await PushToken.currentDeviceName, tokensByType: result)
+            },
             hasActiveActivities: {
                 let count = Activity<WindowAttributes>.activities.count
                 logger.debug("hasActiveActivities: \(count) active")
@@ -202,6 +221,16 @@ private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attrib
     }
 }
 
+/// The update tokens of the running activities of `Attributes`, `nil` when one of them has no token yet.
+private func runningTokens<Attributes: ActivityAttributes>(of type: Attributes.Type) -> [String]? {
+    var tokens: [String] = []
+    for activity in Activity<Attributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+        guard let data = activity.pushToken else { return nil }
+        tokens.append(data.hexadecimalString)
+    }
+    return tokens
+}
+
 private func startToken(_ data: Data, activityName: String) async -> PushToken {
     let tokenString = data.hexadecimalString
     logger.info("pushToStartTokenUpdates emitted: type=\(activityName), token=\(String(tokenString.prefix(8)))...")
@@ -216,6 +245,7 @@ extension LiveActivityDependency: DependencyKey {
         stopActivity: { },
         pushTokenUpdates: { _, _ in },
         pushToStartTokenUpdates: { _ in },
+        runningUpdateTokens: { RunningUpdateTokens(deviceName: "", tokensByType: [:]) },
         hasActiveActivities: { false },
         endFireplaceQuestion: { }
     )

@@ -10,6 +10,9 @@
 import Foundation
 import Shared
 import Sharing
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - SharedReaderKey Extension
 
@@ -50,11 +53,37 @@ public struct KeychainKey<Value: Sendable>: SharedKey {
         continuation.resume(with: .success(value))
     }
 
+    /// Reads the item again when the device was unlocked for the first time after a restart and on every return to
+    /// the foreground.
+    ///
+    /// The items are `kSecAttrAccessibleAfterFirstUnlock`: a process the system starts in the background before that
+    /// first unlock (a Live Activity push right after a restart of the phone) reads nothing, and `load` answers the
+    /// default. Without the second read the app keeps that default (`http://localhost:8080`, no token) until it is
+    /// terminated, and every request of it fails. Only a value that can be read is handed on; an item that is still
+    /// unreadable or missing changes nothing.
     public func subscribe(
         context: LoadContext<Value>,
         subscriber: SharedSubscriber<Value>
     ) -> SharedSubscription {
-        SharedSubscription {}
+        #if os(iOS)
+        let key = key
+        let decode = decode
+        // The observers run on the thread that posts (the main thread), so the value is back before the scene becomes active.
+        nonisolated(unsafe) let observers = [UIApplication.protectedDataDidBecomeAvailableNotification,
+                                             UIApplication.willEnterForegroundNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                guard let raw = KeychainHelper.readString(key), let value = decode(raw) else { return }
+                subscriber.yield(value)
+            }
+        }
+        return SharedSubscription {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+        #else
+        return SharedSubscription {}
+        #endif
     }
 
     public func save(_ value: Value, context: SaveContext, continuation: SaveContinuation) {

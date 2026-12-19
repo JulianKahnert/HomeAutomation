@@ -41,13 +41,8 @@ public struct GardenWatering: Automatable {
             log.debug("precipitation: \(item.date.formatted()) - \(item.precipitationAmountByType.precipitation)")
         }
 
-        let precipitations: [Measurement<UnitLength>]
-        if #available(iOS 18.0, macCatalyst 18.0, macOS 15.0, *) {
-            precipitations = response.forecast.map(\.precipitationAmountByType.precipitation)
-        } else {
-            precipitations = response.forecast.map(\.precipitationAmount)
-        }
-        let totalPrecipitationAmount = precipitations
+        let totalPrecipitationAmount = response.forecast
+            .map(\.precipitationAmountByType.precipitation)
             .map { $0.converted(to: .millimeters).value }
             .reduce(0, +)
 

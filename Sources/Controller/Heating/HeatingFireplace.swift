@@ -66,18 +66,9 @@ struct FireplaceToolbar: View {
 }
 
 extension View {
-    /// The line under the navigation title; where the system has no subtitle (iOS before 26) it is left out.
-    @ViewBuilder
+    /// The line under the navigation title.
     func heatingSubtitle(_ text: String) -> some View {
-        #if os(iOS)
-        if #available(iOS 26, *) {
-            navigationSubtitle(text)
-        } else {
-            self
-        }
-        #else
         navigationSubtitle(text)
-        #endif
     }
 }
 

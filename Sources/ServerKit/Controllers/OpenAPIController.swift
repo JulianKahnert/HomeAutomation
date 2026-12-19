@@ -163,6 +163,14 @@ struct OpenAPIController: APIProtocol {
                 try await newPushDevice.save(on: request.db)
                 request.logger.info("Created new liveActivityStart token for \(token.deviceName) (activity: \(activityType))")
             }
+            // A token string belongs to one installation of the app: a row of another device name that holds it is the
+            // name the app had before a reinstall, and would get a second start on the same phone.
+            try await DeviceToken
+                .query(on: request.db)
+                .filter(\.$tokenType == token.tokenType.rawValue)
+                .filter(\.$tokenString == token.tokenString)
+                .filter(\.$deviceName != token.deviceName)
+                .delete()
             return .ok
 
         case .liveActivityUpdate:
@@ -219,6 +227,7 @@ struct OpenAPIController: APIProtocol {
                                                                                     deviceName: body.deviceName,
                                                                                     activityType: body.activityType,
                                                                                     reportedTokens: body.tokenStrings)
+        await request.application.pushService?.liveActivityTokensSynced(deviceName: body.deviceName, activityType: body.activityType)
         return .ok(.init(body: .json(.init(deletedCount: deleted))))
     }
 

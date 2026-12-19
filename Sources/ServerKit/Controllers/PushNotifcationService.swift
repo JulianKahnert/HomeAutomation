@@ -30,6 +30,15 @@ actor PushNotifcationService: NotificationSender {
     /// (after a server restart nothing is known), and its tokens are left alone.
     private var endedActivities: [String: any Encodable & Sendable] = [:]
 
+    /// Per activity type the devices that got a push-to-start and whose app has not answered since. Such a device
+    /// gets no second start: its activity is on the way (the update token needs a round trip through the app), or the
+    /// app was not woken and every further start would put one more activity on the Lock Screen, none of which the
+    /// server can update or end. The app frees its device when it registers the update token
+    /// (`liveActivityUpdateTokenRegistered`) or reports its running activities (`liveActivityTokensSynced`, on every
+    /// start and return to the foreground); the end of the type's activities does not, it reaches update tokens only.
+    /// Kept in memory: after a server restart such a device can get one more start.
+    private var startedDevices: [String: Set<String>] = [:]
+
     init(database: @escaping @Sendable () -> any Database,
          apnsClient: any APNSClientProtocol & Sendable,
          notificationTopic: String,
@@ -228,6 +237,9 @@ actor PushNotifcationService: NotificationSender {
 
             let deviceMap = Dictionary(grouping: deviceTokens, by: { $0.deviceName })
             Self.logger.info("Processing \(deviceMap.count) device(s) with \(deviceTokens.count) token(s)")
+            // One start per token string: a reinstalled app registers under a new device name, and the row of the old
+            // name can hold the same token, which is the same phone.
+            var usedStartTokens: Set<String> = []
             for tokens in deviceMap.values {
                 var usedToken: DeviceToken?
                 do {
@@ -256,6 +268,14 @@ actor PushNotifcationService: NotificationSender {
                         // A push-to-start token belongs to one activity type; a token of an app that did not name it is the window's.
                         $0.tokenType == "liveActivityStart" && $0.startActivityType == activityName
                     }) {
+                        guard startedDevices[activityName]?.contains(startToken.deviceName) != true else {
+                            Self.logger.info("Skipping the start of '\(activityName)' on \(startToken.deviceName): started before, its app has not answered yet")
+                            continue
+                        }
+                        guard usedStartTokens.insert(startToken.tokenString).inserted else {
+                            Self.logger.info("Skipping the start of '\(activityName)' on \(startToken.deviceName): another device name holds the same start token")
+                            continue
+                        }
                         Self.logger.info("Starting LiveActivity (on: \(startToken.deviceName)) with attributesType '\(activityName)': \(contentState)")
                         // alert with non-empty title/body is required for push-to-start Live Activities
                         // to be displayed on the device. Omitting or using an empty
@@ -284,24 +304,12 @@ actor PushNotifcationService: NotificationSender {
                         }
                         Self.logger.info("Successfully sent start live activity notification to \(startToken.deviceName)")
 
-                        // Delete the start token after successful Push-to-Start to prevent
-                        // duplicate Live Activities. Without this, a second call (e.g. another
-                        // window opening before the update token roundtrip completes) would find
-                        // the same start token and create another activity.
-                        //
-                        // The token lifecycle ensures recovery:
-                        // 1. iOS invalidates the used push-to-start token after delivery
-                        // 2. iOS generates a new push-to-start token via pushToStartTokenUpdates
-                        // 3. The app re-registers the new token with the server
-                        // 4. If the app was not woken (force-quit / iOS budget), the token is
-                        //    re-registered when the user next opens the app
-                        do {
-                            try await DeviceToken.query(on: database())
-                                .filter(\.$tokenString == startToken.tokenString)
-                                .delete()
-                        } catch {
-                            Self.logger.error("Failed to delete the start token", metadata: ["context": "startOrUpdateLiveActivity", "device": "\(startToken.deviceName)", "error": "\(error)"])
-                        }
+                        // The start token stays: iOS keeps a push-to-start token valid after it was used, and it is the
+                        // same token for every activity type of the app. Deleting it left the server without any way to
+                        // start an activity (of any type) until the app ran again and registered it once more, which it
+                        // does not when the start never reached the device or the system did not wake the app.
+                        // A second start before the app answers is held back by `startedDevices` instead.
+                        startedDevices[activityName, default: []].insert(startToken.deviceName)
                     } else {
                         Self.logger.error("[startOrUpdateLiveActivity] No start or update token found for device")
                     }
@@ -396,8 +404,10 @@ actor PushNotifcationService: NotificationSender {
     /// of a dead activity. Does nothing while the type is running or unknown (server restart).
     func liveActivityUpdateTokenRegistered(_ deviceToken: DeviceToken) async {
         guard deviceToken.tokenType == "liveActivityUpdate",
-              let activityType = deviceToken.activityType,
-              let finalContentState = endedActivities[activityType] else { return }
+              let activityType = deviceToken.activityType else { return }
+        // The started activity has its update token: from now on the device is updated, and started again once the token is gone.
+        startedDevices[activityType]?.remove(deviceToken.deviceName)
+        guard let finalContentState = endedActivities[activityType] else { return }
         Self.logger.info("Ending the late live activity of \(deviceToken.deviceName) (\(activityType))")
         do {
             try await sendEnd(finalContentState, to: deviceToken, context: "liveActivityUpdateTokenRegistered")
@@ -405,6 +415,12 @@ actor PushNotifcationService: NotificationSender {
             if isCancellation(error) { return }
             await handleSendFailure(error, of: deviceToken, context: "liveActivityUpdateTokenRegistered")
         }
+    }
+
+    /// The app of `deviceName` reported the running activities of `activityType`: it runs and takes care of whatever a
+    /// push-to-start left on the device, so the next delivery may start an activity there again.
+    func liveActivityTokensSynced(deviceName: String, activityType: String) {
+        startedDevices[activityType]?.remove(deviceName)
     }
 
     /// Tokens registered or changed within this window are never deleted by a sync, see `syncLiveActivityUpdateTokens`.

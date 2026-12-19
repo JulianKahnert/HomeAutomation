@@ -271,6 +271,100 @@ final class PushNotificationServiceTests: XCTestCase {
         XCTAssertTrue(deleted("u"))
     }
 
+    // MARK: starting live activities
+
+    private func startOrUpdate(_ service: PushNotifcationService, activity: String = "window") async {
+        await service.startOrUpdateLiveActivity(contentState: LiveState(value: 1), activityName: activity, options: LiveActivityOptions(priority: .high))
+    }
+
+    private func events(_ client: FakeAPNSClient) -> [String] {
+        client.requests.compactMap { ($0.body["aps"] as? [String: Any])?["event"] as? String }
+    }
+
+    /// iOS keeps a push-to-start token after it was used, and the fireplace question shares it with the window.
+    func testStartKeepsTheStartTokenOfEveryActivityType() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window"),
+                                                   row("A", token: "s", type: "liveActivityStart", activity: "fireplace")], client: client)
+        await startOrUpdate(service)
+        XCTAssertEqual(events(client), ["start"])
+        XCTAssertTrue(tables.deletions.isEmpty)
+
+        await startOrUpdate(service, activity: "fireplace")
+        XCTAssertEqual(events(client), ["start", "start"])
+    }
+
+    func testSecondDeliveryBeforeTheUpdateTokenDoesNotStartAgain() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        await startOrUpdate(service)
+        XCTAssertEqual(events(client), ["start"])
+    }
+
+    /// The app never answered the start (it was not woken): the end reaches no update token, and one more start per open
+    /// period would pile up activities nobody can update or end.
+    func testEndDoesNotFreeADeviceWhoseAppNeverAnswered() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        await end(service)
+        await startOrUpdate(service)
+        // The in-memory database ignores the query filters, so the end also goes to the start token's row; only the starts count.
+        XCTAssertEqual(events(client).filter { $0 == "start" }, ["start"])
+    }
+
+    /// The app runs again and reported its activities: a start that never reached the device no longer blocks the next one.
+    func testStartsAgainAfterTheAppSyncedItsActivities() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        await service.liveActivityTokensSynced(deviceName: "A", activityType: "fireplace")
+        await service.liveActivityTokensSynced(deviceName: "B", activityType: "window")
+        await startOrUpdate(service)
+        XCTAssertEqual(events(client), ["start"])
+
+        await service.liveActivityTokensSynced(deviceName: "A", activityType: "window")
+        await startOrUpdate(service)
+        XCTAssertEqual(events(client), ["start", "start"])
+    }
+
+    /// A reinstalled app registers under a new device name; the row of the old name can hold the same token.
+    func testOneStartPerTokenStringAcrossDeviceNames() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("old", token: "s", type: "liveActivityStart", activity: "window"),
+                                                   row("new", token: "s", type: "liveActivityStart", activity: "window"),
+                                                   row("other", token: "t", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        XCTAssertEqual(client.sentTokens.sorted(), ["s", "t"])
+    }
+
+    /// The update token arrived and went again (the resident removed the activity): the next delivery starts a new one.
+    func testStartsAgainOnceTheUpdateTokenWasRegistered() async throws {
+        let client = FakeAPNSClient()
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        await registered(service, token: "u")
+        await startOrUpdate(service)
+        XCTAssertEqual(events(client), ["start", "start"])
+    }
+
+    func testFailedStartIsTriedAgain() async throws {
+        let client = FakeAPNSClient(["s": .fail(apnsError(503, "ServiceUnavailable"))])
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        await startOrUpdate(service)
+        XCTAssertEqual(client.sentTokens, ["s", "s"])
+        XCTAssertTrue(tables.deletions.isEmpty)
+    }
+
+    func testStartTokenApplePermanentlyRejectsIsDeleted() async throws {
+        let client = FakeAPNSClient(["s": .fail(apnsError(410, "Unregistered"))])
+        let service = try await makeService(rows: [row("A", token: "s", type: "liveActivityStart", activity: "window")], client: client)
+        await startOrUpdate(service)
+        XCTAssertTrue(deleted("s"))
+    }
+
     // MARK: sync of the update tokens
 
     /// The in-memory database records a delete by the ids it filters, so a sync test finds a token by its row id.

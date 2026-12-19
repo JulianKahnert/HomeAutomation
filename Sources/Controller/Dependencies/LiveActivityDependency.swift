@@ -87,6 +87,17 @@ import UIKit
 
 private let logger = Logger(label: "LiveActivityDependency")
 
+private extension Activity {
+    /// Whether the activity is still shown. An ended or dismissed one can stay in `activities` for a while: it takes
+    /// no update, its token is dead and it must not keep the app from starting a new one.
+    var isShown: Bool { activityState == .active || activityState == .stale }
+}
+
+/// The window activities that are still shown.
+private func shownWindowActivities() -> [Activity<WindowAttributes>] {
+    Activity<WindowAttributes>.activities.filter { $0.isShown }
+}
+
 extension LiveActivityDependency: DependencyKey {
     static let liveValue: Self = {
         return Self(
@@ -100,7 +111,7 @@ extension LiveActivityDependency: DependencyKey {
                 logger.info("Live Activity started", metadata: ["activityId": "\(activity.id)"])
             },
             updateActivity: { newState in
-                var activities = Activity<WindowAttributes>.activities
+                var activities = shownWindowActivities()
                 let lastActivity = activities.popLast()
 
                 guard let lastActivity else {
@@ -141,11 +152,13 @@ extension LiveActivityDependency: DependencyKey {
                 await withDiscardingTaskGroup { group in
                     group.addTask {
                         for await pushTokenData in Activity<WindowAttributes>.pushToStartTokenUpdates {
+                            if Task.isCancelled { break }
                             await onToken(await startToken(pushTokenData, activityName: WindowContentState.activityTypeName))
                         }
                     }
                     group.addTask {
                         for await pushTokenData in Activity<FireplaceAttributes>.pushToStartTokenUpdates {
+                            if Task.isCancelled { break }
                             await onToken(await startToken(pushTokenData, activityName: FireplaceContentState.activityTypeName))
                         }
                     }
@@ -158,8 +171,9 @@ extension LiveActivityDependency: DependencyKey {
                 return RunningUpdateTokens(deviceName: await PushToken.currentDeviceName, tokensByType: result)
             },
             hasActiveActivities: {
-                let count = Activity<WindowAttributes>.activities.count
-                logger.debug("hasActiveActivities: \(count) active")
+                let states = Activity<WindowAttributes>.activities.map { "\($0.id.prefix(8))=\($0.activityState)" }
+                let count = shownWindowActivities().count
+                logger.debug("hasActiveActivities: \(count) active", metadata: ["states": "\(states)"])
                 return count > 0
             },
             endFireplaceQuestion: {
@@ -174,12 +188,32 @@ extension LiveActivityDependency: DependencyKey {
 
 /// Registers the update token of every activity of `Attributes`, the ones the server starts by push included.
 /// A newer activity ends the older ones of the same type, so one per type stays.
+///
+/// The monitoring starts again on every return to the foreground, and `activityUpdates` hands an activity that is
+/// already running only to the first observation of the process. So the running activities are observed first:
+/// without that a later observation never sees them end and their update token stays on the server.
+/// An activity that is listed but already ended is not observed: its token goes to `onEnded` and is never registered again.
 private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attributes.Type,
                                                                  activityName: String,
                                                                  onToken: @escaping @Sendable (PushToken) async -> Void,
                                                                  onEnded: @escaping @Sendable (String) async -> Void) async {
     await withDiscardingTaskGroup { group in
+        var observed: Set<String> = []
+        for activity in Activity<Attributes>.activities where observed.insert(activity.id).inserted {
+            guard activity.isShown else {
+                logger.info("Skipping ended activity: type=\(activityName), id=\(activity.id)")
+                if let tokenString = activity.pushToken?.hexadecimalString {
+                    await onEnded(tokenString)
+                }
+                continue
+            }
+            logger.info("Observing running activity: type=\(activityName), id=\(activity.id)")
+            group.addTask { await observeUpdateTokens(ofActivity: activity, activityName: activityName, onToken: onToken, onEnded: onEnded) }
+        }
+
         for await activity in Activity<Attributes>.activityUpdates {
+            // The sequence does not end with the task: an observation that was replaced stops at its next element.
+            if Task.isCancelled { break }
             let totalActive = Activity<Attributes>.activities.count
             logger.info("activityUpdates emitted activity: type=\(activityName), id=\(activity.id), totalActive=\(totalActive)")
 
@@ -190,41 +224,54 @@ private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attrib
                 }
             }
 
-            group.addTask {
-                // The token can change during the life of an activity: every one of them goes when it ends.
-                let knownTokens = LockIsolated<[String]>([])
-                await withDiscardingTaskGroup { activityGroup in
-                    activityGroup.addTask {
-                        for await tokenData in activity.pushTokenUpdates {
-                            let tokenString = tokenData.hexadecimalString
-                            logger.info("pushTokenUpdates emitted for activity \(activity.id): token=\(String(tokenString.prefix(8)))...")
-                            knownTokens.withValue { $0.append(tokenString) }
-                            let token = await PushToken(deviceName: PushToken.currentDeviceName,
-                                                        tokenString: tokenString,
-                                                        type: .liveActivityUpdate(activityName: activityName))
-                            await onToken(token)
-                        }
-                    }
-                    for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-                        let tokens = knownTokens.value
-                        logger.info("Live Activity \(activity.id) is \(String(describing: state)), unregistering \(tokens.count) update token(s)")
-                        for tokenString in tokens {
-                            await onEnded(tokenString)
-                        }
-                        break
-                    }
-                    // Stops the token observation of this activity.
-                    activityGroup.cancelAll()
-                }
+            guard observed.insert(activity.id).inserted else { continue }
+            group.addTask { await observeUpdateTokens(ofActivity: activity, activityName: activityName, onToken: onToken, onEnded: onEnded) }
+        }
+    }
+}
+
+/// Registers every update token of one activity and, once it ended or was dismissed, hands all of them to `onEnded`.
+private func observeUpdateTokens<Attributes: ActivityAttributes>(ofActivity activity: Activity<Attributes>,
+                                                                 activityName: String,
+                                                                 onToken: @escaping @Sendable (PushToken) async -> Void,
+                                                                 onEnded: @escaping @Sendable (String) async -> Void) async {
+    // The token can change during the life of an activity: every one of them goes when it ends. The current one is
+    // known at once, also when `pushTokenUpdates` does not repeat it for this observation.
+    let knownTokens = LockIsolated<[String]>(activity.pushToken.map { [$0.hexadecimalString] } ?? [])
+    await withDiscardingTaskGroup { activityGroup in
+        activityGroup.addTask {
+            for await tokenData in activity.pushTokenUpdates {
+                if Task.isCancelled { break }
+                // The end hands every token to `onEnded`; a registration sent now could reach the server after it.
+                guard activity.isShown else { break }
+                let tokenString = tokenData.hexadecimalString
+                logger.info("pushTokenUpdates emitted for activity \(activity.id): token=\(String(tokenString.prefix(8)))...")
+                knownTokens.withValue { if !$0.contains(tokenString) { $0.append(tokenString) } }
+                let token = await PushToken(deviceName: PushToken.currentDeviceName,
+                                            tokenString: tokenString,
+                                            type: .liveActivityUpdate(activityName: activityName))
+                await onToken(token)
             }
         }
+        for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+            // A replaced observation could not send anything; the one that replaced it reports the end.
+            if Task.isCancelled { break }
+            let tokens = knownTokens.value
+            logger.info("Live Activity \(activity.id) is \(String(describing: state)), unregistering \(tokens.count) update token(s)")
+            for tokenString in tokens {
+                await onEnded(tokenString)
+            }
+            break
+        }
+        // Stops the token observation of this activity.
+        activityGroup.cancelAll()
     }
 }
 
 /// The update tokens of the running activities of `Attributes`, `nil` when one of them has no token yet.
 private func runningTokens<Attributes: ActivityAttributes>(of type: Attributes.Type) -> [String]? {
     var tokens: [String] = []
-    for activity in Activity<Attributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+    for activity in Activity<Attributes>.activities where activity.isShown {
         guard let data = activity.pushToken else { return nil }
         tokens.append(data.hexadecimalString)
     }

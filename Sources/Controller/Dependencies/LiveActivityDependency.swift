@@ -87,6 +87,12 @@ import UIKit
 
 private let logger = Logger(label: "LiveActivityDependency")
 
+/// The window activities that are still shown. An ended or dismissed one can stay in `activities` for a while; it takes
+/// no update and must not keep the app from starting a new one.
+private func shownWindowActivities() -> [Activity<WindowAttributes>] {
+    Activity<WindowAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+}
+
 extension LiveActivityDependency: DependencyKey {
     static let liveValue: Self = {
         return Self(
@@ -100,7 +106,7 @@ extension LiveActivityDependency: DependencyKey {
                 logger.info("Live Activity started", metadata: ["activityId": "\(activity.id)"])
             },
             updateActivity: { newState in
-                var activities = Activity<WindowAttributes>.activities
+                var activities = shownWindowActivities()
                 let lastActivity = activities.popLast()
 
                 guard let lastActivity else {
@@ -160,8 +166,9 @@ extension LiveActivityDependency: DependencyKey {
                 return RunningUpdateTokens(deviceName: await PushToken.currentDeviceName, tokensByType: result)
             },
             hasActiveActivities: {
-                let count = Activity<WindowAttributes>.activities.count
-                logger.debug("hasActiveActivities: \(count) active")
+                let states = Activity<WindowAttributes>.activities.map { "\($0.id.prefix(8))=\($0.activityState)" }
+                let count = shownWindowActivities().count
+                logger.debug("hasActiveActivities: \(count) active", metadata: ["states": "\(states)"])
                 return count > 0
             },
             endFireplaceQuestion: {

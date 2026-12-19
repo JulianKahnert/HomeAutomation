@@ -30,10 +30,13 @@ actor PushNotifcationService: NotificationSender {
     /// (after a server restart nothing is known), and its tokens are left alone.
     private var endedActivities: [String: any Encodable & Sendable] = [:]
 
-    /// Per activity type the devices that got a push-to-start and have not registered an update token since. Such a
-    /// device gets no second start: its activity is on the way (the update token needs a round trip through the app),
-    /// or the app was not woken and every further delivery would put one more activity on the Lock Screen.
-    /// The end of the type's activities clears it, so the next start goes out again whatever happened to this one.
+    /// Per activity type the devices that got a push-to-start and whose app has not answered since. Such a device
+    /// gets no second start: its activity is on the way (the update token needs a round trip through the app), or the
+    /// app was not woken and every further start would put one more activity on the Lock Screen, none of which the
+    /// server can update or end. The app frees its device when it registers the update token
+    /// (`liveActivityUpdateTokenRegistered`) or reports its running activities (`liveActivityTokensSynced`, on every
+    /// start and return to the foreground); the end of the type's activities does not, it reaches update tokens only.
+    /// Kept in memory: after a server restart such a device can get one more start.
     private var startedDevices: [String: Set<String>] = [:]
 
     init(database: @escaping @Sendable () -> any Database,
@@ -234,6 +237,9 @@ actor PushNotifcationService: NotificationSender {
 
             let deviceMap = Dictionary(grouping: deviceTokens, by: { $0.deviceName })
             Self.logger.info("Processing \(deviceMap.count) device(s) with \(deviceTokens.count) token(s)")
+            // One start per token string: a reinstalled app registers under a new device name, and the row of the old
+            // name can hold the same token, which is the same phone.
+            var usedStartTokens: Set<String> = []
             for tokens in deviceMap.values {
                 var usedToken: DeviceToken?
                 do {
@@ -263,7 +269,11 @@ actor PushNotifcationService: NotificationSender {
                         $0.tokenType == "liveActivityStart" && $0.startActivityType == activityName
                     }) {
                         guard startedDevices[activityName]?.contains(startToken.deviceName) != true else {
-                            Self.logger.info("Skipping the start of '\(activityName)' on \(startToken.deviceName): started before, its update token is not registered yet")
+                            Self.logger.info("Skipping the start of '\(activityName)' on \(startToken.deviceName): started before, its app has not answered yet")
+                            continue
+                        }
+                        guard usedStartTokens.insert(startToken.tokenString).inserted else {
+                            Self.logger.info("Skipping the start of '\(activityName)' on \(startToken.deviceName): another device name holds the same start token")
                             continue
                         }
                         Self.logger.info("Starting LiveActivity (on: \(startToken.deviceName)) with attributesType '\(activityName)': \(contentState)")
@@ -298,7 +308,7 @@ actor PushNotifcationService: NotificationSender {
                         // same token for every activity type of the app. Deleting it left the server without any way to
                         // start an activity (of any type) until the app ran again and registered it once more, which it
                         // does not when the start never reached the device or the system did not wake the app.
-                        // A second start before the update token arrives is held back by `startedDevices` instead.
+                        // A second start before the app answers is held back by `startedDevices` instead.
                         startedDevices[activityName, default: []].insert(startToken.deviceName)
                     } else {
                         Self.logger.error("[startOrUpdateLiveActivity] No start or update token found for device")
@@ -337,7 +347,6 @@ actor PushNotifcationService: NotificationSender {
     func endAllLiveActivities<ContentState: Encodable & Sendable>(ofActivityType activityType: String,
                                                                   finalContentState: ContentState) async {
         endedActivities[activityType] = finalContentState
-        startedDevices[activityType] = nil
         do {
             // Only the update tokens: the push-to-start tokens carry the activity type as well and must stay.
             let deviceTokens = try await DeviceToken
@@ -406,6 +415,12 @@ actor PushNotifcationService: NotificationSender {
             if isCancellation(error) { return }
             await handleSendFailure(error, of: deviceToken, context: "liveActivityUpdateTokenRegistered")
         }
+    }
+
+    /// The app of `deviceName` reported the running activities of `activityType`: it runs and takes care of whatever a
+    /// push-to-start left on the device, so the next delivery may start an activity there again.
+    func liveActivityTokensSynced(deviceName: String, activityType: String) {
+        startedDevices[activityType]?.remove(deviceName)
     }
 
     /// Tokens registered or changed within this window are never deleted by a sync, see `syncLiveActivityUpdateTokens`.

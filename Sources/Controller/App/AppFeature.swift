@@ -138,7 +138,13 @@ struct AppFeature: Sendable {
             case .startMonitoringLiveActivities:
                 guard state.settings.liveActivitiesEnabled else {
                     Self.logger.debug("Skipping live activity monitoring (disabled)")
-                    return .none
+                    // The server may still hold a push-to-start token of this device: a window activity it starts
+                    // would get no update token, so nobody could update or end it. The start wakes the app, which
+                    // ends it here; a monitoring that ran before the switch-off stops as well.
+                    return .merge(
+                        .cancel(id: CancelID.liveActivityMonitoring),
+                        .run { _ in await liveActivity.stopActivity() }
+                    )
                 }
 
                 Self.logger.info("Starting live activity token monitoring")

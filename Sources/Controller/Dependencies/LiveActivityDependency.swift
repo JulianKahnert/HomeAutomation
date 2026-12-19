@@ -87,10 +87,15 @@ import UIKit
 
 private let logger = Logger(label: "LiveActivityDependency")
 
-/// The window activities that are still shown. An ended or dismissed one can stay in `activities` for a while; it takes
-/// no update and must not keep the app from starting a new one.
+private extension Activity {
+    /// Whether the activity is still shown. An ended or dismissed one can stay in `activities` for a while: it takes
+    /// no update, its token is dead and it must not keep the app from starting a new one.
+    var isShown: Bool { activityState == .active || activityState == .stale }
+}
+
+/// The window activities that are still shown.
 private func shownWindowActivities() -> [Activity<WindowAttributes>] {
-    Activity<WindowAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
+    Activity<WindowAttributes>.activities.filter { $0.isShown }
 }
 
 extension LiveActivityDependency: DependencyKey {
@@ -187,6 +192,7 @@ extension LiveActivityDependency: DependencyKey {
 /// The monitoring starts again on every return to the foreground, and `activityUpdates` hands an activity that is
 /// already running only to the first observation of the process. So the running activities are observed first:
 /// without that a later observation never sees them end and their update token stays on the server.
+/// An activity that is listed but already ended is not observed: its token goes to `onEnded` and is never registered again.
 private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attributes.Type,
                                                                  activityName: String,
                                                                  onToken: @escaping @Sendable (PushToken) async -> Void,
@@ -194,6 +200,13 @@ private func observeUpdateTokens<Attributes: ActivityAttributes>(of type: Attrib
     await withDiscardingTaskGroup { group in
         var observed: Set<String> = []
         for activity in Activity<Attributes>.activities where observed.insert(activity.id).inserted {
+            guard activity.isShown else {
+                logger.info("Skipping ended activity: type=\(activityName), id=\(activity.id)")
+                if let tokenString = activity.pushToken?.hexadecimalString {
+                    await onEnded(tokenString)
+                }
+                continue
+            }
             logger.info("Observing running activity: type=\(activityName), id=\(activity.id)")
             group.addTask { await observeUpdateTokens(ofActivity: activity, activityName: activityName, onToken: onToken, onEnded: onEnded) }
         }
@@ -229,6 +242,8 @@ private func observeUpdateTokens<Attributes: ActivityAttributes>(ofActivity acti
         activityGroup.addTask {
             for await tokenData in activity.pushTokenUpdates {
                 if Task.isCancelled { break }
+                // The end hands every token to `onEnded`; a registration sent now could reach the server after it.
+                guard activity.isShown else { break }
                 let tokenString = tokenData.hexadecimalString
                 logger.info("pushTokenUpdates emitted for activity \(activity.id): token=\(String(tokenString.prefix(8)))...")
                 knownTokens.withValue { if !$0.contains(tokenString) { $0.append(tokenString) } }
@@ -256,7 +271,7 @@ private func observeUpdateTokens<Attributes: ActivityAttributes>(ofActivity acti
 /// The update tokens of the running activities of `Attributes`, `nil` when one of them has no token yet.
 private func runningTokens<Attributes: ActivityAttributes>(of type: Attributes.Type) -> [String]? {
     var tokens: [String] = []
-    for activity in Activity<Attributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+    for activity in Activity<Attributes>.activities where activity.isShown {
         guard let data = activity.pushToken else { return nil }
         tokens.append(data.hexadecimalString)
     }

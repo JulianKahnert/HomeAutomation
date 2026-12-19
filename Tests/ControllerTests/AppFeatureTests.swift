@@ -194,6 +194,24 @@ struct AppFeatureTests {
         #expect(Set(synced.value) == ["phone/WindowAttributes:abc", "phone/FireplaceAttributes:"])
     }
 
+    @Test("the monitoring ends the window activities instead of observing them when Live Activities are disabled")
+    @MainActor
+    func monitoringEndsActivitiesWhenDisabled() async {
+        let stopped = LockIsolated(0)
+        var state = AppFeature.State()
+        state.settings.$liveActivitiesEnabled.withLock { $0 = false }
+        let store = TestStore(initialState: state) {
+            AppFeature()
+        } withDependencies: {
+            $0.liveActivity.stopActivity = { stopped.withValue { $0 += 1 } }
+        }
+        // Any call of `pushTokenUpdates` or `pushToStartTokenUpdates` would report an unimplemented dependency.
+        await store.send(.startMonitoringLiveActivities)
+        await store.finish()
+
+        #expect(stopped.value == 1)
+    }
+
     @Test("the token sync is skipped when Live Activities are disabled")
     @MainActor
     func syncSkippedWhenDisabled() async {

@@ -24,7 +24,8 @@ struct AppFeature: Sendable {
 
     @ObservableState
     struct State: Equatable, Sendable {
-        var selectedTab: Tab = .overview
+        var selectedTab: Tab = .dashboard
+        var dashboard = DashboardFeature.State()
         var overview = OverviewFeature.State()
         var automations = AutomationsFeature.State()
         var heating = HeatingFeature.State()
@@ -38,6 +39,7 @@ struct AppFeature: Sendable {
     // MARK: - Tab
 
     enum Tab: Sendable, Equatable, CaseIterable {
+        case dashboard
         case overview
         case automations
         case heating
@@ -45,6 +47,7 @@ struct AppFeature: Sendable {
 
         var title: String {
             switch self {
+            case .dashboard: return String(localized: "Dashboard", bundle: .module)
             case .overview: return String(localized: "Overview", bundle: .module)
             case .automations: return String(localized: "Automations", bundle: .module)
             case .heating: return String(localized: "Heating", bundle: .module)
@@ -54,6 +57,7 @@ struct AppFeature: Sendable {
 
         var systemImage: String {
             switch self {
+            case .dashboard: return "square.grid.2x2"
             case .overview: return "house"
             case .automations: return "lamp.floor"
             case .heating: return "thermometer.high"
@@ -65,6 +69,7 @@ struct AppFeature: Sendable {
     // MARK: - Action
 
     enum Action: Sendable, BindableAction {
+        case dashboard(DashboardFeature.Action)
         case overview(OverviewFeature.Action)
         case automations(AutomationsFeature.Action)
         case heating(HeatingFeature.Action)
@@ -99,6 +104,10 @@ struct AppFeature: Sendable {
     var body: some ReducerOf<Self> {
         BindingReducer()
 
+        Scope(\.dashboard, action: \.dashboard) {
+            DashboardFeature()
+        }
+
         Scope(\.overview, action: \.overview) {
             OverviewFeature()
         }
@@ -117,6 +126,20 @@ struct AppFeature: Sendable {
 
         Reduce { state, action in
             switch action {
+            case let .dashboard(.delegate(.reload(includingHeating))):
+                return .merge(
+                    .send(.overview(.refresh)),
+                    .send(.heating(includingHeating ? .refresh : .reloadFireplaces))
+                )
+
+            case let .dashboard(.windowsResponse(.success(contentState))):
+                // Only a change: handing on every poll would start a Live Activity the user dismissed again and again.
+                guard contentState != state.settings.windowContentState else { return .none }
+                return .send(.settings(.windowStatesResponse(.success(contentState))))
+
+            case .dashboard:
+                return .none
+
             case let .overview(.delegate(.openAutomation(name))):
                 state.selectedTab = .automations
                 return .send(.automations(.openAutomation(name)))
@@ -238,6 +261,7 @@ struct AppFeature: Sendable {
 
             case .refreshAll:
                 return .merge(
+                    .send(.dashboard(.refresh)),
                     .send(.overview(.refresh)),
                     .send(.automations(.refresh)),
                     .send(.heating(.refresh)),
@@ -260,6 +284,14 @@ struct AppView: View {
 
     var body: some View {
         TabView(selection: $store.selectedTab) {
+            Tab(
+                AppFeature.Tab.dashboard.title,
+                systemImage: AppFeature.Tab.dashboard.systemImage,
+                value: AppFeature.Tab.dashboard
+            ) {
+                DashboardView(store: store)
+            }
+
             Tab(
                 AppFeature.Tab.overview.title,
                 systemImage: AppFeature.Tab.overview.systemImage,
@@ -299,6 +331,13 @@ struct AppView: View {
                     store: store.scope(\.settings, action: \.settings)
                 )
             }
+        }
+        // Above the tabs: the fireplace is switched in two of them, and one alert must answer for both.
+        .alert(String(localized: "Fireplace not switched", bundle: .module), isPresented: Binding(get: { store.heating.fireplaceError != nil },
+                                                                                                  set: { if !$0 { store.send(.heating(.dismissFireplaceError)) } })) {
+            Button(String(localized: "OK", bundle: .module)) {}
+        } message: {
+            Text(store.heating.fireplaceError ?? "")
         }
         .onSceneChange { oldPhase, newPhase in
             store.send(.scenePhaseChanged(old: oldPhase, new: newPhase))

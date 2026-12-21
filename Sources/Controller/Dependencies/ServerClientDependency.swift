@@ -71,6 +71,9 @@ struct ServerClientDependency: Sendable {
     /// The time grid of one heating room for a range, built in the app from the generic reads.
     var getHeatingRoom: @Sendable (_ roomID: RoomID, _ range: HeatingRange) async throws -> HeatingRoomDetail
 
+    /// The energy and heat pump part of the dashboard, built in the app from the generic reads. Reads months of meter history.
+    var getEnergyDashboard: @Sendable () async throws -> EnergyDashboard
+
     /// The fireplaces the configuration names, each with its room and state
     var getFireplaces: @Sendable () async throws -> [FireplaceInfo]
 
@@ -214,6 +217,7 @@ extension ServerClientDependency: TestDependencyKey {
         getHeatingRoom: { roomID, range in
             HeatingPreviewData.rooms.first { $0.roomID == roomID }?.detail(range) ?? HeatingPreviewData.rooms[0].detail(range)
         },
+        getEnergyDashboard: { DashboardPreviewData.energy },
         getFireplaces: { [FireplaceInfo(roomID: HeatingPreviewData.livingRoomID, roomName: "Wohnzimmer", homeName: "Zuhause", state: .off)] },
         setFireplace: { _, isOn in isOn ? FireplaceState(isOn: true, since: Date()) : .off },
         answerFireplaceQuestion: { _, stillOn in stillOn ? FireplaceState(isOn: true, since: Date()) : .off },
@@ -309,6 +313,9 @@ extension ServerClientDependency: DependencyKey {
         },
         getHeatingRoom: { roomID, range in
             try await client.getHeatingRoom(roomID: roomID, range: range)
+        },
+        getEnergyDashboard: {
+            try await client.getEnergyDashboard()
         },
         getFireplaces: {
             try await client.getFireplaces()

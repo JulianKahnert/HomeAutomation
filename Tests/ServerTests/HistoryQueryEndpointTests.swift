@@ -16,10 +16,10 @@ struct MemoryHistoryStore: HistoryQueryStore {
     var changes: [PropertyKey: [PropertyChange]] = [:]
     var lastReports: [PropertyKey: Date] = [:]
 
-    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, includePrevious: Bool) async throws -> StoredHistoryPage? {
+    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> StoredHistoryPage? {
         guard let all = changes[key] else { return nil }
         let newestFirst = all.sorted { ($0.timestamp, $0.id) > ($1.timestamp, $1.id) }
-        let inRange = newestFirst.filter { $0.timestamp >= start && $0.timestamp < end && (cursor?.precedes($0) ?? true) }
+        let inRange = newestFirst.filter { $0.timestamp >= start && $0.timestamp < end }.page(after: cursor, sampleSeconds: sampleSeconds)
         let page = Array(inRange.prefix(limit))
         let hasMore = inRange.count > limit
         return StoredHistoryPage(changes: page,
@@ -296,6 +296,65 @@ final class HistoryQueryEndpointTests: XCTestCase {
         XCTAssertEqual(values(try results(json).first?["entries"]).count, 7)
         let (_, zero) = try await query(["keys": [ref(battery)], "start": date(-300), "limitPerKey": 0])
         XCTAssertEqual(values(try results(zero).first?["entries"]).count, 1, "a limit below 1 counts as 1")
+    }
+
+    // MARK: - Sampling
+
+    /// Changes around full hours: two in the hour before `hour`, tied ones at its last second, one per later hour.
+    private func samplingStore() -> Date {
+        let hour = Date(timeIntervalSince1970: ((base.timeIntervalSince1970 - 10 * 3_600) / 3_600).rounded(.down) * 3_600)
+        func change(_ id: Int, _ offset: TimeInterval, _ value: Double) -> PropertyChange {
+            PropertyChange(id: id, timestamp: hour.addingTimeInterval(offset), value: .number(value), origin: "homekit")
+        }
+        var store = MemoryHistoryStore()
+        store.changes[battery] = [change(1, -3_600, 1), change(2, -1, 2), change(3, 0, 3), change(4, 3_599, 4), change(5, 3_599, 5), change(6, 3_600, 6), change(7, 4_000, 7), change(8, 9_000, 8)]
+        app.historyStore = store
+        return hour
+    }
+
+    private func text(_ date: Date) -> String { date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+
+    func testSamplingReturnsTheNewestChangeOfEachBucketAlignedToTheEpoch() async throws {
+        let hour = samplingStore()
+        let (status, json) = try await query(["keys": [ref(battery)], "start": text(hour), "sampleSeconds": 3_600])
+        XCTAssertEqual(status, .ok)
+        let result = try XCTUnwrap(results(json).first)
+        XCTAssertEqual(values(result["entries"]), [8, 7, 5], "of tied changes the one stored last counts")
+        XCTAssertEqual((result["previous"] as? [String: Any])?["n"] as? Int, 2, "the state before the range is not sampled")
+        XCTAssertEqual(result["status"] as? String, "ok")
+        XCTAssertNotNil(result["lastReport"])
+        let (_, all) = try await query(["keys": [ref(battery)], "start": text(hour)])
+        XCTAssertEqual(values(try results(all).first?["entries"]), [8, 7, 6, 5, 4, 3], "without the field nothing is thinned out")
+    }
+
+    func testSampledPagesNeitherLoseNorRepeatABucket() async throws {
+        let hour = samplingStore()
+        var collected: [Int] = []
+        var cursor: String?
+        var pages = 0
+        repeat {
+            var body: [String: Any] = ["keys": [ref(battery)], "start": text(hour.addingTimeInterval(-7_200)), "sampleSeconds": 3_600, "limitPerKey": 1]
+            if let cursor { body["cursors"] = [["key": ref(battery), "cursor": cursor]] }
+            let (_, json) = try await query(body)
+            let result = try XCTUnwrap(results(json).first)
+            collected += values(result["entries"])
+            cursor = result["nextCursor"] as? String
+            pages += 1
+        } while cursor != nil && pages < 10
+        XCTAssertEqual(collected, [8, 7, 5, 2])
+        XCTAssertEqual(pages, 4)
+    }
+
+    func testASampleLengthOutsideItsBoundsIsABadRequest() async throws {
+        for seconds in [0, -3_600, 3_599, 31 * 86_400 + 1] {
+            let (status, problem) = try await query(["keys": [ref(battery)], "start": date(0), "sampleSeconds": seconds])
+            XCTAssertEqual(status, .badRequest, "\(seconds)")
+            XCTAssertEqual(problem["type"] as? String, "invalidSampleSeconds")
+        }
+        for seconds in [3_600, 31 * 86_400] {
+            let (status, _) = try await query(["keys": [ref(battery)], "start": date(0), "sampleSeconds": seconds])
+            XCTAssertEqual(status, .ok, "\(seconds)")
+        }
     }
 
     func testTheLastReportComesWithTheFirstPageOnly() async throws {

@@ -40,13 +40,17 @@ extension ServerClient {
     public static let maxHistoryKeys = 100
 
     /// One request of `POST /history/query`: the first page of every key, or the page after the key's cursor.
-    /// - Parameter end: Exclusive; now (server side) when `nil`.
+    /// - Parameters:
+    ///   - end: Exclusive; now (server side) when `nil`.
+    ///   - sampleSeconds: Only the newest change per time bucket of this length (3600 to 31 days). A server from before the field
+    ///     ignores it and returns every change.
     public func queryHistory(keys: [PropertyKey],
                              start: Date,
                              end: Date? = nil,
                              includePrevious: Bool = true,
                              includeOrigin: Bool = false,
                              limitPerKey: Int? = nil,
+                             sampleSeconds: Int? = nil,
                              cursors: [PropertyKey: String] = [:]) async throws -> [KeyHistory] {
         let body = Components.Schemas.HistoryQuery(keys: keys.map(Components.Schemas.PropertyKeyRef.init),
                                                    start: start,
@@ -54,6 +58,7 @@ extension ServerClient {
                                                    includePrevious: includePrevious,
                                                    includeOrigin: includeOrigin,
                                                    limitPerKey: limitPerKey,
+                                                   sampleSeconds: sampleSeconds,
                                                    cursors: cursors.isEmpty ? nil : cursors.map { .init(key: .init($0.key), cursor: $0.value) })
         let response = try await client.queryHistory(body: .json(body))
         switch response {

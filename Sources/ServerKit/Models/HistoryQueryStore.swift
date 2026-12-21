@@ -77,6 +77,22 @@ struct HistoryCursor: Sendable, Equatable {
     }
 }
 
+/// The time buckets a sampled history is thinned out to. Aligned to the Unix epoch, so every page and every range cuts
+/// time at the same instants.
+enum HistorySampling {
+    /// The start of the bucket `micros` lies in, in microseconds.
+    static func bucketStart(of micros: Int64, seconds: Int) -> Int64 {
+        let length = Int64(seconds) * 1_000_000
+        let remainder = micros % length
+        return micros - (remainder < 0 ? remainder + length : remainder)
+    }
+
+    /// Whether a change continues a sampled page: its bucket lies before the one the cursor's change stood for.
+    static func continues(_ timestamp: Date, after cursor: HistoryCursor, seconds: Int) -> Bool {
+        Microseconds.count(of: timestamp) < bucketStart(of: cursor.micros, seconds: seconds)
+    }
+}
+
 /// One page of the history of a property.
 struct StoredHistoryPage: Sendable, Equatable {
     /// Newest first, at most the asked limit.
@@ -95,11 +111,12 @@ protocol HistoryQueryStore: Sendable {
     /// - Parameters:
     ///   - start: Inclusive.
     ///   - end: Exclusive.
-    ///   - cursor: Continues with the changes older than it.
-    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, includePrevious: Bool) async throws -> StoredHistoryPage?
+    ///   - cursor: Continues with the changes older than it; with `sampleSeconds`, with the buckets before its own.
+    ///   - sampleSeconds: Only the newest change of each ``HistorySampling`` bucket of this length; every change when `nil`.
+    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> StoredHistoryPage?
 
     /// The pages of several properties at once, in the order of `requests`; `nil` for a property without a directory row.
-    func historyPages(for requests: [HistoryPageRequest], start: Date, end: Date, limit: Int, includePrevious: Bool) async throws -> [StoredHistoryPage?]
+    func historyPages(for requests: [HistoryPageRequest], start: Date, end: Date, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> [StoredHistoryPage?]
 }
 
 /// One property of a batch read and where its page continues.
@@ -110,10 +127,10 @@ struct HistoryPageRequest: Sendable, Equatable {
 
 extension HistoryQueryStore {
     /// One after the other; a store with a cheaper way overrides it.
-    func historyPages(for requests: [HistoryPageRequest], start: Date, end: Date, limit: Int, includePrevious: Bool) async throws -> [StoredHistoryPage?] {
+    func historyPages(for requests: [HistoryPageRequest], start: Date, end: Date, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> [StoredHistoryPage?] {
         var pages: [StoredHistoryPage?] = []
         for request in requests {
-            pages.append(try await historyPage(of: request.key, start: start, end: end, after: request.cursor, limit: limit, includePrevious: includePrevious))
+            pages.append(try await historyPage(of: request.key, start: start, end: end, after: request.cursor, limit: limit, sampleSeconds: sampleSeconds, includePrevious: includePrevious))
         }
         return pages
     }
@@ -123,12 +140,12 @@ extension EntityStorageDbRepository: HistoryQueryStore {
     /// Most keys read at the same time: the database pool is shared with the event loop.
     private static let maxConcurrentHistoryReads = 8
 
-    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, includePrevious: Bool) async throws -> StoredHistoryPage? {
+    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> StoredHistoryPage? {
         guard let entity = try await findEntity(key) else { return nil }
-        return try await historyPage(of: key, entity: entity, start: start, end: end, after: cursor, limit: limit, includePrevious: includePrevious)
+        return try await historyPage(of: key, entity: entity, start: start, end: end, after: cursor, limit: limit, sampleSeconds: sampleSeconds, includePrevious: includePrevious)
     }
 
-    func historyPages(for requests: [HistoryPageRequest], start: Date, end: Date, limit: Int, includePrevious: Bool) async throws -> [StoredHistoryPage?] {
+    func historyPages(for requests: [HistoryPageRequest], start: Date, end: Date, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> [StoredHistoryPage?] {
         let entities = try await findEntities(requests.map(\.key))
         var pages = [StoredHistoryPage?](repeating: nil, count: requests.count)
         let known = requests.indices.filter { entities[requests[$0].key] != nil }
@@ -138,7 +155,7 @@ extension EntityStorageDbRepository: HistoryQueryStore {
                 guard let index = remaining.next(), let entity = entities[requests[index].key] else { return }
                 let request = requests[index]
                 group.addTask {
-                    (index, try await self.historyPage(of: request.key, entity: entity, start: start, end: end, after: request.cursor, limit: limit, includePrevious: includePrevious))
+                    (index, try await self.historyPage(of: request.key, entity: entity, start: start, end: end, after: request.cursor, limit: limit, sampleSeconds: sampleSeconds, includePrevious: includePrevious))
                 }
             }
             for _ in 0..<Self.maxConcurrentHistoryReads { startNext() }
@@ -179,30 +196,19 @@ extension EntityStorageDbRepository: HistoryQueryStore {
         return found
     }
 
-    private func historyPage(of key: PropertyKey, entity: EntityDbItem, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, includePrevious: Bool) async throws -> StoredHistoryPage {
+    private func historyPage(of key: PropertyKey, entity: EntityDbItem, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> StoredHistoryPage {
         let entityKey = try entity.requireID()
         let shape = ValueDescriptor.descriptor(for: key.type).shape
         func change(_ row: EntityChangeDbItem) throws -> PropertyChange {
             PropertyChange(id: try row.requireID(), timestamp: row.timestamp, value: row.value(shape: shape), origin: row.origin)
         }
 
-        var query = EntityChangeDbItem.query(on: database())
-            .filter(\.$entity.$id == entityKey)
-            .filter(\.$timestamp >= start)
-            .filter(\.$timestamp < end)
-        if let cursor {
-            // Older in the stored order: an earlier timestamp, or the same instant with a smaller row id. The bound date is
-            // exact to the microsecond after mysql-nio's truncation, so the tie test sees the stored value.
-            let bound = cursor.boundTimestamp
-            query = query.group(.or) { older in
-                older.filter(\.$timestamp < bound)
-                older.group(.and) { tied in
-                    tied.filter(\.$timestamp == bound)
-                    tied.filter(\.$id < cursor.id)
-                }
-            }
+        var rows: [PropertyChange]
+        if let sampleSeconds {
+            rows = try await sampledChanges(of: entityKey, start: start, end: end, after: cursor, limit: limit + 1, sampleSeconds: sampleSeconds).map(change)
+        } else {
+            rows = try await changes(of: entityKey, start: start, end: end, after: cursor, limit: limit + 1).map(change)
         }
-        var rows = try await query.sort(\.$timestamp, .descending).sort(\.$id, .descending).limit(limit + 1).all().map(change)
         let hasMore = rows.count > limit
         if hasMore { rows = Array(rows.prefix(limit)) }
 
@@ -225,5 +231,50 @@ extension EntityStorageDbRepository: HistoryQueryStore {
             lastReport = newest.map { max(entity.lastReport ?? $0.timestamp, $0.timestamp) } ?? entity.lastReport
         }
         return StoredHistoryPage(changes: rows, hasMore: hasMore, previous: previous, lastReport: lastReport)
+    }
+
+    /// Every change of `start ..< end` older than the cursor, newest first.
+    private func changes(of entityKey: UUID, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int) async throws -> [EntityChangeDbItem] {
+        var query = EntityChangeDbItem.query(on: database())
+            .filter(\.$entity.$id == entityKey)
+            .filter(\.$timestamp >= start)
+            .filter(\.$timestamp < end)
+        if let cursor {
+            // Older in the stored order: an earlier timestamp, or the same instant with a smaller row id. The bound date is
+            // exact to the microsecond after mysql-nio's truncation, so the tie test sees the stored value.
+            let bound = cursor.boundTimestamp
+            query = query.group(.or) { older in
+                older.filter(\.$timestamp < bound)
+                older.group(.and) { tied in
+                    tied.filter(\.$timestamp == bound)
+                    tied.filter(\.$id < cursor.id)
+                }
+            }
+        }
+        return try await query.sort(\.$timestamp, .descending).sort(\.$id, .descending).limit(limit).all()
+    }
+
+    /// The newest change of each bucket of `start ..< end`, newest first; after a cursor, of the buckets before the cursor's.
+    private func sampledChanges(of entityKey: UUID, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, sampleSeconds: Int) async throws -> [EntityChangeDbItem] {
+        let bucketStart = cursor.map { Microseconds.bound(HistorySampling.bucketStart(of: $0.micros, seconds: sampleSeconds)) }
+        let olderThan = min(end, bucketStart ?? end)
+        // The inner query needs `idx_entityChanges_entity_timestamp` only, so the table is read once per bucket, not per change;
+        // the outer one picks the last written of tied changes.
+        return try await sqlDatabase().raw("""
+            SELECT newest.*
+            FROM (SELECT MAX(c.\(ident: "timestamp")) AS \(ident: "bucketNewest")
+                  FROM \(ident: EntityChangeDbItem.schema) c
+                  WHERE c.\(ident: "entityId") = \(bind: entityKey)
+                    AND c.\(ident: "timestamp") >= \(bind: start) AND c.\(ident: "timestamp") < \(bind: olderThan)
+                  GROUP BY TIMESTAMPDIFF(SECOND, '1970-01-01', c.\(ident: "timestamp")) DIV \(bind: sampleSeconds)
+                  ORDER BY \(ident: "bucketNewest") DESC
+                  LIMIT \(bind: limit)) AS sampled,
+            LATERAL (SELECT r.* FROM \(ident: EntityChangeDbItem.schema) r
+                     WHERE r.\(ident: "entityId") = \(bind: entityKey) AND r.\(ident: "timestamp") = sampled.\(ident: "bucketNewest")
+                     ORDER BY r.\(ident: "id") DESC
+                     LIMIT 1) AS newest
+            ORDER BY newest.\(ident: "timestamp") DESC
+            """)
+            .all(decodingFluent: EntityChangeDbItem.self)
     }
 }

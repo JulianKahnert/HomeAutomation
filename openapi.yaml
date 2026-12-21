@@ -324,6 +324,9 @@ paths:
         At most `limitPerKey` entries come per key; when more follow, the status is `truncated` and `nextCursor` continues with the older entries of the
         same range (send it back in `cursors`). The cursor is opaque and counts the stored order, so changes with equal timestamps are never skipped. `previous` comes
         with the last page only.
+        With `sampleSeconds` the entries are the newest change per time bucket instead of every change, so years of a dense meter fit in a few pages; `limitPerKey`, the
+        cursor, `previous` and `lastReport` work as without it. A value outside its bounds is `400` `invalidSampleSeconds`. A server from before this field ignores it and
+        returns every change.
         A request returns 100 000 entries at most across all keys (the budget). Keys are served in request order, each with at most
         `min(limitPerKey, budget left)` entries; a key cut by the budget is `truncated` with a `nextCursor` exactly like one cut by `limitPerKey`.
         Once the budget is spent, the remaining keys come back `truncated` without entries and with the cursor they were sent (or `start`, the
@@ -345,7 +348,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/HistoryQueryResponse"
         "400":
-          description: The request as a whole is invalid (too many or no keys, a range that is too long or reversed, an unparsable cursor).
+          description: The request as a whole is invalid (too many or no keys, a range that is too long or reversed, a sample length outside its bounds, an unparsable cursor).
           content:
             application/json:
               schema:
@@ -941,6 +944,13 @@ components:
           minimum: 1
           maximum: 20000
           default: 5000
+        sampleSeconds:
+          type: integer
+          minimum: 3600
+          maximum: 2678400
+          description: |
+            Thin the entries out: only the newest change of each time bucket of this length (one hour to 31 days) that lies in the range. The buckets
+            are aligned to 1970-01-01T00:00:00Z, so pages and requests of the same length agree on them. All changes when omitted.
         cursors:
           type: array
           description: The `nextCursor` of an earlier answer per key, to continue its older entries.

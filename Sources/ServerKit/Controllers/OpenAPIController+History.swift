@@ -16,6 +16,8 @@ extension OpenAPIController {
     static let historyBudgetChunk = 8
     static let defaultLimitPerKey = 5_000
     static let maxLimitPerKey = 20_000
+    /// One hour to 31 days.
+    static let sampleSecondsRange = 3_600...2_678_400
 
     // MARK: - POST /history/query
 
@@ -28,6 +30,9 @@ extension OpenAPIController {
         guard end >= body.start else { return Self.problem("invalidRange", "end lies before start") }
         guard end.timeIntervalSince(body.start) <= Self.maxHistoryRange else {
             return Self.problem("rangeTooLong", "The range is longer than 366 days")
+        }
+        guard body.sampleSeconds.map(Self.sampleSecondsRange.contains) ?? true else {
+            return Self.problem("invalidSampleSeconds", "sampleSeconds is \(Self.sampleSecondsRange.lowerBound) to \(Self.sampleSecondsRange.upperBound)")
         }
         let limit = min(max(body.limitPerKey ?? Self.defaultLimitPerKey, 1), Self.maxLimitPerKey)
         let includeOrigin = body.includeOrigin ?? false
@@ -76,6 +81,7 @@ extension OpenAPIController {
                                                      start: body.start,
                                                      end: end,
                                                      limit: min(limit, budget),
+                                                     sampleSeconds: body.sampleSeconds,
                                                      includePrevious: body.includePrevious ?? true)
             for (offset, pending) in chunk.enumerated() {
                 let index = requestIndices[chunkStart + offset]

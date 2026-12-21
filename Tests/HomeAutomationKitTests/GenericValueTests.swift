@@ -61,21 +61,21 @@ struct GenericValueTests {
         #expect(descriptor.shape == .number)
     }
 
-    @Test func gasMeterReadingIsAServerOwnedHomeNumberKeptRawWithHourlyRollup() {
+    @Test func gasMeterReadingIsAServerOwnedHomeNumberKeptRawForever() {
         let type = CharacteristicsType.gasMeterReading
         #expect(type.serverOwnedLevel == .home)
         #expect(!type.isSubscribed && !type.isPolled && !type.isReported)
         let descriptor = ValueDescriptor.descriptor(for: type)
         #expect(descriptor.shape == .number)
         #expect(descriptor.storage.deadBand == nil)
-        #expect(descriptor.storage.rawRetentionDays == 90)
-        #expect(descriptor.storage.hourlyRollup)
+        #expect(descriptor.storage.rawRetentionDays == nil)
+        #expect(!descriptor.storage.hourlyRollup)
         #expect(descriptor.storage.validRange?.contains(0) == true)
         #expect(descriptor.storage.validRange?.contains(-0.1) == false)
         #expect(descriptor.accepts(.number(44313.321)))
     }
 
-    @Test func electricityMeterReadingsAreServerOwnedHomeNumbersInKilowattHoursKeptRawWithHourlyRollup() {
+    @Test func electricityMeterReadingsAreServerOwnedHomeNumbersInKilowattHoursKeptRawForever() {
         for type in [CharacteristicsType.electricityImportReading, .electricityExportReading] {
             #expect(type.serverOwnedLevel == .home)
             #expect(!type.isSubscribed && !type.isPolled && !type.isReported)
@@ -83,8 +83,8 @@ struct GenericValueTests {
             #expect(descriptor.unit == UnitEnergy.kilowattHours)
             #expect(descriptor.shape == .number)
             #expect(descriptor.storage.deadBand == nil)
-            #expect(descriptor.storage.rawRetentionDays == 90)
-            #expect(descriptor.storage.hourlyRollup)
+            #expect(descriptor.storage.rawRetentionDays == nil)
+            #expect(!descriptor.storage.hourlyRollup)
             #expect(descriptor.storage.validRange?.contains(0) == true)
             #expect(descriptor.storage.validRange?.contains(-0.1) == false)
             #expect(descriptor.accepts(.number(12345.678)))

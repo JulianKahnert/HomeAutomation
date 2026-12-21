@@ -127,12 +127,12 @@ public struct ValueDescriptor: Sendable, Equatable {
         validRange: nil
     )
 
-    /// A cumulative meter reading: a reading below zero is an error. No dead band: the job reports a few readings an
-    /// hour and every one counts for the consumption. The hourly rollup needs a retention, so raw rows go after 90 days.
+    /// A cumulative meter reading: a reading below zero is an error. Kept raw forever: the consumption per month is read from
+    /// the history, and the hourly aggregates of a rollup are served by no endpoint.
     private static let meterReadingStorage = StorageRule(
         deadBand: nil,
-        rawRetentionDays: 90,
-        hourlyRollup: true,
+        rawRetentionDays: nil,
+        hourlyRollup: false,
         validRange: 0...Double.greatestFiniteMagnitude
     )
 

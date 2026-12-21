@@ -38,6 +38,14 @@ public enum DailyTotals {
         }
     }
 
+    /// The sum of the amounts dated on the day of `day`, such as `energyDelivered` values dated with the start of their period;
+    /// `nil` when there is none.
+    public static func sum(_ amounts: [(date: Date, value: Double)], on day: Date, calendar: Calendar) -> Double? {
+        let values = amounts.filter { calendar.isDate($0.date, inSameDayAs: day) }.map(\.value)
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +)
+    }
+
     /// Start-of-day dates of the last `count` days, oldest first, ending with the day of `end`.
     public static func days(count: Int, endingAt end: Date, calendar: Calendar) -> [Date] {
         (0..<count).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: calendar.startOfDay(for: end)) }

@@ -82,6 +82,11 @@ struct ServerHistoryReader: HeatingHistoryReading {
     }
 
     func history(of keys: [PropertyKey], start: Date, end: Date, includeOrigin: Bool) async throws -> [PropertyKey: HeatingHistorySeries] {
+        try await history(of: keys, start: start, end: end, includeOrigin: includeOrigin, sampleSeconds: nil)
+    }
+
+    /// - Parameter sampleSeconds: Only the newest change per time bucket of this length; every change when `nil`.
+    func history(of keys: [PropertyKey], start: Date, end: Date, includeOrigin: Bool, sampleSeconds: Int?) async throws -> [PropertyKey: HeatingHistorySeries] {
         var series: [PropertyKey: HeatingHistorySeries] = [:]
         let unique = Array(Set(keys))
         for first in stride(from: 0, to: unique.count, by: ServerClient.maxHistoryKeys) {
@@ -90,7 +95,7 @@ struct ServerHistoryReader: HeatingHistoryReading {
             var collected: [PropertyKey: [EntityStorageItem]] = [:]
             while !pending.isEmpty {
                 var next: [PropertyKey] = []
-                for result in try await client.queryHistory(keys: pending, start: start, end: end, includePrevious: true, includeOrigin: includeOrigin, cursors: cursors) {
+                for result in try await client.queryHistory(keys: pending, start: start, end: end, includePrevious: true, includeOrigin: includeOrigin, sampleSeconds: sampleSeconds, cursors: cursors) {
                     let key = result.key
                     collected[key, default: []] += result.entries.map { Self.item($0, key: key) }
                     var found = series[key] ?? HeatingHistorySeries()

@@ -37,6 +37,8 @@ struct AppFeatureTests {
             $0.serverClient.getAutomations = { [AutomationInfo(name: "Night Light", isActive: true, isRunning: false)] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
+            $0.serverClient.getEnergyDashboard = { EnergyDashboard(electricityToday: 11.8) }
+            $0.serverClient.getStatus = { StatusPreviewData.status }
             $0.serverClient.getFireplaces = { [] }
             $0.serverClient.getDevices = { [] }
             $0.serverClient.getWindowContentState = { windows }
@@ -49,7 +51,7 @@ struct AppFeatureTests {
             $0.pushNotification.isAuthorized = { true }
             $0.pushNotification.registerForRemoteNotifications = { }
         }
-        // Four children refresh at once, so the order of their answers is not fixed; each child tests its own
+        // Five children refresh at once, so the order of their answers is not fixed; each child tests its own
         // refresh. This test pins that activation reaches all of them.
         store.exhaustivity = .off
 
@@ -60,6 +62,15 @@ struct AppFeatureTests {
 
         #expect(store.state.automations.automations.map(\.name) == ["Night Light"])
         #expect(store.state.settings.windowContentState?.windows.first?.room == "Kitchen")
+        #expect(store.state.dashboard.energy?.electricityToday == 11.8)
+        #expect(store.state.dashboard.status == StatusPreviewData.status)
+    }
+
+    @Test("the app opens on the dashboard, the first tab")
+    @MainActor
+    func opensOnTheDashboard() {
+        #expect(AppFeature.State().selectedTab == .dashboard)
+        #expect(AppFeature.Tab.allCases.first == .dashboard)
     }
 
     @Test("scenePhaseChanged ignores non-active transitions")
@@ -158,6 +169,8 @@ struct AppFeatureTests {
             $0.serverClient.getAutomations = { [] }
             $0.serverClient.getRecentRuns = { _, _ in [] }
             $0.serverClient.getHeatingOverview = { HeatingOverview(rooms: []) }
+            $0.serverClient.getEnergyDashboard = { EnergyDashboard(electricityToday: 11.8) }
+            $0.serverClient.getStatus = { StatusPreviewData.status }
             $0.serverClient.getFireplaces = { [] }
             $0.serverClient.getDevices = { [] }
             $0.serverClient.getWindowContentState = { WindowContentState(windows: [], openCount: 0, overdueCount: 0) }

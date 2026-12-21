@@ -73,11 +73,11 @@ actor MemoryStorage: StorageRepository, HistoryQueryStore {
     func getAllKeys() async throws -> [PropertyKey] { Array(changes.keys) }
 
     /// The ids of the changes are the order they were stored in.
-    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, includePrevious: Bool) async throws -> StoredHistoryPage? {
+    func historyPage(of key: PropertyKey, start: Date, end: Date, after cursor: HistoryCursor?, limit: Int, sampleSeconds: Int?, includePrevious: Bool) async throws -> StoredHistoryPage? {
         guard let stored = changes[key] else { return nil }
         let all = stored.enumerated().map { PropertyChange(id: $0.offset + 1, timestamp: $0.element.timestamp, value: $0.element.value, origin: $0.element.origin.rawValue) }
             .sorted { ($0.timestamp, $0.id) > ($1.timestamp, $1.id) }
-        let inRange = all.filter { $0.timestamp >= start && $0.timestamp < end && (cursor?.precedes($0) ?? true) }
+        let inRange = all.filter { $0.timestamp >= start && $0.timestamp < end }.page(after: cursor, sampleSeconds: sampleSeconds)
         let newest = all.first?.timestamp
         return StoredHistoryPage(changes: Array(inRange.prefix(limit)),
                                  hasMore: inRange.count > limit,
@@ -98,6 +98,18 @@ actor MemoryStorage: StorageRepository, HistoryQueryStore {
     private func registerWaiter(_ count: Int) async {
         guard added < count else { return }
         await withCheckedContinuation { waiters.append((count, $0)) }
+    }
+}
+
+extension [PropertyChange] {
+    /// What the database returns after `cursor` from these changes, newest first: all of them, or the newest per time bucket.
+    func page(after cursor: HistoryCursor?, sampleSeconds: Int?) -> [PropertyChange] {
+        guard let sampleSeconds else { return filter { cursor?.precedes($0) ?? true } }
+        var seen: Set<Int64> = []
+        return filter { change in
+            guard cursor.map({ HistorySampling.continues(change.timestamp, after: $0, seconds: sampleSeconds) }) ?? true else { return false }
+            return seen.insert(HistorySampling.bucketStart(of: Microseconds.count(of: change.timestamp), seconds: sampleSeconds)).inserted
+        }
     }
 }
 

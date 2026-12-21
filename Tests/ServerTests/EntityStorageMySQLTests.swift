@@ -201,8 +201,8 @@ final class EntityStorageMySQLTests: XCTestCase {
         let backCurrent = try await repository.getCurrent(back)
         let unnamedCurrent = try await repository.getCurrent(unnamed)
         let keys = try await repository.getAllKeys()
-        let page = try await repository.historyPage(of: flow, start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 2_000), after: nil, limit: 10, includePrevious: false)
-        let missing = try await repository.historyPage(of: PropertyKey(room: room, type: .genericTemperature, name: "Nope"), start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 2_000), after: nil, limit: 10, includePrevious: false)
+        let page = try await repository.historyPage(of: flow, start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 2_000), after: nil, limit: 10, sampleSeconds: nil, includePrevious: false)
+        let missing = try await repository.historyPage(of: PropertyKey(room: room, type: .genericTemperature, name: "Nope"), start: Date(timeIntervalSince1970: 0), end: Date(timeIntervalSince1970: 2_000), after: nil, limit: 10, sampleSeconds: nil, includePrevious: false)
 
         XCTAssertEqual(flowHistory.compactMap { $0.value }, [.number(42), .number(41.5)])
         XCTAssertEqual(flowHistory.map(\.key), [flow, flow])
@@ -627,7 +627,7 @@ final class EntityStorageMySQLTests: XCTestCase {
         var seen: [Double] = []
         var cursor: HistoryCursor?
         repeat {
-            let found = try await repository.historyPage(of: tied, start: instant.addingTimeInterval(-10), end: instant.addingTimeInterval(10), after: cursor, limit: 2, includePrevious: false)
+            let found = try await repository.historyPage(of: tied, start: instant.addingTimeInterval(-10), end: instant.addingTimeInterval(10), after: cursor, limit: 2, sampleSeconds: nil, includePrevious: false)
             let page = try XCTUnwrap(found)
             seen += page.changes.compactMap { $0.value }.compactMap { if case .number(let number) = $0 { number } else { nil } }
             cursor = page.hasMore ? page.changes.last.map(HistoryCursor.init) : nil
@@ -636,8 +636,56 @@ final class EntityStorageMySQLTests: XCTestCase {
 
         let unknown = PropertyKey(function: FunctionID(UUID()), type: .temperatureSensor)
         let requests = [HistoryPageRequest(key: other, cursor: nil), HistoryPageRequest(key: unknown, cursor: nil), HistoryPageRequest(key: tied, cursor: nil)]
-        let batch = try await repository.historyPages(for: requests, start: instant.addingTimeInterval(-10), end: instant.addingTimeInterval(10), limit: 10, includePrevious: false)
+        let batch = try await repository.historyPages(for: requests, start: instant.addingTimeInterval(-10), end: instant.addingTimeInterval(10), limit: 10, sampleSeconds: nil, includePrevious: false)
         XCTAssertEqual(batch.map { $0?.changes.count }, [1, nil, 5], "one read for all keys, in request order, an unknown key is nil")
+    }
+
+    /// Sampling is done by MySQL and pages like the full history: whatever the page size, each bucket of the range comes once,
+    /// with its newest change, and equals what the in-memory rule picks.
+    func testSampledHistoryPagesOneChangePerBucket() async throws {
+        let repository = app.entityStorageDbRepository
+        let meter = try await key("Meter", .temperatureSensor)
+        let other = try await key("Other", .temperatureSensor)
+        let day = Date(timeIntervalSince1970: 1_799_971_200)   // a full UTC day, so a bucket start for every length below
+        func at(_ seconds: Double) -> Double { day.timeIntervalSince1970 + seconds }
+        // before the range | first bucket, clipped by the start | tied at a bucket's last microsecond | exactly on a bucket start | an empty bucket | the end is exclusive
+        let rows: [(Double, Double)] = [(-90_000, 1), (-10, 2), (1_799, 3), (1_800, 4), (3_599.999999, 5), (3_599.999999, 6), (3_600, 7), (7_199.5, 8), (14_400.123457, 9), (14_400.123457, 10), (20_000, 11), (21_600, 12)]
+        for (offset, value) in rows { try await insertChange(meter, at: at(offset), .number(value)) }
+        try await insertChange(other, at: at(5_000), .number(99))
+        let start = day.addingTimeInterval(1_800)
+        let end = day.addingTimeInterval(21_600)
+
+        func pages(size: Int, sampleSeconds: Int) async throws -> (values: [Double], last: StoredHistoryPage?, first: StoredHistoryPage?) {
+            var values: [Double] = []
+            var cursor: HistoryCursor?
+            var first: StoredHistoryPage?
+            while true {
+                let found = try await repository.historyPage(of: meter, start: start, end: end, after: cursor, limit: size, sampleSeconds: sampleSeconds, includePrevious: true)
+                let page = try XCTUnwrap(found)
+                first = first ?? page
+                values += page.changes.compactMap { change in
+                    guard case .number(let number)? = change.value else { return nil }
+                    return number
+                }
+                XCTAssertLessThanOrEqual(page.changes.count, size)
+                XCTAssertLessThan(values.count, 20, "a bucket came twice")
+                guard page.hasMore, values.count < 20 else { return (values, page, first) }
+                XCTAssertNil(page.previous, "the state before the range comes with the last page only")
+                cursor = page.changes.last.map(HistoryCursor.init)
+            }
+        }
+
+        for size in [1, 2, 3, 100] {
+            let hourly = try await pages(size: size, sampleSeconds: 3_600)
+            XCTAssertEqual(hourly.values, [11, 10, 8, 6], "page size \(size)")
+            XCTAssertEqual(hourly.last?.previous?.value, .number(3), "not sampled, whatever its bucket")
+            XCTAssertEqual(hourly.first?.lastReport, day.addingTimeInterval(21_600), "the newest change, also after the range")
+            let daily = try await pages(size: size, sampleSeconds: 86_400)
+            XCTAssertEqual(daily.values, [11], "page size \(size)")
+        }
+        let empty = try await repository.historyPage(of: meter, start: day.addingTimeInterval(7_200), end: day.addingTimeInterval(10_000), after: nil, limit: 5, sampleSeconds: 3_600, includePrevious: true)
+        XCTAssertEqual(empty?.changes, [])
+        XCTAssertEqual(empty?.previous?.value, .number(8))
     }
 
     /// A change read back from `DATETIME(6)` is the one held in memory: the full history lists it once.

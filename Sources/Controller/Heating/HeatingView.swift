@@ -30,6 +30,7 @@ struct HeatingFeature: Sendable {
 
     private enum CancelID {
         case detail
+        case fireplacePoll
         case fireplaceReload
     }
 
@@ -78,6 +79,8 @@ struct HeatingFeature: Sendable {
         case overviewResponse(Result<HeatingOverview, Error>)
         case path(StackActionOf<HeatingPath>)
         case refresh
+        /// Reads the fireplaces alone, for the dashboard's timer.
+        case reloadFireplaces
         case selectPin(String?)
         case selectRoom(RoomID?)
         /// The toolbar button: switches the fireplace of a room.
@@ -107,6 +110,12 @@ struct HeatingFeature: Sendable {
                     }
                 )
 
+            case .reloadFireplaces:
+                return .run { send in
+                    await send(.fireplacesLoaded(Result { try await serverClient.getFireplaces() }))
+                }
+                .cancellable(id: CancelID.fireplacePoll, cancelInFlight: true)
+
             case let .fireplacesLoaded(.success(fireplaces)):
                 state.fireplaces = fireplaces
                 return .none
@@ -127,9 +136,13 @@ struct HeatingFeature: Sendable {
                                                             state: isOn ? FireplaceState(isOn: true, since: date.now) : .off)
                 }
                 state.fireplaceError = nil
-                return .run { send in
-                    await send(.fireplaceSwitched(room, Result { try await serverClient.setFireplace(room, isOn) }))
-                }
+                return .merge(
+                    // An answer read before the switch would show the old state again.
+                    .cancel(id: CancelID.fireplacePoll),
+                    .run { send in
+                        await send(.fireplaceSwitched(room, Result { try await serverClient.setFireplace(room, isOn) }))
+                    }
+                )
 
             case let .fireplaceSwitched(room, .success(fireplace)):
                 if let index = state.fireplaces.firstIndex(where: { $0.roomID == room }) {
@@ -298,12 +311,6 @@ struct HeatingView: View {
                 ToolbarItem(placement: .primaryAction) {
                     FireplaceToolbar(fireplaces: store.fireplaces) { store.send(.setFireplace($0.roomID, !$0.state.isOn)) }
                 }
-            }
-            .alert(String(localized: "Fireplace not switched", bundle: .module), isPresented: Binding(get: { store.fireplaceError != nil },
-                                                                   set: { if !$0 { store.send(.dismissFireplaceError) } })) {
-                Button(String(localized: "OK", bundle: .module)) {}
-            } message: {
-                Text(store.fireplaceError ?? "")
             }
         } destination: { pathStore in
             switch pathStore.case {

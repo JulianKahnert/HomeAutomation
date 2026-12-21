@@ -35,14 +35,15 @@ struct StoragePolicyTests {
         #expect(ValueDescriptor.descriptor(for: .energyPrice).unit == UnitEnergyPrice.eurosPerKilowattHour)
     }
 
-    @Test func gasMeterReadingKeepsRaw90DaysRollsUpHourlyWithoutDeadBandAndRejectsNegatives() {
-        let gas = rule(.gasMeterReading)
-        #expect(gas.rawRetentionDays == 90)
-        #expect(gas.hourlyRollup)
-        #expect(gas.deadBand == nil)
-        #expect(gas.validRange?.contains(0) == true)
-        #expect(gas.validRange?.contains(44313.321) == true)
-        #expect(gas.validRange?.contains(-0.001) == false)
+    @Test(arguments: [CharacteristicsType.gasMeterReading, .electricityImportReading, .electricityExportReading])
+    func meterReadingsAreKeptRawForeverWithoutDeadBandAndRejectNegatives(_ type: CharacteristicsType) {
+        let meter = rule(type)
+        #expect(meter.rawRetentionDays == nil)
+        #expect(!meter.hourlyRollup)
+        #expect(meter.deadBand == nil)
+        #expect(meter.validRange?.contains(0) == true)
+        #expect(meter.validRange?.contains(44313.321) == true)
+        #expect(meter.validRange?.contains(-0.001) == false)
     }
 
     @Test(arguments: [CharacteristicsType.lightSensor, .carbonDioxideSensorId])
@@ -104,7 +105,7 @@ struct StoragePolicyTests {
 
     @Test func rollupSelectsLuxAndCO2WithAnHourAlignedCutoff90DaysBack() throws {
         let targets = StoragePolicy.rollupCutoffs(now: now)
-        #expect(Set(targets.map(\.type)) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading, .electricityImportReading, .electricityExportReading])
+        #expect(Set(targets.map(\.type)) == [.lightSensor, .carbonDioxideSensorId])
         let co2 = try #require(targets.first { $0.type == .carbonDioxideSensorId })
         #expect(co2.before.timeIntervalSince1970.truncatingRemainder(dividingBy: 3600) == 0)
         let exact = now.addingTimeInterval(-90 * 86_400)
@@ -124,7 +125,7 @@ struct StoragePolicyTests {
         try await upkeep.perform(.journal, now: now)
 
         #expect(await store.deletedTypes.isEmpty)
-        #expect(Set(await store.rolledUpTypes) == [.lightSensor, .carbonDioxideSensorId, .gasMeterReading, .electricityImportReading, .electricityExportReading])
+        #expect(Set(await store.rolledUpTypes) == [.lightSensor, .carbonDioxideSensorId])
         #expect(await runs.deletedBefore == [now.addingTimeInterval(-30 * 86_400)])
     }
 

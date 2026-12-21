@@ -1,5 +1,5 @@
 {
-  "originHash" : "cb0ab0f1b1786ffd53d12f6cc7c5d742d5ffdd04ac6abcd9d514865f3ec68627",
+  "originHash" : "66640809448a39e708b95b463b902cfb8bba6e5a644db2aadeb2b65780a2f214",
   "pins" : [
     {
       "identity" : "apns",
@@ -78,8 +78,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/fluent-mysql-driver.git",
       "state" : {
-        "revision" : "4d8f31af2a84bdbb69fbf9f4acc12cbf2f47814b",
-        "version" : "4.8.0"
+        "revision" : "66a53052f61428eefdba005372781eb8feda2447",
+        "version" : "4.9.0"
       }
     },
     {
@@ -96,8 +96,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/mysql-kit.git",
       "state" : {
-        "revision" : "b361fb48935c7f6a4204245dd23518693d6afc37",
-        "version" : "4.10.2"
+        "revision" : "12beac965a260e269298249266f6d87f0100cf0f",
+        "version" : "4.11.0"
       }
     },
     {
@@ -105,8 +105,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/vapor/mysql-nio.git",
       "state" : {
-        "revision" : "3cd7153792ab259a217507b775c14d9ddba3f79f",
-        "version" : "1.9.3"
+        "revision" : "ebd173639b3dd0483166b2f5011f234f4fd00314",
+        "version" : "1.10.0"
       }
     },
     {
@@ -186,8 +186,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-case-paths",
       "state" : {
-        "revision" : "6989976265be3f8d2b5802c722f9ba168e227c71",
-        "version" : "1.7.2"
+        "revision" : "62b28ae0c444549f8a9ea398fbe3d809937737e8",
+        "version" : "1.11.1"
       }
     },
     {
@@ -222,8 +222,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-composable-architecture",
       "state" : {
-        "revision" : "377da4061db10d26337a71bb279c506bb951f50f",
-        "version" : "1.26.2"
+        "revision" : "be32229361c456bf5a4edf51b2a9f2eefaf8e998",
+        "version" : "1.27.0"
       }
     },
     {

@@ -29,7 +29,7 @@ let package = Package(
         // 🗄 An ORM for SQL and NoSQL databases.
         .package(url: "https://github.com/vapor/fluent.git", exact: "4.13.0"),
         // 🐬 Fluent driver for MySQL.
-        .package(url: "https://github.com/vapor/fluent-mysql-driver.git", exact: "4.8.0"),
+        .package(url: "https://github.com/vapor/fluent-mysql-driver.git", exact: "4.9.0"),
         // open api generator
         .package(url: "https://github.com/apple/swift-openapi-generator", exact: "1.14.4"),
         .package(url: "https://github.com/swift-server/swift-openapi-vapor", exact: "1.2.0"),
@@ -38,7 +38,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-openapi-urlsession", exact: "1.4.0"),
         // TCA and related
         .package(url: "https://github.com/pointfreeco/swift-composable-architecture",
-                 exact: "1.26.2",
+                 exact: "1.27.0",
                  traits: [
                     "ComposableArchitecture2Deprecations",
                     "ComposableArchitecture2DeprecationOverloads"
